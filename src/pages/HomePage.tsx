@@ -32,6 +32,105 @@ const INIT_BATCH = 12;
 const RAIL_LIMIT = 14;
 const EASE = [0.16, 1, 0.3, 1] as const;
 
+const VALID_SORTS = new Set<SortKey>([
+  'cost:-1',
+  'cost:1',
+  'year:-1',
+  'year:1',
+  'added:-1',
+  'added:1',
+  'hp:-1',
+  'hp:1',
+  'speed:-1',
+  'speed:1',
+  'brake:-1',
+  'seat:-1',
+  'name:1',
+  'name:-1',
+]);
+
+function hasFilterCriteria(f: FilterState): boolean {
+  return (
+    f.q.trim().length > 0 ||
+    f.dealer !== '' ||
+    f.fuel !== '' ||
+    f.asp !== '' ||
+    f.seat !== '' ||
+    f.status !== '' ||
+    f.yMin !== '' ||
+    f.yMax !== '' ||
+    f.cMin !== '' ||
+    f.cMax !== '' ||
+    f.hpMin !== '' ||
+    f.spMin !== ''
+  );
+}
+
+function readStateFromParams(params: URLSearchParams): {
+  filters: FilterState;
+  mode: ViewMode;
+  page: number;
+} {
+  const statusRaw = params.get('status') ?? '';
+  const status: FilterState['status'] =
+    statusRaw === '0' || statusRaw === '1' || statusRaw === '2' ? statusRaw : '';
+  const sortRaw = params.get('sort') as SortKey | null;
+  const sort: SortKey = sortRaw && VALID_SORTS.has(sortRaw) ? sortRaw : DEFAULT_FILTERS.sort;
+
+  const filters: FilterState = {
+    q: params.get('q') ?? '',
+    dealer: params.get('dealer') ?? '',
+    fuel: params.get('fuel') ?? '',
+    asp: params.get('asp') ?? '',
+    seat: params.get('seat') ?? '',
+    status,
+    yMin: params.get('yMin') ?? '',
+    yMax: params.get('yMax') ?? '',
+    cMin: params.get('cMin') ?? '',
+    cMax: params.get('cMax') ?? '',
+    hpMin: params.get('hpMin') ?? '',
+    spMin: params.get('spMin') ?? '',
+    sort,
+  };
+
+  const pageRaw = Number.parseInt(params.get('page') ?? '1', 10);
+  const page = Number.isFinite(pageRaw) && pageRaw > 0 ? pageRaw : 1;
+  const forceAll = hasFilterCriteria(filters) || sort !== DEFAULT_FILTERS.sort;
+  const mode: ViewMode = params.get('mode') === 'all' || forceAll ? 'all' : 'browse';
+
+  return { filters, mode, page };
+}
+
+function buildParamsFromState(
+  filters: FilterState,
+  mode: ViewMode,
+  page: number,
+): URLSearchParams {
+  const params = new URLSearchParams();
+  const q = filters.q.trim();
+  if (q) params.set('q', q);
+  if (filters.dealer) params.set('dealer', filters.dealer);
+  if (filters.fuel) params.set('fuel', filters.fuel);
+  if (filters.asp) params.set('asp', filters.asp);
+  if (filters.seat) params.set('seat', filters.seat);
+  if (filters.status) params.set('status', filters.status);
+  if (filters.yMin) params.set('yMin', filters.yMin);
+  if (filters.yMax) params.set('yMax', filters.yMax);
+  if (filters.cMin) params.set('cMin', filters.cMin);
+  if (filters.cMax) params.set('cMax', filters.cMax);
+  if (filters.hpMin) params.set('hpMin', filters.hpMin);
+  if (filters.spMin) params.set('spMin', filters.spMin);
+  if (filters.sort !== DEFAULT_FILTERS.sort) params.set('sort', filters.sort);
+
+  if (mode === 'all') {
+    if (!hasFilterCriteria(filters) && filters.sort === DEFAULT_FILTERS.sort) {
+      params.set('mode', 'all');
+    }
+    if (page > 1) params.set('page', String(page));
+  }
+  return params;
+}
+
 interface RailSection {
   id: string;
   title: string;
@@ -126,14 +225,15 @@ function sortCars(list: CarSummary[], sortKey: SortKey): CarSummary[] {
 
 export function HomePage() {
   const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const initialState = useMemo(() => readStateFromParams(searchParams), []);
   const [catalog, setCatalog] = useState<CatalogData | null>(() => getCachedCatalog());
   const [error, setError] = useState<string | null>(null);
-  const [mode, setMode] = useState<ViewMode>('browse');
-  const [filters, setFilters] = useState<FilterState>(DEFAULT_FILTERS);
-  const [searchDraft, setSearchDraft] = useState('');
+  const [mode, setMode] = useState<ViewMode>(initialState.mode);
+  const [filters, setFilters] = useState<FilterState>(initialState.filters);
+  const [searchDraft, setSearchDraft] = useState(initialState.filters.q);
   const [filterOpen, setFilterOpen] = useState(false);
-  const [curPage, setCurPage] = useState(1);
+  const [curPage, setCurPage] = useState(initialState.page);
   const [mountedCount, setMountedCount] = useState(INIT_BATCH);
   const [agoText, setAgoText] = useState('');
 
@@ -164,6 +264,15 @@ export function HomePage() {
     const slug = catalog.keyToSlug.get(legacyKey.toLowerCase());
     if (slug) navigate(`/car/${slug}/`, { replace: true });
   }, [catalog, searchParams, navigate]);
+
+  // Keep active filters, sort, mode, and page in URL query params across refreshes.
+  useEffect(() => {
+    if (searchParams.has('car')) return;
+    const next = buildParamsFromState(filters, mode, curPage);
+    if (next.toString() !== searchParams.toString()) {
+      setSearchParams(next, { replace: true });
+    }
+  }, [filters, mode, curPage, searchParams, setSearchParams]);
 
   useEffect(() => {
     if (!catalog) return;
