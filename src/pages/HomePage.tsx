@@ -16,6 +16,7 @@ import {
   formatNumber,
   formatWibDateTime,
   isNewCar,
+  isUpdatedCar,
   parsePositiveInput,
 } from '../lib/format';
 import {
@@ -39,6 +40,7 @@ const VALID_SORTS = new Set<SortKey>([
   'year:1',
   'added:-1',
   'added:1',
+  'updated:-1',
   'hp:-1',
   'hp:1',
   'speed:-1',
@@ -73,7 +75,7 @@ function readStateFromParams(params: URLSearchParams): {
 } {
   const statusRaw = params.get('status') ?? '';
   const status: FilterState['status'] =
-    statusRaw === '0' || statusRaw === '1' || statusRaw === '2' ? statusRaw : '';
+    statusRaw === '0' || statusRaw === '1' || statusRaw === '2' || statusRaw === '3' ? statusRaw : '';
   const sortRaw = params.get('sort') as SortKey | null;
   const sort: SortKey = sortRaw && VALID_SORTS.has(sortRaw) ? sortRaw : DEFAULT_FILTERS.sort;
 
@@ -213,6 +215,11 @@ function sortCars(list: CarSummary[], sortKey: SortKey): CarSummary[] {
       if (df) return df;
       const yf = Number(a.year === null) - Number(b.year === null) || ((a.year ?? 0) - (b.year ?? 0)) * dir;
       return yf || a.name.localeCompare(b.name);
+    }
+    if (field === 'updated') {
+      const df = (a.updated - b.updated) * dir;
+      if (df) return df;
+      return (b.cost ?? 0) - (a.cost ?? 0) || a.name.localeCompare(b.name);
     }
     const va = a[field as 'cost' | 'year' | 'hp' | 'speed' | 'brake' | 'seat'];
     const vb = b[field as 'cost' | 'year' | 'hp' | 'speed' | 'brake' | 'seat'];
@@ -356,6 +363,8 @@ export function HomePage() {
       if (filters.status) {
         if (filters.status === '2') {
           if (!isNewCar(car.added)) return false;
+        } else if (filters.status === '3') {
+          if (!isUpdatedCar(car.updated)) return false;
         } else if (car.unob !== (filters.status === '1')) {
           return false;
         }
@@ -408,6 +417,7 @@ export function HomePage() {
     const byYear = sortCars(catalog.cars, 'year:-1');
     const bySpeed = sortCars(catalog.cars, 'speed:-1');
     const newCars = byCost.filter((c) => isNewCar(c.added)).sort((a, b) => b.added - a.added || (b.cost ?? 0) - (a.cost ?? 0));
+    const updatedCars = byCost.filter((c) => isUpdatedCar(c.updated)).sort((a, b) => b.updated - a.updated || (b.cost ?? 0) - (a.cost ?? 0));
     const unobCars = byCost.filter((c) => c.unob);
 
     const openPreset = (patch: Partial<FilterState>) => {
@@ -427,6 +437,15 @@ export function HomePage() {
         total: newCars.length,
         items: newCars.slice(0, RAIL_LIMIT),
         onSeeAll: () => openPreset({ status: '2', sort: 'added:-1' }),
+      });
+    }
+    if (updatedCars.length > 0) {
+      sections.push({
+        id: 'diperbarui',
+        title: 'Baru Diperbarui',
+        total: updatedCars.length,
+        items: updatedCars.slice(0, RAIL_LIMIT),
+        onSeeAll: () => openPreset({ status: '3', sort: 'updated:-1' }),
       });
     }
     sections.push(
@@ -524,7 +543,9 @@ export function HomePage() {
           ? 'Obtainable'
           : filters.status === '1'
             ? 'Unobtainable'
-            : 'Baru (3 hari)';
+            : filters.status === '2'
+              ? 'Baru (3 hari)'
+              : 'Diperbarui (3 hari)';
       chips.push({
         key: 'status',
         label,
@@ -559,7 +580,10 @@ export function HomePage() {
         <p className="hero-meta">
           {catalog ? (
             <>
-              <strong>{formatNumber(catalog.meta.total)}</strong> mobil · update{' '}
+              <strong>{formatNumber(catalog.meta.total)}</strong> mobil
+              {(catalog.meta.newCount ?? 0) > 0 ? ` · ${formatNumber(catalog.meta.newCount)} baru` : ''}
+              {(catalog.meta.updatedCount ?? 0) > 0 ? ` · ${formatNumber(catalog.meta.updatedCount)} diperbarui` : ''}
+              {' · update '}
               <time dateTime={new Date(catalog.meta.updatedMs).toISOString()}>
                 {formatWibDateTime(catalog.meta.updatedMs, true)}
               </time>
@@ -651,6 +675,7 @@ export function HomePage() {
           <option value="year:1">Tahun terlama</option>
           <option value="added:-1">Baru masuk</option>
           <option value="added:1">Terlama masuk</option>
+          <option value="updated:-1">Baru diperbarui</option>
           <option value="hp:-1">HP tertinggi</option>
           <option value="hp:1">HP terendah</option>
           <option value="speed:-1">Top speed tertinggi</option>

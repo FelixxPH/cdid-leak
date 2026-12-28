@@ -1,8 +1,10 @@
 import { getBucketId } from './format';
-import type { CarDetail, CarSummary, CatalogData, RawIndexPayload } from '../types';
+import type { CarDetail, CarSummary, CatalogData, GameData, RawIndexPayload } from '../types';
 
 let catalogPromise: Promise<CatalogData> | null = null;
 let cachedCatalog: CatalogData | null = null;
+let gameDataPromise: Promise<GameData | null> | null = null;
+let cachedGameData: GameData | null = null;
 const bucketCache = new Map<string, Promise<Record<string, CarDetail>>>();
 
 function parseCatalog(idx: RawIndexPayload): CatalogData {
@@ -38,6 +40,7 @@ function parseCatalog(idx: RawIndexPayload): CatalogData {
     const unob = row[13] === 1;
     const imgId = row[14] || null;
     const added = row[15] || 0;
+    const updated = row[16] || 0;
 
     if (dealer !== '-') dealerSet.add(dealer);
     if (asp) aspSet.add(asp);
@@ -64,6 +67,7 @@ function parseCatalog(idx: RawIndexPayload): CatalogData {
       unob,
       imgId,
       added,
+      updated,
       find: `${key} ${name} ${dealer} ${fuel} ${engine} ${asp} ${year ?? ''}`.toLowerCase(),
     };
 
@@ -112,7 +116,7 @@ export function loadCatalog(forceRetry = false): Promise<CatalogData> {
     cachedCatalog = null;
   }
   if (!catalogPromise) {
-    catalogPromise = fetch('/data/idx.json')
+    catalogPromise = fetch('/data/idx.json', { cache: 'no-cache' })
       .then((res) => {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         return res.json() as Promise<RawIndexPayload>;
@@ -134,7 +138,9 @@ function loadBucket(bucketId: string): Promise<Record<string, CarDetail>> {
   const existing = bucketCache.get(bucketId);
   if (existing) return existing;
 
-  const promise = fetch(`/data/b/${bucketId}.json`)
+  const version = cachedCatalog?.meta.updatedMs ?? '';
+  const url = version ? `/data/b/${bucketId}.json?v=${version}` : `/data/b/${bucketId}.json`;
+  const promise = fetch(url)
     .then((res) => {
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       return res.json() as Promise<Record<string, CarDetail>>;
@@ -157,4 +163,32 @@ export function prefetchCarDetail(slug: string): void {
   void loadBucket(getBucketId(slug)).catch(() => {
     // Prefetch failures are ignored; navigation handles error display.
   });
+}
+
+export function getCachedGameData(): GameData | null {
+  return cachedGameData;
+}
+
+export function loadGameData(forceRetry = false): Promise<GameData | null> {
+  if (forceRetry) {
+    gameDataPromise = null;
+    cachedGameData = null;
+  }
+  if (!gameDataPromise) {
+    gameDataPromise = fetch('/data/game.json', { cache: 'no-cache' })
+      .then((res) => {
+        if (res.status === 404) return null;
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.json() as Promise<GameData>;
+      })
+      .then((data) => {
+        cachedGameData = data;
+        return data;
+      })
+      .catch(() => {
+        gameDataPromise = null;
+        return null;
+      });
+  }
+  return gameDataPromise;
 }

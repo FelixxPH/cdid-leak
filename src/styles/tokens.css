@@ -8,6 +8,7 @@
   --accent-subtle: rgba(45, 123, 239, 0.14);
   --cta: #2169d9;
   --cta-hover: #2d7bef;
+  --badge-updated: #d97706;
   --text: #f8fafc;
   --sub: #94a3b8;
   --muted: #8b95a5;
@@ -27,6 +28,7 @@
   --accent-subtle: rgba(33, 105, 217, 0.12);
   --cta: #2169d9;
   --cta-hover: #1b5ec4;
+  --badge-updated: #b45309;
   --text: #0f172a;
   --sub: #475569;
   --muted: #526071;

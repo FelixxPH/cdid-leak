@@ -3,7 +3,7 @@ import { Image as ImageIcon } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { prefetchCarDetail } from '../lib/catalog';
-import { formatNumber, formatRupiah, isNewCar } from '../lib/format';
+import { formatNumber, formatRupiah, isNewCar, isUpdatedCar } from '../lib/format';
 import type { CarSummary } from '../types';
 
 interface CarCardProps {
@@ -17,6 +17,7 @@ export function CarCard({ car, index = 0 }: CarCardProps) {
   const [loaded, setLoaded] = useState(false);
   const [failed, setFailed] = useState(false);
   const isNew = isNewCar(car.added);
+  const isUpdated = isUpdatedCar(car.updated);
   const metaParts = [car.dealer, formatNumber(car.hp, '', ' HP'), formatNumber(car.speed, '', ' km/h')];
   if (car.unob) metaParts.push('Unobtainable');
   const metaText = metaParts.join(' · ');
@@ -35,7 +36,12 @@ export function CarCard({ car, index = 0 }: CarCardProps) {
         onFocus={() => prefetchCarDetail(car.slug)}
       >
         <div className="card-media">
-          {isNew && <span className="badge-new">NEW</span>}
+          {(isNew || isUpdated) && (
+            <div className="badge-stack">
+              {isNew && <span className="badge-new">NEW</span>}
+              {isUpdated && <span className="badge-updated">UPDATED</span>}
+            </div>
+          )}
           {(!car.imgId || !loaded || failed) && (
             <span className="ph-wrap" aria-hidden="true">
               <ImageIcon size={22} strokeWidth={1.4} />

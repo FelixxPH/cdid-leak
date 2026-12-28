@@ -137,6 +137,7 @@ export function FilterSheet({
           <option value="0">Obtainable</option>
           <option value="1">Unobtainable</option>
           <option value="2">Baru (3 hari)</option>
+          <option value="3">Diperbarui (3 hari)</option>
         </select>
       </label>
 

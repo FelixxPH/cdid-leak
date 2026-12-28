@@ -1,4 +1,5 @@
 const NEW_TTL_MS = 3 * 86400 * 1000;
+const UPDATED_TTL_MS = 3 * 86400 * 1000;
 const nf = new Intl.NumberFormat('id-ID');
 const RE_ASSET_ID = /(\d{5,})/;
 
@@ -99,6 +100,10 @@ export function parsePositiveInput(raw: string): number | null {
 
 export function isNewCar(addedUnixSec: number): boolean {
   return addedUnixSec > 0 && Date.now() - addedUnixSec * 1000 < NEW_TTL_MS;
+}
+
+export function isUpdatedCar(updatedUnixSec: number): boolean {
+  return updatedUnixSec > 0 && Date.now() - updatedUnixSec * 1000 < UPDATED_TTL_MS;
 }
 
 export function formatAgo(timestampMs: number): string {

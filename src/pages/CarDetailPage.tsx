@@ -4,15 +4,20 @@ import {
   ChevronLeft,
   Copy,
   Download,
+  Gift,
+  GitCompare,
   Image as ImageIcon,
   Share2,
+  Wrench,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
   getCachedCatalog,
+  getCachedGameData,
   loadCarDetail,
   loadCatalog,
+  loadGameData,
   prefetchCarDetail,
 } from '../lib/catalog';
 import {
@@ -26,14 +31,53 @@ import {
   formatSpecValue,
   formatWibDateTime,
   isNewCar,
+  isUpdatedCar,
   parseRobloxColor,
   toNumeric,
 } from '../lib/format';
-import type { CarDetail, CarSummary, CatalogData } from '../types';
+import type { CarDetail, CarSummary, CatalogData, GameData } from '../types';
+
+const PASS_LABELS: Record<string, string> = {
+  LimitedCar: 'Limited',
+  ExclusiveCar: 'Exclusive',
+  LuxuryCar: 'Luxury Pass',
+  RareImportCar: 'Rare Imports',
+  RetroCar: 'Retro Pass',
+  EmergencyCar: 'Emergency',
+  NewCar: 'New',
+};
+
+const TUNING_LABELS: Record<string, string> = {
+  ecu: 'ECU Remap',
+  internals: 'Engine Internals',
+  turbo: 'Turbo',
+  supercharger: 'Supercharger',
+  twincharger: 'TwinCharger',
+};
+
+const BOX_LABELS: Record<string, string> = {
+  MinigameBox: 'Minigame Box',
+  RaidBox: 'Raid Box',
+  LimitedBox: 'Limited Box',
+  RobuxBox: 'Robux Box',
+  GamepassBox: 'Gamepass Box',
+  LegendaryBox: 'Legendary Box',
+  EpicBox: 'Epic Box',
+  RareBox: 'Rare Box',
+  CommonBox: 'Common Box',
+};
+
+function formatDropPct(frac: number): string {
+  const pct = frac * 100;
+  if (pct < 0.01) return `${pct.toFixed(4)}%`;
+  if (pct < 0.1) return `${pct.toFixed(3)}%`;
+  if (pct < 1) return `${pct.toFixed(2)}%`;
+  return `${pct % 1 === 0 ? pct.toFixed(0) : pct.toFixed(2)}%`;
+}
 
 const EASE = [0.16, 1, 0.3, 1] as const;
 
-type SpecTab = 'main' | 'tech';
+type SpecTab = 'main' | 'tech' | 'calc';
 
 function SpecRows({
   keys,
@@ -106,22 +150,36 @@ function SpecRows({
 export function CarDetailPage() {
   const { slug = '' } = useParams();
   const [catalog, setCatalog] = useState<CatalogData | null>(() => getCachedCatalog());
+  const [gameData, setGameData] = useState<GameData | null>(() => getCachedGameData());
   const [detail, setDetail] = useState<CarDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<SpecTab>('main');
   const [copiedState, setCopiedState] = useState<'share' | 'json' | string | null>(null);
+  const [calcInternals, setCalcInternals] = useState(0);
+  const [calcBrake, setCalcBrake] = useState(0);
+  const [calcEcu, setCalcEcu] = useState(0);
+  const [calcLimiter, setCalcLimiter] = useState(false);
 
   useEffect(() => {
     let active = true;
     setLoading(true);
     setError(null);
     setActiveTab('main');
+    setCalcInternals(0);
+    setCalcBrake(0);
+    setCalcEcu(0);
+    setCalcLimiter(false);
 
-    Promise.all([catalog ? Promise.resolve(catalog) : loadCatalog(), loadCarDetail(slug)])
-      .then(([cat, det]) => {
+    Promise.all([
+      catalog ? Promise.resolve(catalog) : loadCatalog(),
+      gameData ? Promise.resolve(gameData) : loadGameData(),
+      loadCarDetail(slug),
+    ])
+      .then(([cat, gd, det]) => {
         if (!active) return;
         setCatalog(cat);
+        setGameData(gd);
         setDetail(det);
       })
       .catch((err: unknown) => {
@@ -135,7 +193,7 @@ export function CarDetailPage() {
     return () => {
       active = false;
     };
-  }, [slug, catalog]);
+  }, [slug, catalog, gameData]);
 
   const car: CarSummary | null = useMemo(
     () => (catalog ? (catalog.slugMap.get(slug) ?? null) : null),
@@ -234,6 +292,8 @@ export function CarDetailPage() {
   }
 
   const isNew = isNewCar(car.added);
+  const isUpdated = isUpdatedCar(car.updated);
+  const recentChanges = isUpdated && detail.changes ? detail.changes : [];
   const mediaItems: { label: string; id: string; filename: string; priority?: boolean }[] = [];
   if (car.imgId) {
     mediaItems.push({
@@ -284,6 +344,7 @@ export function CarDetailPage() {
           <div className="car-title-row">
             <h1 className="car-h1">{car.name}</h1>
             {isNew && <span className="badge-new badge-inline">NEW</span>}
+            {isUpdated && <span className="badge-updated badge-inline">UPDATED</span>}
           </div>
           <p className="car-id">
             {car.key} · update {formatWibDateTime(catalog?.meta.updatedMs ?? 0, false)}
@@ -293,6 +354,10 @@ export function CarDetailPage() {
         <div className="car-top-right">
           <span className="car-price">{formatRupiah(car.cost)}</span>
           <div className="car-actions">
+            <Link className="btn btn-quiet btn-sm" to={`/compare?cars=${car.slug}`}>
+              <GitCompare className="ico-sm" strokeWidth={1.75} aria-hidden="true" />
+              <span>Bandingkan</span>
+            </Link>
             <button
               className={copiedState === 'share' ? 'btn btn-done btn-sm' : 'btn btn-primary btn-sm'}
               type="button"
@@ -386,10 +451,127 @@ export function CarDetailPage() {
               <div className="stat-label">Status</div>
               <div className="stat-val">{car.unob ? 'Unobtainable' : 'Obtainable'}</div>
             </div>
+            {car.cost !== null && (
+              <div>
+                <div className="stat-label">
+                  Harga Jual ({Math.round((gameData?.vehiclePrices.SellRate ?? 0.8) * 100)}%)
+                </div>
+                <div className="stat-val">
+                  {formatRupiah(Math.round(car.cost * (gameData?.vehiclePrices.SellRate ?? 0.8)))}
+                </div>
+              </div>
+            )}
+            {detail.extra?.odometer && (
+              <div>
+                <div className="stat-label">Odometer Dealer</div>
+                <div className="stat-val">
+                  {formatNumber(detail.extra.odometer[0])}–{formatNumber(detail.extra.odometer[1])} km
+                </div>
+              </div>
+            )}
           </div>
+
+          {detail.extra && (
+            <div className="extra-meta-box">
+              {detail.extra.passes && detail.extra.passes.length > 0 && (
+                <div className="extra-group">
+                  <span className="extra-label">Akses / Kategori</span>
+                  <div className="chip-row">
+                    {detail.extra.passes.map((p) => (
+                      <span key={p} className="meta-chip">
+                        {PASS_LABELS[p] ?? p}
+                      </span>
+                    ))}
+                    {detail.extra.limitedStock === 'new' && (
+                      <span className="meta-chip is-warn">New Limited Stock</span>
+                    )}
+                    {detail.extra.limitedStock === 'archive' && (
+                      <span className="meta-chip">Limited Stock</span>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {(detail.extra.noMod || (detail.extra.tuning && detail.extra.tuning.length > 0)) && (
+                <div className="extra-group">
+                  <span className="extra-label">Kompatibilitas Tuning</span>
+                  <div className="chip-row">
+                    {detail.extra.noMod ? (
+                      <span className="meta-chip is-warn">Tidak bisa dimodif</span>
+                    ) : (
+                      detail.extra.tuning?.map((t) => (
+                        <span key={t} className="meta-chip is-accent">
+                          {TUNING_LABELS[t] ?? t}
+                        </span>
+                      ))
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {detail.extra.fuels && detail.extra.fuels.length > 0 && (
+                <div className="extra-group">
+                  <span className="extra-label">BBM yang Cocok</span>
+                  <div className="chip-row">
+                    {detail.extra.fuels.map((f) => {
+                      const fp = gameData?.fuelPrices[f];
+                      return (
+                        <span key={f} className="meta-chip">
+                          {f}
+                          {fp ? ` (${formatRupiah(fp)})` : ''}
+                        </span>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {detail.extra.boxes && detail.extra.boxes.length > 0 && (
+                <div className="extra-group">
+                  <span className="extra-label">
+                    <Gift className="ico-xs" aria-hidden="true" /> Bisa didapat dari Box
+                  </span>
+                  <div className="chip-row">
+                    {detail.extra.boxes.map((b) => (
+                      <Link
+                        key={`${b.box}-${b.tier}`}
+                        to={`/boxes?box=${b.box}`}
+                        className="meta-chip is-link"
+                      >
+                        {BOX_LABELS[b.box] ?? b.box} · {b.tier} ({formatDropPct(b.itemChance)})
+                      </Link>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
         <div>
+          {recentChanges.length > 0 && (
+            <section className="changes-box" aria-label="Perubahan terbaru">
+              <div className="changes-head">
+                <span>Perubahan terbaru ({recentChanges.length})</span>
+                <span className="changes-time tabular">
+                  {formatWibDateTime((detail.updatedAt ?? car.updated) * 1000, false)}
+                </span>
+              </div>
+              <div className="changes-list">
+                {recentChanges.map((change) => (
+                  <div key={change.field} className="change-row">
+                    <span className="change-field">{LABELS[change.field] ?? change.field}</span>
+                    <span className="change-vals">
+                      <span className="change-old">{formatSpecValue(change.field, change.old)}</span>
+                      <span className="change-arrow" aria-hidden="true">→</span>
+                      <span className="change-new">{formatSpecValue(change.field, change.new)}</span>
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+
           <div className="spec-tabs" role="tablist" aria-label="Kategori spesifikasi">
             <button
               className="spec-tab"
@@ -427,6 +609,26 @@ export function CarDetailPage() {
                 )}
               </button>
             )}
+            {gameData && (
+              <button
+                className="spec-tab"
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'calc'}
+                aria-controls="spec-pane-calc"
+                onClick={() => setActiveTab('calc')}
+              >
+                <Wrench className="ico-xs" style={{ marginRight: 5 }} aria-hidden="true" />
+                Upgrade &amp; Farming
+                {activeTab === 'calc' && (
+                  <m.span
+                    layoutId="spec-tab-indicator"
+                    className="spec-tab-line"
+                    transition={{ duration: 0.22, ease: EASE }}
+                  />
+                )}
+              </button>
+            )}
           </div>
 
           <AnimatePresence mode="wait">
@@ -442,7 +644,7 @@ export function CarDetailPage() {
               >
                 <SpecRows keys={mainKeys} props={detail.props} />
               </m.div>
-            ) : (
+            ) : activeTab === 'tech' ? (
               <m.div
                 key="tech"
                 id="spec-pane-tech"
@@ -454,6 +656,182 @@ export function CarDetailPage() {
               >
                 <SpecRows keys={techKeys} props={detail.props} />
               </m.div>
+            ) : (
+              gameData && (
+                <m.section
+                  key="calc"
+                  id="spec-pane-calc"
+                  role="tabpanel"
+                  className="calc-panel"
+                  style={{ marginTop: 14 }}
+                  initial={{ opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -4 }}
+                  transition={{ duration: 0.18, ease: EASE }}
+                  aria-label="Kalkulator upgrade dan farming"
+                >
+                  {(() => {
+                    const vp = gameData.vehiclePrices;
+                    const canInternals = Boolean(detail.extra?.tuning?.includes('internals'));
+                    const canEcu = Boolean(detail.extra?.tuning?.includes('ecu'));
+                    const noMod = Boolean(detail.extra?.noMod);
+
+                    const intPrices = [
+                      0,
+                      vp.EngineInternalsStage1Price ?? 45000000,
+                      vp.EngineInternalsStage2Price ?? 55000000,
+                      vp.EngineInternalsStage3Price ?? 70000000,
+                    ];
+                    const intMults = [
+                      1,
+                      vp.HorsepowerLevel1 ?? 1.1,
+                      vp.HorsepowerLevel2 ?? 1.3,
+                      vp.HorsepowerLevel3 ?? 1.5,
+                    ];
+                    const bfPrices = [
+                      0,
+                      vp.BFLevel1Price ?? 10000000,
+                      vp.BFLevel2Price ?? 25000000,
+                      vp.BFLevel3Price ?? 40000000,
+                    ];
+                    const bfAdd = [
+                      0,
+                      vp.BrakeforceLevel1 ?? 300,
+                      vp.BrakeforceLevel2 ?? 750,
+                      vp.BrakeforceLevel3 ?? 1500,
+                    ];
+                    const ecuPrices = [
+                      0,
+                      vp.ECURemapStage1Price ?? 2000000,
+                      vp.ECURemapStage2Price ?? 4500000,
+                      vp.ECURemapStage3Price ?? 6000000,
+                    ];
+                    const limiterPrice = vp.DeleteLimiter ?? 100000000;
+
+                    const modCost =
+                      (canInternals ? intPrices[calcInternals] : 0) +
+                      bfPrices[calcBrake] +
+                      (canEcu ? ecuPrices[calcEcu] : 0) +
+                      (calcLimiter ? limiterPrice : 0);
+                    const totalCost = (car.cost ?? 0) + modCost;
+                    const projHp =
+                      car.hp !== null
+                        ? Math.round(car.hp * (canInternals ? intMults[calcInternals] : 1))
+                        : null;
+                    const projBrake = car.brake !== null ? car.brake + bfAdd[calcBrake] : null;
+
+                    const jobSalary = gameData.jobs.list[0]?.salary ?? 14000000;
+                    const jobSalaryPass = Math.round(
+                      jobSalary * (1 + (gameData.jobs.gamepassBonus || 0.5)),
+                    );
+                    const mgWinCash =
+                      gameData.minigame.Reward?.PublicServer?.WIN_CASH_REWARD ?? 100000000;
+
+                    const shifts = totalCost > 0 ? Math.ceil(totalCost / jobSalary) : 0;
+                    const shiftsPass = totalCost > 0 ? Math.ceil(totalCost / jobSalaryPass) : 0;
+                    const mgWins = totalCost > 0 ? Math.ceil(totalCost / mgWinCash) : 0;
+
+                    return (
+                      <>
+                        {!noMod && (
+                          <div className="calc-controls">
+                            <div className="calc-row">
+                              <span className="extra-label">
+                                Engine Internals {!canInternals ? '(tidak didukung)' : ''}
+                              </span>
+                              <div className="seg-group">
+                                {['Stock', 'Lv 1', 'Lv 2', 'Lv 3'].map((lbl, idx) => (
+                                  <button
+                                    key={lbl}
+                                    type="button"
+                                    disabled={!canInternals}
+                                    className={
+                                      calcInternals === idx ? 'seg-btn is-active' : 'seg-btn'
+                                    }
+                                    onClick={() => setCalcInternals(idx)}
+                                  >
+                                    {lbl}
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+
+                            <div className="calc-row">
+                              <span className="extra-label">Brake Force</span>
+                              <div className="seg-group">
+                                {['Stock', 'Lv 1', 'Lv 2', 'Lv 3'].map((lbl, idx) => (
+                                  <button
+                                    key={lbl}
+                                    type="button"
+                                    className={calcBrake === idx ? 'seg-btn is-active' : 'seg-btn'}
+                                    onClick={() => setCalcBrake(idx)}
+                                  >
+                                    {lbl}
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+
+                            {canEcu && (
+                              <div className="calc-row">
+                                <span className="extra-label">ECU Remap</span>
+                                <div className="seg-group">
+                                  {['Stock', 'Lv 1', 'Lv 2', 'Lv 3'].map((lbl, idx) => (
+                                    <button
+                                      key={lbl}
+                                      type="button"
+                                      className={calcEcu === idx ? 'seg-btn is-active' : 'seg-btn'}
+                                      onClick={() => setCalcEcu(idx)}
+                                    >
+                                      {lbl}
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+                            )}
+
+                            <div className="calc-row">
+                              <label className="toggle-chip">
+                                <input
+                                  type="checkbox"
+                                  checked={calcLimiter}
+                                  onChange={(e) => setCalcLimiter(e.target.checked)}
+                                />
+                                <span>Delete Limiter ({formatRupiah(limiterPrice)})</span>
+                              </label>
+                            </div>
+                          </div>
+                        )}
+
+                        <div className="calc-summary">
+                          <div className="mini-stat">
+                            <span className="mini-stat-label">Proyeksi HP</span>
+                            <strong className="mini-stat-val">
+                              {projHp !== null ? formatNumber(projHp, '', ' HP') : '-'}
+                            </strong>
+                          </div>
+                          <div className="mini-stat">
+                            <span className="mini-stat-label">Proyeksi Brake</span>
+                            <strong className="mini-stat-val">
+                              {projBrake !== null ? formatNumber(projBrake) : '-'}
+                            </strong>
+                          </div>
+                          <div className="mini-stat">
+                            <span className="mini-stat-label">Total (Mobil + Mod)</span>
+                            <strong className="mini-stat-val">{formatRupiah(totalCost)}</strong>
+                          </div>
+                          <div className="mini-stat">
+                            <span className="mini-stat-label">Estimasi Kerja</span>
+                            <strong className="mini-stat-val">
+                              {shifts} shift ({shiftsPass} w/ pass) · {mgWins}× menang minigame
+                            </strong>
+                          </div>
+                        </div>
+                      </>
+                    );
+                  })()}
+                </m.section>
+              )
             )}
           </AnimatePresence>
         </div>

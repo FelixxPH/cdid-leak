@@ -1,4 +1,5 @@
 import concurrent.futures
+import hashlib
 import json
 import os
 import re
@@ -15,6 +16,8 @@ BASE_DIR = Path(__file__).resolve().parent
 CANONICAL_BASE = "https://cdid-leak.lixlabs.id"
 LOGO_FILE = "logo-text.png"
 HISTORY_FILE = BASE_DIR / "first_seen.json"
+STATE_FILE = BASE_DIR / "car_history.json"
+GAME_DATA_FILE = BASE_DIR / "game_data.json"
 OUT = BASE_DIR / "dist/cdid"
 ASSETS_DIR = OUT / "assets"
 DATA_DIR = OUT / "data"
@@ -49,6 +52,8 @@ RESERVED_WIN = {
 
 NEW_DAYS = 3
 NEW_TTL_SEC = NEW_DAYS * 86400
+UPDATED_DAYS = 3
+UPDATED_TTL_SEC = UPDATED_DAYS * 86400
 WIB = timezone(timedelta(hours=7))
 
 CF_HEADERS = """/*
@@ -56,6 +61,12 @@ CF_HEADERS = """/*
   X-Content-Type-Options: nosniff
   Referrer-Policy: strict-origin-when-cross-origin
   Permissions-Policy: geolocation=(), camera=(), microphone=()
+
+/
+  Cache-Control: public, max-age=0, must-revalidate
+
+/index.html
+  Cache-Control: public, max-age=0, must-revalidate
 
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
@@ -67,10 +78,13 @@ CF_HEADERS = """/*
   Cache-Control: public, max-age=604800
 
 /data/idx.json
-  Cache-Control: public, max-age=300
+  Cache-Control: public, max-age=0, must-revalidate
+
+/data/game.json
+  Cache-Control: public, max-age=0, must-revalidate
 
 /data/b/*
-  Cache-Control: public, max-age=300
+  Cache-Control: public, max-age=0, must-revalidate
 """
 
 CF_REDIRECTS = "/* /index.html 200\n"
@@ -152,30 +166,176 @@ def simpan_riwayat_atomik(riwayat: dict[str, int]) -> None:
     sementara.replace(HISTORY_FILE)
 
 
-def muat_dan_perbarui_riwayat(data_mobil: dict, sekarang: int) -> tuple[dict[str, int], int, bool]:
-    # Run pertama membuat baseline agar mobil lama tidak semuanya tercatat NEW.
-    if not HISTORY_FILE.is_file():
-        riwayat = {key: 0 for key in data_mobil}
-        simpan_riwayat_atomik(riwayat)
-        return riwayat, 0, True
-
-    raw = json.loads(HISTORY_FILE.read_text(encoding="utf-8"))
-    if not isinstance(raw, dict):
-        raise ValueError(f"format {HISTORY_FILE.name} rusak, harus berupa JSON object")
-
-    riwayat = {str(k): int(v or 0) for k, v in raw.items()}
-    tambahan = 0
-    for key in data_mobil:
-        if key not in riwayat:
-            riwayat[key] = sekarang
-            tambahan += 1
-
-    if tambahan:
-        simpan_riwayat_atomik(riwayat)
-    return riwayat, tambahan, False
+def simpan_state_atomik(state: dict) -> None:
+    sementara = STATE_FILE.with_suffix(".json.tmp")
+    sementara.write_text(json.dumps(state, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    sementara.replace(STATE_FILE)
 
 
-def kumpulkan_id_aset(data_mobil: dict) -> list[str]:
+def normalisasi_nilai_diff(v):
+    if v is None or isinstance(v, bool):
+        return v
+    if isinstance(v, int):
+        return v
+    if isinstance(v, float):
+        if v != v or v in (float("inf"), float("-inf")):
+            return None
+        return int(v) if v.is_integer() else round(v, 4)
+    if isinstance(v, str):
+        return re.sub(r"\s+", " ", v).strip()
+    if isinstance(v, dict):
+        return {str(k): normalisasi_nilai_diff(v[k]) for k in sorted(v.keys(), key=str)}
+    if isinstance(v, list):
+        return [normalisasi_nilai_diff(item) for item in v]
+    return str(v)
+
+
+def hash_props(norm_props: dict) -> str:
+    payload = json.dumps(norm_props, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
+
+
+def hitung_perubahan(lama: dict, baru: dict) -> list[dict]:
+    semua_key = sorted(set(lama.keys()) | set(baru.keys()))
+    perubahan: list[dict] = []
+    for k in semua_key:
+        old_v = lama.get(k)
+        new_v = baru.get(k)
+        if old_v != new_v:
+            perubahan.append({"field": k, "old": old_v, "new": new_v})
+    return perubahan
+
+
+def muat_dan_perbarui_state(data_mobil: dict, sekarang: int) -> tuple[dict[str, dict], int, int, bool]:
+    # Sinkronkan first_seen.json untuk kompatibilitas mundur.
+    if HISTORY_FILE.is_file():
+        raw_fs = json.loads(HISTORY_FILE.read_text(encoding="utf-8"))
+        if not isinstance(raw_fs, dict):
+            raise ValueError(f"format {HISTORY_FILE.name} rusak, harus berupa JSON object")
+        first_seen = {str(k): int(v or 0) for k, v in raw_fs.items()}
+        fs_baru_dibuat = False
+    else:
+        first_seen = {key: 0 for key in data_mobil}
+        simpan_riwayat_atomik(first_seen)
+        fs_baru_dibuat = True
+
+    if not STATE_FILE.is_file():
+        cars_state: dict[str, dict] = {}
+        for key, raw_props in data_mobil.items():
+            props = raw_props if isinstance(raw_props, dict) else {}
+            norm_snap = normalisasi_nilai_diff(props)
+            cars_state[key] = {
+                "firstSeen": first_seen.get(key, 0),
+                "updatedAt": 0,
+                "hash": hash_props(norm_snap),
+                "snap": norm_snap,
+                "changes": [],
+            }
+        simpan_state_atomik({"version": 1, "cars": cars_state})
+        return cars_state, 0, 0, True
+
+    raw_state = json.loads(STATE_FILE.read_text(encoding="utf-8"))
+    if not isinstance(raw_state, dict) or not isinstance(raw_state.get("cars"), dict):
+        raise ValueError(f"format {STATE_FILE.name} rusak, harus berisi object 'cars'")
+
+    cars_state = raw_state["cars"]
+    jumlah_baru = 0
+    jumlah_diubah = 0
+    fs_diubah = fs_baru_dibuat
+
+    for key, raw_props in data_mobil.items():
+        props = raw_props if isinstance(raw_props, dict) else {}
+        norm_snap = normalisasi_nilai_diff(props)
+        h = hash_props(norm_snap)
+
+        if key not in cars_state:
+            ts_baru = first_seen.get(key) if key in first_seen else sekarang
+            if key not in first_seen:
+                first_seen[key] = sekarang
+                fs_diubah = True
+                jumlah_baru += 1
+            cars_state[key] = {
+                "firstSeen": ts_baru,
+                "updatedAt": 0,
+                "hash": h,
+                "snap": norm_snap,
+                "changes": [],
+            }
+        else:
+            entri = cars_state[key]
+            if entri.get("hash") != h:
+                lama_snap = entri.get("snap") if isinstance(entri.get("snap"), dict) else {}
+                perubahan = hitung_perubahan(lama_snap, norm_snap)
+                entri["updatedAt"] = sekarang
+                entri["hash"] = h
+                entri["snap"] = norm_snap
+                entri["changes"] = perubahan
+                jumlah_diubah += 1
+
+    if fs_diubah:
+        simpan_riwayat_atomik(first_seen)
+    if jumlah_baru or jumlah_diubah:
+        simpan_state_atomik({"version": 1, "cars": cars_state})
+
+    return cars_state, jumlah_baru, jumlah_diubah, False
+
+
+def color3_to_hex(color) -> str:
+    if isinstance(color, dict):
+        r = max(0, min(255, round(float(color.get("r", 0)) * 255)))
+        g = max(0, min(255, round(float(color.get("g", 0)) * 255)))
+        b = max(0, min(255, round(float(color.get("b", 0)) * 255)))
+        return f"#{r:02x}{g:02x}{b:02x}"
+    return "#5c9dff"
+
+
+def daftar_key_lower(val) -> set[str]:
+    out: set[str] = set()
+    if isinstance(val, list):
+        for item in val:
+            if isinstance(item, str) and item.strip():
+                out.add(item.strip().lower())
+    elif isinstance(val, dict):
+        for k, v in val.items():
+            if isinstance(v, str) and v.strip():
+                out.add(v.strip().lower())
+            elif v and isinstance(k, str) and k.strip():
+                out.add(k.strip().lower())
+    return out
+
+
+BOX_ORDER = [
+    "MinigameBox",
+    "RaidBox",
+    "LimitedBox",
+    "RobuxBox",
+    "GamepassBox",
+    "LegendaryBox",
+    "EpicBox",
+    "RareBox",
+    "CommonBox",
+]
+
+TUNING_MAP = [
+    ("ecuRemap", "ecu"),
+    ("engineInternals", "internals"),
+    ("turboCharger", "turbo"),
+    ("superCharger", "supercharger"),
+    ("twinCharger", "twincharger"),
+]
+
+CATEGORY_MAP = [
+    ("limited", "LimitedCar"),
+    ("exclusive", "ExclusiveCar"),
+    ("luxury", "LuxuryCar"),
+    ("rareImport", "RareImportCar"),
+    ("retro", "RetroCar"),
+    ("emergency", "EmergencyCar"),
+    ("newCar", "NewCar"),
+]
+
+
+def kumpulkan_id_aset(data_mobil: dict, game_data: dict | None = None) -> list[str]:
     unik: set[str] = set()
     for props in data_mobil.values():
         if not isinstance(props, dict):
@@ -184,6 +344,31 @@ def kumpulkan_id_aset(data_mobil: dict) -> list[str]:
             aid = ekstrak_asset_id(props.get(field))
             if aid:
                 unik.add(aid)
+
+    if isinstance(game_data, dict):
+        boxes = (game_data.get("gacha") or {}).get("boxes") or {}
+        if isinstance(boxes, dict):
+            for tiers in boxes.values():
+                if not isinstance(tiers, list):
+                    continue
+                for tier in tiers:
+                    if not isinstance(tier, dict):
+                        continue
+                    for item in tier.get("Items") or []:
+                        if isinstance(item, dict):
+                            aid = ekstrak_asset_id(item.get("ImageId"))
+                            if aid:
+                                unik.add(aid)
+        products = game_data.get("products") or {}
+        if isinstance(products, dict):
+            for section in ("gamepass", "box"):
+                sec_data = products.get(section) or {}
+                if isinstance(sec_data, dict):
+                    for entry in sec_data.values():
+                        if isinstance(entry, dict):
+                            aid = ekstrak_asset_id(entry.get("Image"))
+                            if aid:
+                                unik.add(aid)
     return sorted(unik)
 
 
@@ -250,13 +435,18 @@ def unduh_satu_aset(asset_id: str, url_gambar: str, folder_aset: Path) -> bool:
     return False
 
 
-def unduh_semua_aset(data_mobil: dict, folder_aset: Path, lewati_unduh: bool) -> set[str]:
+def unduh_semua_aset(
+    data_mobil: dict,
+    folder_aset: Path,
+    lewati_unduh: bool,
+    game_data: dict | None = None,
+) -> set[str]:
     folder_aset.mkdir(parents=True, exist_ok=True)
     with os.scandir(folder_aset) as isi:
         tersedia = {e.name[:-5] for e in isi if e.name.endswith(".webp") and e.stat().st_size > 0}
     if lewati_unduh:
         return tersedia
-    belum = [a for a in kumpulkan_id_aset(data_mobil) if a not in tersedia]
+    belum = [a for a in kumpulkan_id_aset(data_mobil, game_data) if a not in tersedia]
     if not belum:
         return tersedia
 
@@ -290,7 +480,7 @@ def unduh_semua_aset(data_mobil: dict, folder_aset: Path, lewati_unduh: bool) ->
 def normalisasi_daftar_mobil(
     data_mobil: dict,
     aset_tersedia: set[str],
-    riwayat: dict[str, int],
+    cars_state: dict[str, dict],
     sekarang: int,
 ) -> list[dict]:
     terpakai: set[str] = set()
@@ -318,8 +508,12 @@ def normalisasi_daftar_mobil(
 
         img_id = ekstrak_asset_id(props.get("CarImage"))
         rim_id = ekstrak_asset_id(props.get("Rims"))
-        ts_pertama = riwayat.get(key, 0)
+        entri = cars_state.get(key) or {}
+        ts_pertama = int(entri.get("firstSeen") or 0)
         added = ts_pertama if (ts_pertama > 0 and (sekarang - ts_pertama) < NEW_TTL_SEC) else 0
+        ts_ubah = int(entri.get("updatedAt") or 0)
+        updated = ts_ubah if (ts_ubah > 0 and (sekarang - ts_ubah) < UPDATED_TTL_SEC) else 0
+        changes = entri.get("changes") if (updated > 0 and isinstance(entri.get("changes"), list)) else []
 
         daftar.append({
             "slug": slug,
@@ -339,6 +533,8 @@ def normalisasi_daftar_mobil(
             "img_id": img_id if img_id in aset_tersedia else None,
             "rim_id": rim_id if rim_id in aset_tersedia else None,
             "added": added,
+            "updated": updated,
+            "changes": changes,
             "props": props,
         })
 
@@ -375,6 +571,7 @@ def tulis_indeks(daftar_mobil: list[dict], mtime: float) -> Path:
             1 if m["unob"] else 0,
             m["img_id"],
             m["added"],
+            m["updated"],
         ]
         for m in daftar_mobil
     ]
@@ -383,6 +580,8 @@ def tulis_indeks(daftar_mobil: list[dict], mtime: float) -> Path:
         "meta": {
             "updatedMs": int(mtime * 1000),
             "total": len(daftar_mobil),
+            "newCount": sum(1 for m in daftar_mobil if m["added"] > 0),
+            "updatedCount": sum(1 for m in daftar_mobil if m["updated"] > 0),
         },
         "d": list(dealer_map.keys()),
         "a": list(asp_map.keys()),
@@ -395,15 +594,128 @@ def tulis_indeks(daftar_mobil: list[dict], mtime: float) -> Path:
     return target
 
 
-def tulis_bucket_detail(daftar_mobil: list[dict]) -> int:
+def bangun_enrichment_mobil(game_data: dict | None) -> tuple[dict[str, dict], dict[str, list[int]]]:
+    if not isinstance(game_data, dict):
+        return {}, {}
+
+    enrichment: dict[str, dict] = {}
+
+    def pastikan(kl: str) -> dict:
+        ent = enrichment.get(kl)
+        if ent is None:
+            ent = {}
+            enrichment[kl] = ent
+        return ent
+
+    tuning = game_data.get("tuning") or {}
+    if isinstance(tuning, dict):
+        for src_key, code in TUNING_MAP:
+            for kl in daftar_key_lower(tuning.get(src_key)):
+                pastikan(kl).setdefault("tuning", []).append(code)
+        for kl in daftar_key_lower(tuning.get("blacklistMod")):
+            pastikan(kl)["noMod"] = True
+
+    cats = game_data.get("categories") or {}
+    if isinstance(cats, dict):
+        for src_key, label in CATEGORY_MAP:
+            for kl in daftar_key_lower(cats.get(src_key)):
+                pastikan(kl).setdefault("passes", []).append(label)
+
+    fuel_cars = (game_data.get("fuel") or {}).get("cars") or {}
+    if isinstance(fuel_cars, dict):
+        for fuel_name in sorted(fuel_cars.keys()):
+            for kl in daftar_key_lower(fuel_cars.get(fuel_name)):
+                pastikan(kl).setdefault("fuels", []).append(fuel_name)
+
+    boxes = (game_data.get("gacha") or {}).get("boxes") or {}
+    if isinstance(boxes, dict):
+        ordered_names = [b for b in BOX_ORDER if b in boxes] + sorted(
+            b for b in boxes.keys() if b not in BOX_ORDER
+        )
+        for box_name in ordered_names:
+            tiers = boxes.get(box_name)
+            if not isinstance(tiers, list):
+                continue
+            valid_tiers = [t for t in tiers if isinstance(t, dict)]
+            valid_tiers.sort(key=lambda t: float(t.get("Chance") or 0))
+            prev = 0.0
+            for tier in valid_tiers:
+                raw_chance = max(0.0, min(1.0, float(tier.get("Chance") or 0)))
+                eff_chance = max(0.0, min(1.0, raw_chance - prev))
+                prev = max(prev, raw_chance)
+                items = tier.get("Items") if isinstance(tier.get("Items"), list) else []
+                item_count = max(1, len(items))
+                item_chance = eff_chance / item_count
+                tier_name = str(tier.get("Name") or "Tier")
+                seen_in_tier: set[str] = set()
+                for item in items:
+                    if not isinstance(item, dict) or item.get("Type") != "Car":
+                        continue
+                    cname = str(item.get("Name") or "").strip().lower()
+                    if not cname or cname in seen_in_tier:
+                        continue
+                    seen_in_tier.add(cname)
+                    pastikan(cname).setdefault("boxes", []).append({
+                        "box": box_name,
+                        "tier": tier_name,
+                        "tierChance": round(raw_chance, 6),
+                        "effChance": round(eff_chance, 6),
+                        "itemChance": round(item_chance, 8),
+                    })
+
+    lim = game_data.get("limitedStock") or {}
+    if isinstance(lim, dict):
+        for k in (lim.get("archive") or {}):
+            if isinstance(k, str) and k.strip():
+                pastikan(k.strip().lower())["limitedStock"] = "archive"
+        for k in (lim.get("new") or {}):
+            if isinstance(k, str) and k.strip():
+                pastikan(k.strip().lower())["limitedStock"] = "new"
+
+    odo_map: dict[str, list[int]] = {}
+    odo_raw = game_data.get("odometer") or {}
+    if isinstance(odo_raw, dict):
+        for dealer, val in odo_raw.items():
+            if isinstance(val, dict):
+                mn = ke_angka(val.get("Min"))
+                mx = ke_angka(val.get("Max"))
+                if mn is not None and mx is not None:
+                    odo_map[str(dealer).strip().lower()] = [int(mn), int(mx)]
+
+    return enrichment, odo_map
+
+
+def tulis_bucket_detail(
+    daftar_mobil: list[dict],
+    enrichment: dict[str, dict] | None = None,
+    odo_map: dict[str, list[int]] | None = None,
+) -> int:
     BUCKETS_DIR.mkdir(parents=True, exist_ok=True)
     buckets: dict[str, dict[str, dict]] = {f"{i:02x}": {} for i in range(BUCKET_COUNT)}
+    enr = enrichment or {}
+    odo = odo_map or {}
+
     for m in daftar_mobil:
         bid = bucket_id(m["slug"])
-        buckets[bid][m["slug"]] = {
+        entry: dict = {
             "rimId": m["rim_id"],
             "props": m["props"],
         }
+        if m["updated"] > 0 and m["changes"]:
+            entry["updatedAt"] = m["updated"]
+            entry["changes"] = m["changes"]
+
+        extra: dict = {}
+        raw_extra = enr.get(m["key"].lower())
+        if raw_extra:
+            extra.update(raw_extra)
+        dealer_odo = odo.get(m["dealer"].strip().lower())
+        if dealer_odo:
+            extra["odometer"] = dealer_odo
+        if extra:
+            entry["extra"] = extra
+
+        buckets[bid][m["slug"]] = entry
 
     ditulis = 0
     for bid, isi in buckets.items():
@@ -419,6 +731,198 @@ def tulis_bucket_detail(daftar_mobil: list[dict]) -> int:
     return ditulis
 
 
+def tulis_game_data(
+    game_data: dict | None,
+    key_to_slug: dict[str, str],
+    aset_tersedia: set[str],
+    mtime: float,
+) -> Path | None:
+    if not isinstance(game_data, dict):
+        return None
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+
+    gacha_raw = game_data.get("gacha") or {}
+    boxes_raw = gacha_raw.get("boxes") or {}
+    ordered_names = [b for b in BOX_ORDER if b in boxes_raw] + sorted(
+        b for b in boxes_raw.keys() if b not in BOX_ORDER
+    )
+
+    boxes_out: list[dict] = []
+    for box_name in ordered_names:
+        tiers = boxes_raw.get(box_name)
+        if not isinstance(tiers, list):
+            continue
+        valid_tiers = [t for t in tiers if isinstance(t, dict)]
+        valid_tiers.sort(key=lambda t: float(t.get("Chance") or 0))
+        prev = 0.0
+        tiers_out: list[dict] = []
+        total_items = 0
+        for tier in valid_tiers:
+            raw_chance = max(0.0, min(1.0, float(tier.get("Chance") or 0)))
+            eff_chance = max(0.0, min(1.0, raw_chance - prev))
+            prev = max(prev, raw_chance)
+            raw_items = tier.get("Items") if isinstance(tier.get("Items"), list) else []
+            item_chance = eff_chance / max(1, len(raw_items))
+            items_out: list[dict] = []
+            for item in raw_items:
+                if not isinstance(item, dict):
+                    continue
+                itype = str(item.get("Type") or "")
+                iname = str(item.get("Name") or "")
+                display = str(item.get("DisplayName") or iname)
+                aid = ekstrak_asset_id(item.get("ImageId"))
+                item_obj: dict = {
+                    "type": itype,
+                    "name": iname,
+                    "displayName": display,
+                    "imgId": aid if (aid and aid in aset_tersedia) else None,
+                    "chance": round(item_chance, 8),
+                }
+                if itype == "Car":
+                    slug = key_to_slug.get(iname.strip().lower())
+                    if slug:
+                        item_obj["slug"] = slug
+                items_out.append(item_obj)
+            total_items += len(items_out)
+            tiers_out.append({
+                "name": str(tier.get("Name") or "Tier"),
+                "color": color3_to_hex(tier.get("Color")),
+                "chance": round(raw_chance, 6),
+                "effChance": round(eff_chance, 6),
+                "items": items_out,
+            })
+        boxes_out.append({
+            "id": box_name,
+            "totalItems": total_items,
+            "tiers": tiers_out,
+        })
+
+    # Products
+    prod_raw = game_data.get("products") or {}
+    gamepasses_out: list[dict] = []
+    for key, entry in sorted((prod_raw.get("gamepass") or {}).items()):
+        if not isinstance(entry, dict):
+            continue
+        aid = ekstrak_asset_id(entry.get("Image"))
+        gamepasses_out.append({
+            "key": key,
+            "id": entry.get("Id"),
+            "name": str(entry.get("Name") or key),
+            "price": ke_angka(entry.get("Price")) or 0,
+            "description": str(entry.get("Description") or ""),
+            "imgId": aid if (aid and aid in aset_tersedia) else None,
+        })
+    gamepasses_out.sort(key=lambda x: x["price"])
+
+    currency_out: list[dict] = []
+    for key, entry in (prod_raw.get("currency") or {}).items():
+        if not isinstance(entry, dict):
+            continue
+        price_rb = ke_angka(entry.get("Price")) or 0
+        raw_name = str(entry.get("Name") or key)
+        digits = re.sub(r"[^0-9]", "", raw_name)
+        amount = int(digits) if digits else 0
+        currency_out.append({
+            "key": key,
+            "id": entry.get("Id"),
+            "name": raw_name,
+            "amount": amount,
+            "price": price_rb,
+            "ratePerRobux": round(amount / price_rb) if price_rb > 0 else 0,
+        })
+    currency_out.sort(key=lambda x: x["price"])
+
+    prod_boxes_out: list[dict] = []
+    for key, entry in (prod_raw.get("box") or {}).items():
+        if not isinstance(entry, dict):
+            continue
+        aid = ekstrak_asset_id(entry.get("Image"))
+        prod_boxes_out.append({
+            "key": key,
+            "id": entry.get("Id"),
+            "name": str(entry.get("Name") or key),
+            "gachaType": str(entry.get("GachaType") or ""),
+            "price": ke_angka(entry.get("Price")) or 0,
+            "imgId": aid if (aid and aid in aset_tersedia) else None,
+        })
+
+    # Jobs
+    jobs_raw = game_data.get("jobs") or {}
+    job_list_out: list[dict] = []
+    for key, entry in sorted((jobs_raw.get("list") or {}).items()):
+        if not isinstance(entry, dict):
+            continue
+        job_list_out.append({
+            "key": key,
+            "name": str(entry.get("Name") or key),
+            "salary": ke_angka(entry.get("Salary")) or 0,
+        })
+
+    # CarPack
+    cp_raw = game_data.get("carPack") or {}
+    car_pack_out = None
+    if isinstance(cp_raw, dict) and cp_raw.get("Cars"):
+        cars_str = str(cp_raw.get("Cars") or "")
+        pack_cars = []
+        for ckey in [c.strip() for c in cars_str.split(",") if c.strip()]:
+            pack_cars.append({
+                "key": ckey,
+                "slug": key_to_slug.get(ckey.lower()),
+            })
+        car_pack_out = {
+            "productId": cp_raw.get("ProductId"),
+            "ends": ke_angka(cp_raw.get("Ends")) or 0,
+            "priceBefore": ke_angka(cp_raw.get("PriceBefore")) or 0,
+            "ownedShare": ke_angka(cp_raw.get("OwnedShare")) or 0,
+            "cars": pack_cars,
+        }
+
+    # Limited Stock
+    lim_raw = game_data.get("limitedStock") or {}
+    def norm_stock(d: dict) -> list[dict]:
+        rows = []
+        for k in sorted(d.keys()):
+            rows.append({
+                "key": k,
+                "slug": key_to_slug.get(k.lower()),
+                "stock": ke_angka(d.get(k)) or 0,
+            })
+        return rows
+
+    payload = {
+        "meta": {
+            "updatedMs": int(mtime * 1000),
+            "dumpedAt": int(game_data.get("dumpedAt") or mtime),
+        },
+        "gacha": {
+            "meta": gacha_raw.get("meta") or {},
+            "boxes": boxes_out,
+        },
+        "vehiclePrices": game_data.get("vehiclePrices") or {},
+        "fuelPrices": (game_data.get("fuel") or {}).get("prices") or {},
+        "jobs": {
+            "multiplier": ke_angka(jobs_raw.get("multiplier")) or 1,
+            "gamepassBonus": ke_angka(jobs_raw.get("gamepassBonus")) or 0.5,
+            "list": job_list_out,
+        },
+        "minigame": game_data.get("minigame") or {},
+        "products": {
+            "gamepass": gamepasses_out,
+            "currency": currency_out,
+            "box": prod_boxes_out,
+        },
+        "carPack": car_pack_out,
+        "limitedStock": {
+            "new": norm_stock(lim_raw.get("new") or {}),
+            "archive": norm_stock(lim_raw.get("archive") or {}),
+        },
+    }
+
+    target = DATA_DIR / "game.json"
+    target.write_text(json.dumps(payload, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    return target
+
+
 def bersihkan_file_mpa_lama() -> None:
     car_dir = OUT / "car"
     if car_dir.exists():
@@ -431,7 +935,12 @@ def bersihkan_file_mpa_lama() -> None:
 
 def tulis_sitemap(daftar_mobil: list[dict], mtime: float) -> None:
     day = datetime.fromtimestamp(mtime, tz=WIB).date()
-    entri = [f"<url><loc>{CANONICAL_BASE}/</loc><lastmod>{day}</lastmod></url>"]
+    entri = [
+        f"<url><loc>{CANONICAL_BASE}/</loc><lastmod>{day}</lastmod></url>",
+        f"<url><loc>{CANONICAL_BASE}/boxes</loc><lastmod>{day}</lastmod></url>",
+        f"<url><loc>{CANONICAL_BASE}/compare</loc><lastmod>{day}</lastmod></url>",
+        f"<url><loc>{CANONICAL_BASE}/guide</loc><lastmod>{day}</lastmod></url>",
+    ]
     entri.extend(
         f"<url><loc>{CANONICAL_BASE}/car/{m['slug']}/</loc><lastmod>{day}</lastmod></url>"
         for m in daftar_mobil
@@ -452,10 +961,44 @@ def cari_logo() -> Path:
     raise FileNotFoundError(f"logo tidak ditemukan: {BASE_DIR / LOGO_FILE}")
 
 
+def cari_potassium_workspace() -> Path | None:
+    kandidat: list[Path] = []
+    env_ws = os.environ.get("POTASSIUM_WORKSPACE")
+    if env_ws:
+        kandidat.append(Path(env_ws))
+    local_app = os.environ.get("LOCALAPPDATA")
+    if local_app:
+        kandidat.append(Path(local_app) / "Potassium" / "workspace")
+    kandidat.append(Path.home() / "AppData" / "Local" / "Potassium" / "workspace")
+    for p in kandidat:
+        if p.is_dir():
+            return p
+    return None
+
+
+def sinkronkan_dari_potassium(lewati_sync: bool) -> None:
+    if lewati_sync:
+        return
+    ws = cari_potassium_workspace()
+    if not ws:
+        return
+    for nama in ("car_data.json", "game_data.json"):
+        sumber = ws / nama
+        tujuan = BASE_DIR / nama
+        if not sumber.is_file() or sumber.stat().st_size == 0:
+            continue
+        if not tujuan.is_file() or sumber.stat().st_mtime > tujuan.stat().st_mtime:
+            shutil.copy2(sumber, tujuan)
+            print(f"[sync] {nama} diperbarui dari {ws}")
+
+
 def main() -> None:
     flags = {a for a in sys.argv[1:] if a.startswith("--")}
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
     lewati_unduh = "--no-download" in flags
+    lewati_sync = "--no-sync" in flags or bool(args)
+
+    sinkronkan_dari_potassium(lewati_sync)
     src = Path(args[0]) if args else BASE_DIR / "car_data.json"
 
     try:
@@ -463,20 +1006,31 @@ def main() -> None:
         data = json.loads(src.read_text(encoding="utf-8"))
         if not isinstance(data, dict) or not data:
             raise ValueError("JSON harus berupa object berisi minimal 1 mobil")
-        mtime = src.stat().st_mtime
+
+        game_data = None
+        if GAME_DATA_FILE.is_file():
+            loaded_gd = json.loads(GAME_DATA_FILE.read_text(encoding="utf-8"))
+            if isinstance(loaded_gd, dict):
+                game_data = loaded_gd
+
+        mtime = max(src.stat().st_mtime, GAME_DATA_FILE.stat().st_mtime if GAME_DATA_FILE.is_file() else 0)
         sekarang = int(time.time())
-        riwayat, jumlah_baru, baseline_awal = muat_dan_perbarui_riwayat(data, sekarang)
+        cars_state, jumlah_baru, jumlah_diubah, baseline_awal = muat_dan_perbarui_state(data, sekarang)
 
         OUT.mkdir(parents=True, exist_ok=True)
         logo_dst = OUT / LOGO_FILE
         if logo_src.resolve() != logo_dst.resolve():
             shutil.copy2(logo_src, logo_dst)
 
-        aset_tersedia = unduh_semua_aset(data, ASSETS_DIR, lewati_unduh)
-        daftar_mobil = normalisasi_daftar_mobil(data, aset_tersedia, riwayat, sekarang)
+        aset_tersedia = unduh_semua_aset(data, ASSETS_DIR, lewati_unduh, game_data)
+        daftar_mobil = normalisasi_daftar_mobil(data, aset_tersedia, cars_state, sekarang)
+        key_to_slug = {m["key"].lower(): m["slug"] for m in daftar_mobil}
+        enrichment, odo_map = bangun_enrichment_mobil(game_data)
+
         bersihkan_file_mpa_lama()
         path_idx = tulis_indeks(daftar_mobil, mtime)
-        bucket_ditulis = tulis_bucket_detail(daftar_mobil)
+        bucket_ditulis = tulis_bucket_detail(daftar_mobil, enrichment, odo_map)
+        path_game = tulis_game_data(game_data, key_to_slug, aset_tersedia, mtime)
         tulis_sitemap(daftar_mobil, mtime)
 
         (OUT / "_headers").write_text(CF_HEADERS, encoding="utf-8")
@@ -484,18 +1038,20 @@ def main() -> None:
         (OUT / "robots.txt").write_text(ROBOTS_TXT, encoding="utf-8")
 
         idx_kb = path_idx.stat().st_size / 1024
+        game_kb = (path_game.stat().st_size / 1024) if path_game else 0.0
         bucket_kb = sum(p.stat().st_size for p in BUCKETS_DIR.glob("*.json")) / 1024
     except (OSError, ValueError) as err:
         sys.exit(f"gagal kompilasi: {err}")
 
     info_baru = (
-        f"baseline {HISTORY_FILE.name} dibuat"
+        f"baseline {STATE_FILE.name} dibuat"
         if baseline_awal
-        else f"{jumlah_baru} mobil baru tercatat"
+        else f"{jumlah_baru} mobil baru, {jumlah_diubah} mobil diperbarui"
     )
+    game_info = f", game.json={game_kb:.1f}KB" if path_game else ""
     print(
         f"selesai: {len(daftar_mobil)} mobil ({info_baru}), {len(aset_tersedia)} gambar, "
-        f"idx.json={idx_kb:.1f}KB, {BUCKET_COUNT} bucket ({bucket_ditulis} ditulis, total {bucket_kb:.1f}KB)"
+        f"idx.json={idx_kb:.1f}KB{game_info}, {BUCKET_COUNT} bucket ({bucket_ditulis} ditulis, total {bucket_kb:.1f}KB)"
     )
 
 

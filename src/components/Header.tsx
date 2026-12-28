@@ -1,15 +1,14 @@
 import { Moon, Sun } from 'lucide-react';
-import { Link } from 'react-router-dom';
+import { NavLink } from 'react-router-dom';
 import { DISCORD_URL, SITE_URL } from '../lib/format';
 import type { ThemeMode } from '../hooks/useTheme';
 
 interface HeaderProps {
   theme: ThemeMode;
   onToggleTheme: () => void;
-  showCatalogLink?: boolean;
 }
 
-export function Header({ theme, onToggleTheme, showCatalogLink = false }: HeaderProps) {
+export function Header({ theme, onToggleTheme }: HeaderProps) {
   const nextLabel = theme === 'dark' ? 'Terang' : 'Gelap';
 
   return (
@@ -25,13 +24,33 @@ export function Header({ theme, onToggleTheme, showCatalogLink = false }: Header
           />
         </a>
         <nav className="flx-nav" aria-label="Navigasi utama">
-          {showCatalogLink && (
-            <Link className="flx-link" to="/">
-              Katalog
-            </Link>
-          )}
+          <NavLink
+            className={({ isActive }) => (isActive ? 'flx-link is-active' : 'flx-link')}
+            to="/"
+            end
+          >
+            Katalog
+          </NavLink>
+          <NavLink
+            className={({ isActive }) => (isActive ? 'flx-link is-active' : 'flx-link')}
+            to="/boxes"
+          >
+            Box
+          </NavLink>
+          <NavLink
+            className={({ isActive }) => (isActive ? 'flx-link is-active' : 'flx-link')}
+            to="/compare"
+          >
+            Bandingkan
+          </NavLink>
+          <NavLink
+            className={({ isActive }) => (isActive ? 'flx-link is-active' : 'flx-link')}
+            to="/guide"
+          >
+            Panduan
+          </NavLink>
           <a
-            className="flx-link"
+            className="flx-link hide-mobile"
             href={DISCORD_URL}
             target="_blank"
             rel="noopener noreferrer"
