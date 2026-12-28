@@ -1,17 +1,15 @@
-import { m } from 'framer-motion';
 import { Image as ImageIcon } from 'lucide-react';
-import { useState } from 'react';
+import { type CSSProperties, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { prefetchCarDetail } from '../lib/catalog';
 import { formatNumber, formatRupiah, isNewCar, isUpdatedCar } from '../lib/format';
+import { loadCarDetailPage } from '../lib/prefetch';
 import type { CarSummary } from '../types';
 
 interface CarCardProps {
   car: CarSummary;
   index?: number;
 }
-
-const EASE = [0.16, 1, 0.3, 1] as const;
 
 export function CarCard({ car, index = 0 }: CarCardProps) {
   const [loaded, setLoaded] = useState(false);
@@ -22,18 +20,21 @@ export function CarCard({ car, index = 0 }: CarCardProps) {
   if (car.unob) metaParts.push('Unobtainable');
   const metaText = metaParts.join(' · ');
 
+  const handlePrefetch = () => {
+    void loadCarDetailPage();
+    prefetchCarDetail(car.slug);
+  };
+
   return (
-    <m.div
-      className="card-slot"
-      initial={{ opacity: 0, y: 10 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.28, delay: Math.min(index, 8) * 0.025, ease: EASE }}
+    <div
+      className="card-slot card-enter"
+      style={{ '--i': Math.min(index, 8) } as CSSProperties}
     >
       <Link
         className="card"
         to={`/car/${car.slug}/`}
-        onMouseEnter={() => prefetchCarDetail(car.slug)}
-        onFocus={() => prefetchCarDetail(car.slug)}
+        onMouseEnter={handlePrefetch}
+        onFocus={handlePrefetch}
       >
         <div className="card-media">
           {(isNew || isUpdated) && (
@@ -71,6 +72,6 @@ export function CarCard({ car, index = 0 }: CarCardProps) {
           </span>
         </div>
       </Link>
-    </m.div>
+    </div>
   );
 }

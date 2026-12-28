@@ -9,12 +9,15 @@
   --cta: #2169d9;
   --cta-hover: #2d7bef;
   --badge-updated: #d97706;
+  --ok: #10b981;
   --text: #f8fafc;
   --sub: #94a3b8;
   --muted: #8b95a5;
-  --backdrop: rgba(0, 0, 0, 0.62);
+  --backdrop: rgba(0, 0, 0, 0.64);
   --swatch-ring: rgba(255, 255, 255, 0.28);
   --ease: cubic-bezier(0.16, 1, 0.3, 1);
+  --header-h: 54px;
+  --bottom-nav-h: 60px;
   color-scheme: dark;
 }
 
@@ -29,6 +32,7 @@
   --cta: #2169d9;
   --cta-hover: #1b5ec4;
   --badge-updated: #b45309;
+  --ok: #059669;
   --text: #0f172a;
   --sub: #475569;
   --muted: #526071;

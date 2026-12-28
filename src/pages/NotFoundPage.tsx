@@ -7,11 +7,9 @@ export function NotFoundPage() {
   }, []);
 
   return (
-    <main id="main" className="wrap nf-main">
-      <h1 className="nf-title">Mobil tidak ditemukan</h1>
-      <p className="nf-desc">
-        Halaman yang kamu buka tidak ada di database CarData saat ini atau sudah berubah nama.
-      </p>
+    <main id="main" className="wrap nf-main page-enter">
+      <h1 className="nf-title">Halaman tidak ditemukan</h1>
+      <p className="nf-desc">Halaman ini tidak tersedia.</p>
       <Link className="btn btn-primary" to="/">
         Kembali ke katalog
       </Link>

@@ -5,6 +5,7 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 
 const DIST_DIR = path.resolve(__dirname, 'dist/cdid');
+const APP_DIR = path.join(DIST_DIR, 'app');
 
 const MIME_TYPES: Record<string, string> = {
   '.webp': 'image/webp',
@@ -14,6 +15,18 @@ const MIME_TYPES: Record<string, string> = {
   '.xml': 'application/xml; charset=utf-8',
   '.txt': 'text/plain; charset=utf-8',
 };
+
+function cleanAppDir(): Plugin {
+  return {
+    name: 'clean-app-dir',
+    buildStart() {
+      if (!fs.existsSync(APP_DIR)) return;
+      for (const entry of fs.readdirSync(APP_DIR)) {
+        fs.rmSync(path.join(APP_DIR, entry), { recursive: true, force: true });
+      }
+    },
+  };
+}
 
 function serveCompiledAssets(): Plugin {
   return {
@@ -41,17 +54,16 @@ function serveCompiledAssets(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [react(), serveCompiledAssets()],
+  plugins: [react(), cleanAppDir(), serveCompiledAssets()],
   build: {
     outDir: 'dist/cdid',
-    // Keep Vite bundles separate from dist/cdid/assets/ Roblox WebP thumbnails.
+    // Keep Vite bundles separate from dist/cdid/assets/ thumbnails.
     assetsDir: 'app',
     emptyOutDir: false,
     rollupOptions: {
       output: {
         manualChunks: {
           react: ['react', 'react-dom', 'react-router-dom'],
-          motion: ['framer-motion'],
         },
       },
     },

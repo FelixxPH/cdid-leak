@@ -1,6 +1,6 @@
-import { m } from 'framer-motion';
 import { Plus, Search, X } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   getCachedCatalog,
@@ -11,8 +11,6 @@ import {
 } from '../lib/catalog';
 import { formatNumber, formatRupiah } from '../lib/format';
 import type { CarDetail, CarSummary, CatalogData, GameData } from '../types';
-
-const EASE = [0.16, 1, 0.3, 1] as const;
 
 const TUNING_LABELS: Record<string, string> = {
   ecu: 'ECU',
@@ -39,6 +37,7 @@ export function ComparePage() {
   const [details, setDetails] = useState<Record<string, CarDetail | null>>({});
   const [pickerSlot, setPickerSlot] = useState<number | null>(null);
   const [pickerQuery, setPickerQuery] = useState('');
+  const requestedRef = useRef<Set<string>>(new Set());
 
   const selectedSlugs = useMemo(() => {
     const raw = searchParams.get('cars') ?? '';
@@ -52,23 +51,32 @@ export function ComparePage() {
   useEffect(() => {
     document.title = 'Bandingkan Mobil | CDID Leak - LixLabs';
     let active = true;
-    Promise.all([
-      catalog ? Promise.resolve(catalog) : loadCatalog(),
-      gameData ? Promise.resolve(gameData) : loadGameData(),
-    ]).then(([cat, gd]) => {
-      if (!active) return;
-      setCatalog(cat);
-      setGameData(gd);
-    });
+    const tasks: Promise<unknown>[] = [];
+    if (!getCachedCatalog()) {
+      tasks.push(
+        loadCatalog().then((cat) => {
+          if (active) setCatalog(cat);
+        }),
+      );
+    }
+    if (!getCachedGameData()) {
+      tasks.push(
+        loadGameData().then((gd) => {
+          if (active) setGameData(gd);
+        }),
+      );
+    }
+    void Promise.all(tasks);
     return () => {
       active = false;
     };
-  }, [catalog, gameData]);
+  }, []);
 
   useEffect(() => {
     let active = true;
     selectedSlugs.forEach((slug) => {
-      if (slug in details) return;
+      if (requestedRef.current.has(slug)) return;
+      requestedRef.current.add(slug);
       loadCarDetail(slug)
         .then((det) => {
           if (active) setDetails((prev) => ({ ...prev, [slug]: det }));
@@ -80,7 +88,21 @@ export function ComparePage() {
     return () => {
       active = false;
     };
-  }, [selectedSlugs, details]);
+  }, [selectedSlugs]);
+
+  useEffect(() => {
+    if (pickerSlot === null) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setPickerSlot(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [pickerSlot]);
 
   const setSlugs = (next: string[]) => {
     const params = new URLSearchParams(searchParams);
@@ -141,13 +163,13 @@ export function ComparePage() {
         format: (v) => (typeof v === 'number' ? formatRupiah(v) : '-'),
       },
       {
-        label: 'Horsepower (Stock)',
+        label: 'HP (Stock)',
         values: selectedCars.map((c) => c.hp),
         mode: 'max',
         format: (v) => (typeof v === 'number' ? formatNumber(v, '', ' HP') : '-'),
       },
       {
-        label: 'Max HP (Internals Lv 3)',
+        label: 'Max HP (Lv 3)',
         values: selectedCars.map((c) => {
           if (c.hp === null) return null;
           const hasInt = details[c.slug]?.extra?.tuning?.includes('internals');
@@ -173,7 +195,7 @@ export function ComparePage() {
         values: selectedCars.map((c) => `${c.seat ?? '-'} kursi · ${c.asp}`),
       },
       {
-        label: 'Rasio Rp / HP',
+        label: 'Rp / HP',
         values: selectedCars.map((c) =>
           c.cost && c.hp && c.hp > 0 ? Math.round(c.cost / c.hp) : null,
         ),
@@ -181,7 +203,7 @@ export function ComparePage() {
         format: (v) => (typeof v === 'number' ? formatRupiah(v) : '-'),
       },
       {
-        label: 'Rasio Rp / km/h',
+        label: 'Rp / km/h',
         values: selectedCars.map((c) =>
           c.cost && c.speed && c.speed > 0 ? Math.round(c.cost / c.speed) : null,
         ),
@@ -193,7 +215,7 @@ export function ComparePage() {
         values: selectedCars.map((c) => c.dealer),
       },
       {
-        label: 'Bahan Bakar',
+        label: 'BBM',
         values: selectedCars.map((c) => {
           const fuels = details[c.slug]?.extra?.fuels;
           return fuels && fuels.length > 0 ? fuels.join(', ') : c.fuel;
@@ -211,7 +233,7 @@ export function ComparePage() {
         }),
       },
       {
-        label: 'Akses / Gamepass',
+        label: 'Akses',
         values: selectedCars.map((c) => {
           const passes = details[c.slug]?.extra?.passes;
           return passes && passes.length > 0
@@ -230,19 +252,11 @@ export function ComparePage() {
   };
 
   return (
-    <m.main
-      id="main"
-      className="wrap compact-main"
-      initial={{ opacity: 0, y: 6 }}
-      animate={{ opacity: 1, y: 0 }}
-      exit={{ opacity: 0 }}
-      transition={{ duration: 0.2, ease: EASE }}
-    >
-      {/* Compact Header + Inline Slot Chips */}
+    <main id="main" className="wrap compact-main page-enter">
       <div className="compact-bar">
         <div className="compact-bar-title">
           <h1 className="compact-h1">Bandingkan Mobil</h1>
-          <span className="muted-sm">Maks. 3 mobil</span>
+          <span className="muted-sm">Maks. 3</span>
         </div>
 
         <div className="compare-bar-slots">
@@ -251,7 +265,7 @@ export function ComparePage() {
               {car.imgId ? (
                 <img src={`/assets/${car.imgId}.webp`} alt="" className="compare-chip-img" />
               ) : (
-                <div className="compare-chip-img compare-thumb-empty" />
+                <div className="compare-chip-img" />
               )}
               <button
                 type="button"
@@ -260,7 +274,7 @@ export function ComparePage() {
                   setPickerSlot(idx);
                   setPickerQuery('');
                 }}
-                title="Klik untuk ganti mobil"
+                title="Ganti mobil"
               >
                 {car.name}
               </button>
@@ -285,22 +299,21 @@ export function ComparePage() {
               }}
             >
               <Plus className="ico-sm" strokeWidth={2} aria-hidden="true" />
-              <span>Tambah mobil</span>
+              <span>Tambah</span>
             </button>
           )}
         </div>
       </div>
 
-      {/* Comparison Table */}
       {selectedCars.length > 0 ? (
-        <div className="compare-table-wrap compact-table-wrap">
-          <table className="compare-table compact-table">
+        <div className="compare-table-wrap panel-enter">
+          <table className="compare-table">
             <thead>
               <tr>
-                <th>Spesifikasi</th>
+                <th>Spek</th>
                 {selectedCars.map((c) => (
                   <th key={c.slug}>
-                    <Link to={`/car/${c.slug}`} className="flx-link" style={{ padding: 0 }}>
+                    <Link to={`/car/${c.slug}`} className="flx-link link-bare">
                       {c.name}
                     </Link>
                   </th>
@@ -334,10 +347,7 @@ export function ComparePage() {
         </div>
       ) : (
         <div className="empty-compare">
-          <p className="muted-sm">
-            Belum ada mobil dipilih. Klik &ldquo;Tambah mobil&rdquo; di atas untuk mulai
-            membandingkan.
-          </p>
+          <p className="muted-sm">Pilih hingga 3 mobil untuk dibandingkan.</p>
           <button
             type="button"
             className="btn btn-primary btn-sm"
@@ -346,74 +356,77 @@ export function ComparePage() {
               setPickerQuery('');
             }}
           >
-            <Plus className="ico-sm" aria-hidden="true" /> Pilih mobil pertama
+            <Plus className="ico-sm" aria-hidden="true" />
+            <span>Pilih mobil</span>
           </button>
         </div>
       )}
 
-      {/* Floating Modal Car Picker */}
-      {pickerSlot !== null && (
-        <div
-          className="picker-backdrop"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Pilih mobil"
-          onClick={() => setPickerSlot(null)}
-        >
-          <div className="picker-modal" onClick={(e) => e.stopPropagation()}>
-            <div className="sim-head">
-              <h2 className="section-h2">Pilih mobil (Slot {pickerSlot + 1})</h2>
-              <button
-                type="button"
-                className="btn btn-quiet btn-sm"
-                onClick={() => setPickerSlot(null)}
-              >
-                <X className="ico-sm" aria-hidden="true" />
-              </button>
-            </div>
-            <div className="search-wrap">
-              <Search className="search-ico" strokeWidth={1.75} aria-hidden="true" />
-              <input
-                type="search"
-                className="search-input"
-                placeholder="Ketik nama mobil, merek, atau dealer..."
-                value={pickerQuery}
-                onChange={(e) => setPickerQuery(e.target.value)}
-                autoFocus
-              />
-            </div>
-            <div className="panel-scroll picker-scroll">
-              <div className="tier-grid compact-grid">
-                {pickerResults.map((car) => (
-                  <button
-                    key={car.slug}
-                    type="button"
-                    className="box-item is-link"
-                    onClick={() => handlePickCar(car)}
-                  >
-                    {car.imgId ? (
-                      <img
-                        src={`/assets/${car.imgId}.webp`}
-                        alt=""
-                        className="box-item-thumb"
-                        loading="lazy"
-                      />
-                    ) : (
-                      <div className="box-item-thumb box-item-empty" />
-                    )}
-                    <div className="box-item-meta" style={{ textAlign: 'left' }}>
-                      <span className="box-item-name">{car.name}</span>
-                      <span className="box-item-sub">
-                        {formatRupiah(car.cost)} · {car.hp ?? '-'} HP
-                      </span>
-                    </div>
-                  </button>
-                ))}
+      {pickerSlot !== null &&
+        createPortal(
+          <div
+            className="picker-backdrop"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Pilih mobil"
+            onClick={() => setPickerSlot(null)}
+          >
+            <div className="picker-modal" onClick={(e) => e.stopPropagation()}>
+              <div className="sim-head">
+                <h2 className="section-h2">Pilih mobil ({pickerSlot + 1}/3)</h2>
+                <button
+                  type="button"
+                  className="btn btn-quiet btn-sq"
+                  onClick={() => setPickerSlot(null)}
+                  aria-label="Tutup"
+                >
+                  <X className="ico-sm" aria-hidden="true" />
+                </button>
+              </div>
+              <div className="search-wrap">
+                <Search className="search-ico" strokeWidth={1.75} aria-hidden="true" />
+                <input
+                  type="search"
+                  className="search-input search-input-plain"
+                  placeholder="Cari nama mobil atau dealer..."
+                  value={pickerQuery}
+                  onChange={(e) => setPickerQuery(e.target.value)}
+                  autoFocus
+                />
+              </div>
+              <div className="panel-scroll picker-scroll">
+                <div className="tier-grid">
+                  {pickerResults.map((car) => (
+                    <button
+                      key={car.slug}
+                      type="button"
+                      className="box-item is-link"
+                      onClick={() => handlePickCar(car)}
+                    >
+                      {car.imgId ? (
+                        <img
+                          src={`/assets/${car.imgId}.webp`}
+                          alt=""
+                          className="box-item-thumb"
+                          loading="lazy"
+                        />
+                      ) : (
+                        <div className="box-item-thumb box-item-empty" />
+                      )}
+                      <div className="box-item-meta ta-left">
+                        <span className="box-item-name">{car.name}</span>
+                        <span className="box-item-sub">
+                          {formatRupiah(car.cost)} · {car.hp ?? '-'} HP
+                        </span>
+                      </div>
+                    </button>
+                  ))}
+                </div>
               </div>
             </div>
-          </div>
-        </div>
-      )}
-    </m.main>
+          </div>,
+          document.body,
+        )}
+    </main>
   );
 }

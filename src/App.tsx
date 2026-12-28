@@ -1,24 +1,27 @@
-import { AnimatePresence, LazyMotion, MotionConfig, domAnimation } from 'framer-motion';
 import { Suspense, lazy, useEffect } from 'react';
 import { BrowserRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { Footer } from './components/Footer';
 import { Header } from './components/Header';
 import { useTheme } from './hooks/useTheme';
-import { CarDetailPage } from './pages/CarDetailPage';
+import {
+  loadBoxesPage,
+  loadCarDetailPage,
+  loadComparePage,
+  loadGuidePage,
+} from './lib/prefetch';
 import { HomePage } from './pages/HomePage';
 import { NotFoundPage } from './pages/NotFoundPage';
 
-const BoxesPage = lazy(() => import('./pages/BoxesPage').then((m) => ({ default: m.BoxesPage })));
-const ComparePage = lazy(() =>
-  import('./pages/ComparePage').then((m) => ({ default: m.ComparePage })),
-);
-const GuidePage = lazy(() => import('./pages/GuidePage').then((m) => ({ default: m.GuidePage })));
+const CarDetailPage = lazy(() => loadCarDetailPage().then((m) => ({ default: m.CarDetailPage })));
+const BoxesPage = lazy(() => loadBoxesPage().then((m) => ({ default: m.BoxesPage })));
+const ComparePage = lazy(() => loadComparePage().then((m) => ({ default: m.ComparePage })));
+const GuidePage = lazy(() => loadGuidePage().then((m) => ({ default: m.GuidePage })));
 
 function RouteFallback() {
   return (
     <main id="main" className="wrap car-main" aria-busy="true">
       <div className="skeleton-line short" />
-      <div className="skeleton-card" style={{ marginTop: 16 }}>
+      <div className="skeleton-card mt-md">
         <div className="skeleton-media" />
       </div>
     </main>
@@ -40,26 +43,24 @@ function AppShell() {
   return (
     <div className="page-shell">
       <a className="skip-link" href="#main">
-        Lewati ke konten utama
+        Lewati ke konten
       </a>
       <ScrollToTop />
       <Header theme={theme} onToggleTheme={toggleTheme} />
-      <AnimatePresence mode="wait">
-        <Suspense fallback={<RouteFallback />}>
-          <Routes location={location} key={location.pathname}>
-            <Route path="/" element={<HomePage />} />
-            <Route path="/car/:slug" element={<CarDetailPage />} />
-            <Route path="/car/:slug/" element={<CarDetailPage />} />
-            <Route path="/boxes" element={<BoxesPage />} />
-            <Route path="/boxes/" element={<BoxesPage />} />
-            <Route path="/compare" element={<ComparePage />} />
-            <Route path="/compare/" element={<ComparePage />} />
-            <Route path="/guide" element={<GuidePage />} />
-            <Route path="/guide/" element={<GuidePage />} />
-            <Route path="*" element={<NotFoundPage />} />
-          </Routes>
-        </Suspense>
-      </AnimatePresence>
+      <Suspense fallback={<RouteFallback />}>
+        <Routes location={location} key={location.pathname}>
+          <Route path="/" element={<HomePage />} />
+          <Route path="/car/:slug" element={<CarDetailPage />} />
+          <Route path="/car/:slug/" element={<CarDetailPage />} />
+          <Route path="/boxes" element={<BoxesPage />} />
+          <Route path="/boxes/" element={<BoxesPage />} />
+          <Route path="/compare" element={<ComparePage />} />
+          <Route path="/compare/" element={<ComparePage />} />
+          <Route path="/guide" element={<GuidePage />} />
+          <Route path="/guide/" element={<GuidePage />} />
+          <Route path="*" element={<NotFoundPage />} />
+        </Routes>
+      </Suspense>
       <Footer />
     </div>
   );
@@ -67,12 +68,8 @@ function AppShell() {
 
 export function App() {
   return (
-    <LazyMotion features={domAnimation}>
-      <MotionConfig reducedMotion="user">
-        <BrowserRouter>
-          <AppShell />
-        </BrowserRouter>
-      </MotionConfig>
-    </LazyMotion>
+    <BrowserRouter>
+      <AppShell />
+    </BrowserRouter>
   );
 }

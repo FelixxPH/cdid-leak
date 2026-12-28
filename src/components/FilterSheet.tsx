@@ -1,6 +1,6 @@
-import { AnimatePresence, m } from 'framer-motion';
 import { X } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import type { CatalogData, FilterState } from '../types';
 
 interface FilterSheetProps {
@@ -12,8 +12,6 @@ interface FilterSheetProps {
   onReset: () => void;
   triggerRef: React.RefObject<HTMLButtonElement | null>;
 }
-
-const EASE = [0.16, 1, 0.3, 1] as const;
 
 function useIsMobileDrawer() {
   const [isMobile, setIsMobile] = useState(() =>
@@ -59,6 +57,8 @@ export function FilterSheet({
       window.removeEventListener('keydown', onKeyDown);
     };
   }, [open, isMobile, onClose, triggerRef]);
+
+  if (!open) return null;
 
   const fields = (
     <>
@@ -149,7 +149,7 @@ export function FilterSheet({
           inputMode="numeric"
           min={1900}
           max={2099}
-          placeholder="Contoh: 2010"
+          placeholder="2010"
           value={filters.yMin}
           onChange={(e) => onChange({ yMin: e.target.value })}
         />
@@ -163,7 +163,7 @@ export function FilterSheet({
           inputMode="numeric"
           min={1900}
           max={2099}
-          placeholder="Contoh: 2026"
+          placeholder="2026"
           value={filters.yMax}
           onChange={(e) => onChange({ yMax: e.target.value })}
         />
@@ -176,7 +176,7 @@ export function FilterSheet({
           type="number"
           inputMode="numeric"
           min={0}
-          placeholder="Contoh: 100"
+          placeholder="100"
           value={filters.cMin}
           onChange={(e) => onChange({ cMin: e.target.value })}
         />
@@ -189,7 +189,7 @@ export function FilterSheet({
           type="number"
           inputMode="numeric"
           min={0}
-          placeholder="Contoh: 5000"
+          placeholder="5000"
           value={filters.cMax}
           onChange={(e) => onChange({ cMax: e.target.value })}
         />
@@ -202,7 +202,7 @@ export function FilterSheet({
           type="number"
           inputMode="numeric"
           min={0}
-          placeholder="Contoh: 200"
+          placeholder="200"
           value={filters.hpMin}
           onChange={(e) => onChange({ hpMin: e.target.value })}
         />
@@ -215,7 +215,7 @@ export function FilterSheet({
           type="number"
           inputMode="numeric"
           min={0}
-          placeholder="Contoh: 250"
+          placeholder="250"
           value={filters.spMin}
           onChange={(e) => onChange({ spMin: e.target.value })}
         />
@@ -224,95 +224,69 @@ export function FilterSheet({
   );
 
   if (isMobile) {
-    return (
-      <AnimatePresence>
-        {open && (
-          <>
-            <m.div
-              className="drawer-backdrop"
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.18 }}
+    return createPortal(
+      <>
+        <div
+          className="drawer-backdrop"
+          onClick={() => {
+            onClose();
+            triggerRef.current?.focus();
+          }}
+          aria-hidden="true"
+        />
+        <div
+          id="adv-filters"
+          className="drawer-sheet"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Filter mobil"
+        >
+          <div className="drawer-head">
+            <h2 className="drawer-title">Filter</h2>
+            <button
+              className="btn btn-quiet btn-sq"
+              type="button"
               onClick={() => {
                 onClose();
                 triggerRef.current?.focus();
               }}
-              aria-hidden="true"
-            />
-            <m.div
-              id="adv-filters"
-              className="drawer-sheet"
-              role="dialog"
-              aria-modal="true"
-              aria-label="Filter mobil"
-              initial={{ y: '100%' }}
-              animate={{ y: 0 }}
-              exit={{ y: '100%' }}
-              transition={{ duration: 0.28, ease: EASE }}
+              aria-label="Tutup filter"
             >
-              <div className="drawer-head">
-                <h2 className="drawer-title">Filter mobil</h2>
-                <button
-                  className="btn btn-quiet btn-sq"
-                  type="button"
-                  onClick={() => {
-                    onClose();
-                    triggerRef.current?.focus();
-                  }}
-                  aria-label="Tutup filter"
-                >
-                  <X className="ico" strokeWidth={1.75} aria-hidden="true" />
-                </button>
-              </div>
-              <div className="drawer-body">{fields}</div>
-              <div className="drawer-foot">
-                <button
-                  className="btn btn-quiet"
-                  type="button"
-                  onClick={onReset}
-                >
-                  Reset
-                </button>
-                <button
-                  className="btn btn-primary"
-                  type="button"
-                  onClick={() => {
-                    onClose();
-                    triggerRef.current?.focus();
-                  }}
-                >
-                  Terapkan
-                </button>
-              </div>
-            </m.div>
-          </>
-        )}
-      </AnimatePresence>
+              <X className="ico" strokeWidth={1.75} aria-hidden="true" />
+            </button>
+          </div>
+          <div className="drawer-body">{fields}</div>
+          <div className="drawer-foot">
+            <button className="btn btn-quiet" type="button" onClick={onReset}>
+              Reset
+            </button>
+            <button
+              className="btn btn-primary"
+              type="button"
+              onClick={() => {
+                onClose();
+                triggerRef.current?.focus();
+              }}
+            >
+              Terapkan
+            </button>
+          </div>
+        </div>
+      </>,
+      document.body,
     );
   }
 
   return (
-    <AnimatePresence initial={false}>
-      {open && (
-        <m.div
-          id="adv-filters"
-          className="adv-panel"
-          initial={{ opacity: 0, height: 0 }}
-          animate={{ opacity: 1, height: 'auto' }}
-          exit={{ opacity: 0, height: 0 }}
-          transition={{ duration: 0.22, ease: EASE }}
-        >
-          <div className="adv-grid">
-            {fields}
-            <div className="adv-reset-cell">
-              <button className="btn btn-quiet" type="button" onClick={onReset}>
-                Reset filter
-              </button>
-            </div>
-          </div>
-        </m.div>
-      )}
-    </AnimatePresence>
+    <div id="adv-filters" className="adv-panel">
+      <div className="adv-grid">
+        {fields}
+        <div className="adv-reset-cell">
+          <button className="btn btn-quiet" type="button" onClick={onReset}>
+            Reset filter
+          </button>
+        </div>
+      </div>
+    </div>
   );
 }

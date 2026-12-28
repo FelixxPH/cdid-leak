@@ -1,12 +1,9 @@
-import { AnimatePresence, m } from 'framer-motion';
-import { Gift, RotateCcw, Search, Sparkles } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { Gift, RotateCcw, Search, Shuffle } from 'lucide-react';
+import { type CSSProperties, useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { getCachedGameData, loadGameData } from '../lib/catalog';
 import { formatNumber, formatRupiah } from '../lib/format';
 import type { GachaBox, GachaItem, GachaTier, GameData } from '../types';
-
-const EASE = [0.16, 1, 0.3, 1] as const;
 
 const BOX_LABELS: Record<string, string> = {
   MinigameBox: 'Minigame',
@@ -76,7 +73,7 @@ function getBoxPriceInfo(
   const meta = game.gacha.meta;
   if (boxId === 'MinigameBox') {
     const amt = Number(meta.MinigameBoxPrice ?? 20);
-    return { label: `${formatNumber(amt)} Poin Minigame`, unit: 'minigame', amount: amt };
+    return { label: `${formatNumber(amt)} Poin`, unit: 'minigame', amount: amt };
   }
   if (boxId === 'CommonBox') {
     const amt = Number(meta.CommonBoxPrice ?? 100000000);
@@ -87,8 +84,8 @@ function getBoxPriceInfo(
     const amt = prod?.price ?? Number(meta.Crates ?? 45);
     return { label: `${formatNumber(amt)} Robux`, unit: 'robux', amount: amt };
   }
-  if (boxId === 'RaidBox') return { label: 'Reward Boss Raid', unit: 'none', amount: 0 };
-  if (boxId === 'GamepassBox') return { label: 'Event / Khusus', unit: 'none', amount: 0 };
+  if (boxId === 'RaidBox') return { label: 'Reward Raid', unit: 'none', amount: 0 };
+  if (boxId === 'GamepassBox') return { label: 'Event', unit: 'none', amount: 0 };
   return { label: 'Drop / Event', unit: 'none', amount: 0 };
 }
 
@@ -104,8 +101,8 @@ export function BoxesPage() {
   const [pullSeq, setPullSeq] = useState(1);
 
   useEffect(() => {
-    document.title = 'Box & Gacha Simulator | CDID Leak - LixLabs';
-    if (gameData) return;
+    document.title = 'Box & Gacha | CDID Leak - LixLabs';
+    if (getCachedGameData()) return;
     let active = true;
     setLoading(true);
     loadGameData()
@@ -118,7 +115,7 @@ export function BoxesPage() {
     return () => {
       active = false;
     };
-  }, [gameData]);
+  }, []);
 
   const boxes = gameData?.gacha.boxes ?? [];
   const requestedBox = searchParams.get('box') ?? '';
@@ -168,7 +165,7 @@ export function BoxesPage() {
     return (
       <main id="main" className="wrap compact-main" aria-busy="true">
         <div className="skeleton-line short" />
-        <div className="skeleton-card" style={{ marginTop: 12 }}>
+        <div className="skeleton-card mt-sm">
           <div className="skeleton-media" />
         </div>
       </main>
@@ -177,11 +174,9 @@ export function BoxesPage() {
 
   if (!gameData || boxes.length === 0 || !activeBox) {
     return (
-      <main id="main" className="wrap nf-main">
-        <h1 className="nf-title">Data Box belum tersedia</h1>
-        <p className="nf-desc">
-          Jalankan dumper terbaru dan kompilasi ulang dengan <code>python main.py</code>.
-        </p>
+      <main id="main" className="wrap nf-main page-enter">
+        <h1 className="nf-title">Data box belum tersedia</h1>
+        <p className="nf-desc">Coba lagi nanti atau kembali ke katalog.</p>
         <Link className="btn btn-primary" to="/">
           Kembali ke katalog
         </Link>
@@ -219,21 +214,13 @@ export function BoxesPage() {
   })();
 
   return (
-    <m.main
-      id="main"
-      className="wrap compact-main"
-      initial={{ opacity: 0, y: 6 }}
-      animate={{ opacity: 1, y: 0 }}
-      exit={{ opacity: 0 }}
-      transition={{ duration: 0.2, ease: EASE }}
-    >
-      {/* Compact Top Bar + Box Selector */}
+    <main id="main" className="wrap compact-main page-enter">
       <div className="compact-bar">
         <div className="compact-bar-title">
           <h1 className="compact-h1">Box &amp; Gacha</h1>
           <span className="muted-sm">{priceInfo?.label}</span>
         </div>
-        <div className="pill-tabs compact-pills" role="tablist" aria-label="Pilih Box">
+        <div className="pill-tabs" role="tablist" aria-label="Pilih Box">
           {boxes.map((box) => {
             const isActive = box.id === activeBox.id;
             return (
@@ -253,14 +240,12 @@ export function BoxesPage() {
         </div>
       </div>
 
-      {/* 1-Screen Split Dashboard */}
       <div className="boxes-split">
-        {/* Left: Simulator */}
         <section className="sim-panel compact-panel">
           <div className="sim-head">
             <div>
               <h2 className="section-h2">
-                <Sparkles className="ico-sm" aria-hidden="true" /> Simulator Spin
+                <Shuffle className="ico-sm" aria-hidden="true" /> Simulator
               </h2>
               <p className="muted-sm">
                 50%/90% {topTier?.name}: {spins50 ? `${formatNumber(spins50)} / ${formatNumber(spins90 ?? 0)}×` : '-'}
@@ -304,75 +289,60 @@ export function BoxesPage() {
           </div>
 
           <div className="panel-scroll sim-scroll">
-            <AnimatePresence mode="popLayout">
-              {lastBatch.length > 0 ? (
-                <m.div
-                  key={pullSeq}
-                  className="sim-results-col"
-                  initial={{ opacity: 0, y: 6 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0 }}
-                  transition={{ duration: 0.18, ease: EASE }}
-                >
-                  {lastBatch.map((res) => {
-                    const body = (
-                      <>
-                        <span
-                          className="tier-dot"
-                          style={{ backgroundColor: res.tierColor }}
-                          aria-hidden="true"
+            {lastBatch.length > 0 ? (
+              <div key={pullSeq} className="sim-results-col spin-enter">
+                {lastBatch.map((res) => {
+                  const tierStyle = { '--tier-color': res.tierColor } as CSSProperties;
+                  const body = (
+                    <>
+                      <span className="tier-dot" aria-hidden="true" />
+                      {res.item.imgId ? (
+                        <img
+                          src={`/assets/${res.item.imgId}.webp`}
+                          alt=""
+                          className="sim-thumb"
+                          loading="lazy"
                         />
-                        {res.item.imgId ? (
-                          <img
-                            src={`/assets/${res.item.imgId}.webp`}
-                            alt=""
-                            className="sim-thumb"
-                            loading="lazy"
-                          />
-                        ) : (
-                          <div className="sim-thumb sim-thumb-empty">
-                            <Gift className="ico-sm" aria-hidden="true" />
-                          </div>
-                        )}
-                        <div className="sim-res-meta">
-                          <span className="sim-res-tier" style={{ color: res.tierColor }}>
-                            {res.tierName}
-                          </span>
-                          <span className="sim-res-name">{res.item.displayName}</span>
+                      ) : (
+                        <div className="sim-thumb sim-thumb-empty">
+                          <Gift className="ico-sm" aria-hidden="true" />
                         </div>
-                      </>
-                    );
-                    return res.item.slug ? (
-                      <Link
-                        key={res.id}
-                        to={`/car/${res.item.slug}`}
-                        className={res.isTopTier ? 'sim-card is-top' : 'sim-card'}
-                        style={{ borderColor: res.isTopTier ? res.tierColor : undefined }}
-                      >
-                        {body}
-                      </Link>
-                    ) : (
-                      <div
-                        key={res.id}
-                        className={res.isTopTier ? 'sim-card is-top' : 'sim-card'}
-                        style={{ borderColor: res.isTopTier ? res.tierColor : undefined }}
-                      >
-                        {body}
+                      )}
+                      <div className="sim-res-meta">
+                        <span className="sim-res-tier">{res.tierName}</span>
+                        <span className="sim-res-name">{res.item.displayName}</span>
                       </div>
-                    );
-                  })}
-                </m.div>
-              ) : (
-                <div className="empty-sim">
-                  <Gift className="ico-sm" aria-hidden="true" />
-                  <span>Klik 1× atau 10× untuk simulasi gacha dengan rate asli CDID.</span>
-                </div>
-              )}
-            </AnimatePresence>
+                    </>
+                  );
+                  return res.item.slug ? (
+                    <Link
+                      key={res.id}
+                      to={`/car/${res.item.slug}`}
+                      className={res.isTopTier ? 'sim-card is-top' : 'sim-card'}
+                      style={tierStyle}
+                    >
+                      {body}
+                    </Link>
+                  ) : (
+                    <div
+                      key={res.id}
+                      className={res.isTopTier ? 'sim-card is-top' : 'sim-card'}
+                      style={tierStyle}
+                    >
+                      {body}
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="empty-sim">
+                <Gift className="ico-sm" aria-hidden="true" />
+                <span>Klik 1× atau 10× untuk simulasi.</span>
+              </div>
+            )}
           </div>
         </section>
 
-        {/* Right: Tier Tabs + Search + Scrollable Grid */}
         <section className="tier-card compact-panel">
           <div className="box-right-head">
             <div className="tier-pill-row" role="tablist" aria-label="Pilih Tier">
@@ -385,16 +355,13 @@ export function BoxesPage() {
                     role="tab"
                     aria-selected={isSel}
                     className={isSel ? 'tier-chip is-active' : 'tier-chip'}
-                    style={{
-                      borderColor: isSel ? tier.color : undefined,
-                      color: isSel ? tier.color : undefined,
-                    }}
+                    style={{ '--tier-color': tier.color } as CSSProperties}
                     onClick={() => {
                       setItemQuery('');
                       setSelectedTierIdx(idx);
                     }}
                   >
-                    <span className="chip-dot" style={{ backgroundColor: tier.color }} />
+                    <span className="chip-dot" aria-hidden="true" />
                     <span>{tier.name}</span>
                     <span className="chip-pct">{formatPct(tier.effChance)}</span>
                   </button>
@@ -402,11 +369,11 @@ export function BoxesPage() {
               })}
             </div>
 
-            <div className="search-wrap" style={{ maxWidth: 230 }}>
+            <div className="search-wrap search-compact">
               <Search className="search-ico" strokeWidth={1.75} aria-hidden="true" />
               <input
                 type="search"
-                className="search-input"
+                className="search-input search-input-plain"
                 placeholder="Cari item..."
                 value={itemQuery}
                 onChange={(e) => setItemQuery(e.target.value)}
@@ -416,8 +383,9 @@ export function BoxesPage() {
           </div>
 
           <div className="panel-scroll box-items-scroll">
-            <div className="tier-grid compact-grid">
+            <div className="tier-grid panel-enter" key={`${activeBox.id}-${qNorm ? 'q' : selectedTierIdx}`}>
               {displayedItems.map(({ item, tierName, tierColor }, idx) => {
+                const tierStyle = { '--tier-color': tierColor } as CSSProperties;
                 const content = (
                   <>
                     {item.imgId ? (
@@ -435,7 +403,7 @@ export function BoxesPage() {
                     <div className="box-item-meta">
                       <span className="box-item-name">{item.displayName}</span>
                       <span className="box-item-sub">
-                        <span style={{ color: tierColor }}>{tierName}</span> · {formatPct(item.chance)}
+                        <span className="tier-label-accent" style={tierStyle}>{tierName}</span> · {formatPct(item.chance)}
                       </span>
                     </div>
                   </>
@@ -455,14 +423,12 @@ export function BoxesPage() {
                 );
               })}
               {displayedItems.length === 0 && (
-                <p className="muted-sm" style={{ padding: 12 }}>
-                  Tidak ada item yang cocok dengan &ldquo;{itemQuery}&rdquo;.
-                </p>
+                <p className="muted-sm pad-sm">Tidak ada item yang cocok.</p>
               )}
             </div>
           </div>
         </section>
       </div>
-    </m.main>
+    </main>
   );
 }

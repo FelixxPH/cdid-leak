@@ -1,11 +1,4 @@
-import { m } from 'framer-motion';
-import {
-  ChevronLeft,
-  ChevronRight,
-  Search,
-  SlidersHorizontal,
-  X,
-} from 'lucide-react';
+import { ChevronLeft, ChevronRight, Search, SlidersHorizontal, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { CarCard } from '../components/CarCard';
@@ -31,7 +24,6 @@ import {
 const PER_PAGE = 30;
 const INIT_BATCH = 12;
 const RAIL_LIMIT = 14;
-const EASE = [0.16, 1, 0.3, 1] as const;
 
 const VALID_SORTS = new Set<SortKey>([
   'cost:-1',
@@ -252,9 +244,8 @@ export function HomePage() {
     setError(null);
     loadCatalog(retry)
       .then((data) => setCatalog(data))
-      .catch((err: unknown) => {
-        const msg = err instanceof Error ? err.message : 'Gagal mengambil data.';
-        setError(msg);
+      .catch(() => {
+        setError('Data tidak dapat diambil. Coba lagi.');
       });
   }, []);
 
@@ -263,7 +254,6 @@ export function HomePage() {
     if (!catalog) fetchIndex(false);
   }, [catalog, fetchIndex]);
 
-  // Support legacy ?car=<key> links by redirecting to the SPA route.
   useEffect(() => {
     if (!catalog) return;
     const legacyKey = searchParams.get('car');
@@ -272,7 +262,6 @@ export function HomePage() {
     if (slug) navigate(`/car/${slug}/`, { replace: true });
   }, [catalog, searchParams, navigate]);
 
-  // Keep active filters, sort, mode, and page in URL query params across refreshes.
   useEffect(() => {
     if (searchParams.has('car')) return;
     const next = buildParamsFromState(filters, mode, curPage);
@@ -289,7 +278,6 @@ export function HomePage() {
     return () => window.clearInterval(timer);
   }, [catalog]);
 
-  // Debounce free-text search so filtering stays responsive on low-end phones.
   useEffect(() => {
     const timer = window.setTimeout(() => {
       setFilters((prev) => {
@@ -564,18 +552,11 @@ export function HomePage() {
   const pageStart = (safePage - 1) * PER_PAGE + 1;
 
   return (
-    <m.main
-      id="main"
-      className="wrap home-main"
-      initial={{ opacity: 0, y: 8 }}
-      animate={{ opacity: 1, y: 0 }}
-      exit={{ opacity: 0, y: -6 }}
-      transition={{ duration: 0.24, ease: EASE }}
-    >
+    <main id="main" className="wrap home-main page-enter">
       <section className="hero">
         <h1 className="hero-title">Fastest CDID Leak.</h1>
         <p className="hero-sub">
-          Data langsung dari CarData Roblox. Cek harga, mesin, suspensi, sampai aset velg tanpa tunggu rilis.
+          Harga, spesifikasi, dan status mobil Car Driving Indonesia.
         </p>
         <p className="hero-meta">
           {catalog ? (
@@ -590,21 +571,21 @@ export function HomePage() {
               {agoText ? ` (${agoText})` : ''}
             </>
           ) : (
-            'Menyiapkan indeks CarData...'
+            'Memuat katalog...'
           )}
         </p>
       </section>
 
       <div className="bar">
         <div className="search-wrap">
-          <Search className="ico search-ico" strokeWidth={1.75} aria-hidden="true" />
+          <Search className="search-ico" strokeWidth={1.75} aria-hidden="true" />
           <input
             ref={searchInputRef}
-            className="ctl-input search-input"
+            className="search-input"
             type="search"
             value={searchDraft}
             onChange={(e) => setSearchDraft(e.target.value)}
-            placeholder="Cari mobil, mesin, dealership (/)"
+            placeholder="Cari mobil, mesin, dealer (/)"
             aria-label="Cari mobil"
           />
           {searchDraft && (
@@ -633,13 +614,6 @@ export function HomePage() {
               setMode('browse');
             }}
           >
-            {mode === 'browse' && (
-              <m.span
-                layoutId="view-mode-pill"
-                className="seg-indicator"
-                transition={{ duration: 0.22, ease: EASE }}
-              />
-            )}
             Jelajah
           </button>
           <button
@@ -652,13 +626,6 @@ export function HomePage() {
               setMountedCount(INIT_BATCH);
             }}
           >
-            {mode === 'all' && (
-              <m.span
-                layoutId="view-mode-pill"
-                className="seg-indicator"
-                transition={{ duration: 0.22, ease: EASE }}
-              />
-            )}
             Semua
           </button>
         </div>
@@ -713,7 +680,7 @@ export function HomePage() {
       )}
 
       {activeChips.length > 0 && (
-        <div className="chip-row" aria-label="Filter aktif">
+        <div className="chip-row chip-row-bar" aria-label="Filter aktif">
           {activeChips.map((chip) => (
             <button
               key={chip.key}
@@ -735,9 +702,7 @@ export function HomePage() {
       {error && (
         <div className="state-box" role="alert">
           <h2 className="state-title">Gagal memuat katalog</h2>
-          <p className="state-desc">
-            Indeks CarData tidak dapat diambil ({error}). Periksa koneksi lalu coba lagi.
-          </p>
+          <p className="state-desc">{error}</p>
           <button className="btn btn-primary btn-sm" type="button" onClick={() => fetchIndex(true)}>
             Coba lagi
           </button>
@@ -746,7 +711,7 @@ export function HomePage() {
 
       {!catalog && !error && (
         <section aria-busy="true" aria-label="Memuat daftar mobil">
-          <p className="sr-only">Memuat daftar mobil CDID...</p>
+          <p className="sr-only">Memuat katalog...</p>
           <div className="skeleton-grid">
             {Array.from({ length: 8 }).map((_, i) => (
               <div key={i} className="skeleton-card">
@@ -763,7 +728,7 @@ export function HomePage() {
       )}
 
       {catalog && mode === 'browse' && (
-        <div className="rails">
+        <div className="rails panel-enter" key="browse">
           {railSections.map((section) => (
             <RailRow key={section.id} section={section} />
           ))}
@@ -771,7 +736,7 @@ export function HomePage() {
       )}
 
       {catalog && mode === 'all' && (
-        <section>
+        <section className="panel-enter" key="all">
           <div className="meta-bar">
             <span aria-live="polite">
               {filteredCars.length === catalog.cars.length
@@ -795,9 +760,7 @@ export function HomePage() {
           {filteredCars.length === 0 ? (
             <div className="state-box">
               <h2 className="state-title">Tidak ada mobil yang cocok</h2>
-              <p className="state-desc">
-                Coba ubah kata kunci pencarian atau longgarkan filter harga, tahun, dan dealership.
-              </p>
+              <p className="state-desc">Ubah kata kunci atau reset filter.</p>
               <button className="btn btn-quiet btn-sm" type="button" onClick={resetToBrowse}>
                 Reset filter
               </button>
@@ -848,6 +811,6 @@ export function HomePage() {
           )}
         </section>
       )}
-    </m.main>
+    </main>
   );
 }

@@ -1,4 +1,3 @@
-import { m } from 'framer-motion';
 import { Briefcase, Clock, Fuel, Package, Search, ShoppingBag, Wrench } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -11,7 +10,6 @@ import {
 import { formatNumber, formatRupiah } from '../lib/format';
 import type { CatalogData, GameData } from '../types';
 
-const EASE = [0.16, 1, 0.3, 1] as const;
 type GuideTab = 'pack' | 'jobs' | 'shop' | 'mods';
 
 const PRICE_LABELS: Record<string, string> = {
@@ -64,29 +62,39 @@ export function GuidePage() {
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   useEffect(() => {
-    document.title = 'Panduan CDID: Car Pack, Job, Gamepass & Modif | LixLabs';
+    document.title = 'Panduan CDID | LixLabs';
     const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, []);
 
   useEffect(() => {
     let active = true;
-    Promise.all([
-      gameData ? Promise.resolve(gameData) : loadGameData(),
-      catalog ? Promise.resolve(catalog) : loadCatalog(),
-    ])
-      .then(([gd, cat]) => {
-        if (!active) return;
-        setGameData(gd);
-        setCatalog(cat);
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
+    const tasks: Promise<unknown>[] = [];
+    if (!getCachedGameData()) {
+      tasks.push(
+        loadGameData().then((gd) => {
+          if (active) setGameData(gd);
+        }),
+      );
+    }
+    if (!getCachedCatalog()) {
+      tasks.push(
+        loadCatalog().then((cat) => {
+          if (active) setCatalog(cat);
+        }),
+      );
+    }
+    if (tasks.length === 0) {
+      setLoading(false);
+      return;
+    }
+    void Promise.all(tasks).finally(() => {
+      if (active) setLoading(false);
+    });
     return () => {
       active = false;
     };
-  }, [gameData, catalog]);
+  }, []);
 
   const bestCurrencyRate = useMemo(() => {
     if (!gameData) return 0;
@@ -108,7 +116,7 @@ export function GuidePage() {
     return (
       <main id="main" className="wrap compact-main" aria-busy="true">
         <div className="skeleton-line short" />
-        <div className="skeleton-card" style={{ marginTop: 12 }}>
+        <div className="skeleton-card mt-sm">
           <div className="skeleton-media" />
         </div>
       </main>
@@ -117,11 +125,9 @@ export function GuidePage() {
 
   if (!gameData) {
     return (
-      <main id="main" className="wrap nf-main">
-        <h1 className="nf-title">Data Panduan belum tersedia</h1>
-        <p className="nf-desc">
-          Jalankan dumper terbaru dan kompilasi ulang dengan <code>python main.py</code>.
-        </p>
+      <main id="main" className="wrap nf-main page-enter">
+        <h1 className="nf-title">Data panduan belum tersedia</h1>
+        <p className="nf-desc">Coba lagi nanti atau kembali ke katalog.</p>
         <Link className="btn btn-primary" to="/">
           Kembali ke katalog
         </Link>
@@ -138,21 +144,13 @@ export function GuidePage() {
     .map((k) => ({ key: k, label: PRICE_LABELS[k], price: gameData.vehiclePrices[k] }));
 
   return (
-    <m.main
-      id="main"
-      className="wrap compact-main"
-      initial={{ opacity: 0, y: 6 }}
-      animate={{ opacity: 1, y: 0 }}
-      exit={{ opacity: 0 }}
-      transition={{ duration: 0.2, ease: EASE }}
-    >
-      {/* Compact Header + Section Tabs */}
+    <main id="main" className="wrap compact-main page-enter">
       <div className="compact-bar">
         <div className="compact-bar-title">
-          <h1 className="compact-h1">Panduan CDID</h1>
-          <span className="muted-sm">Data ekonomi &amp; event langsung dari game</span>
+          <h1 className="compact-h1">Panduan</h1>
+          <span className="muted-sm">Car pack, job, gamepass, dan harga modif.</span>
         </div>
-        <div className="pill-tabs compact-pills" role="tablist" aria-label="Kategori Panduan">
+        <div className="pill-tabs" role="tablist" aria-label="Kategori Panduan">
           <button
             type="button"
             role="tab"
@@ -160,7 +158,7 @@ export function GuidePage() {
             className={tab === 'pack' ? 'pill-tab is-active' : 'pill-tab'}
             onClick={() => setTab('pack')}
           >
-            <Package className="ico-xs" aria-hidden="true" /> Car Pack &amp; Limited
+            <Package className="ico-xs" aria-hidden="true" /> Car Pack
           </button>
           <button
             type="button"
@@ -169,7 +167,7 @@ export function GuidePage() {
             className={tab === 'jobs' ? 'pill-tab is-active' : 'pill-tab'}
             onClick={() => setTab('jobs')}
           >
-            <Briefcase className="ico-xs" aria-hidden="true" /> Job &amp; Minigame
+            <Briefcase className="ico-xs" aria-hidden="true" /> Job
           </button>
           <button
             type="button"
@@ -178,7 +176,7 @@ export function GuidePage() {
             className={tab === 'shop' ? 'pill-tab is-active' : 'pill-tab'}
             onClick={() => setTab('shop')}
           >
-            <ShoppingBag className="ico-xs" aria-hidden="true" /> Shop &amp; Gamepass
+            <ShoppingBag className="ico-xs" aria-hidden="true" /> Shop
           </button>
           <button
             type="button"
@@ -187,18 +185,17 @@ export function GuidePage() {
             className={tab === 'mods' ? 'pill-tab is-active' : 'pill-tab'}
             onClick={() => setTab('mods')}
           >
-            <Wrench className="ico-xs" aria-hidden="true" /> BBM &amp; Modif
+            <Wrench className="ico-xs" aria-hidden="true" /> BBM &amp; Mod
           </button>
         </div>
       </div>
 
-      {/* TAB 1: Car Pack & Limited Stock */}
       {tab === 'pack' && (
-        <div className="guide-split">
+        <div className="guide-split panel-enter" key="pack">
           <div className="guide-card compact-panel">
             <div className="guide-card-head">
               <span className="guide-card-title-inline">
-                <Package className="ico-sm" aria-hidden="true" /> Car Pack Aktif
+                <Package className="ico-sm" aria-hidden="true" /> Car Pack
               </span>
               {gameData.carPack && (
                 <span className="countdown-pill">
@@ -210,9 +207,9 @@ export function GuidePage() {
             <div className="guide-pad">
               {gameData.carPack ? (
                 <>
-                  <p className="muted-sm" style={{ marginBottom: 10 }}>
+                  <p className="muted-sm mb-sm">
                     Harga: <strong>{formatNumber(gameData.carPack.priceBefore)} Robux</strong> ·
-                    Diskon kepemilikan: {Math.round(gameData.carPack.ownedShare * 100)}%
+                    Diskon: {Math.round(gameData.carPack.ownedShare * 100)}%
                   </p>
                   <div className="sim-results-col">
                     {gameData.carPack.cars.map((pc) => {
@@ -233,7 +230,7 @@ export function GuidePage() {
                           <div className="box-item-meta">
                             <span className="box-item-name">{car?.name ?? pc.key}</span>
                             <span className="box-item-sub">
-                              {car ? `${car.hp ?? '-'} HP · ${car.speed ?? '-'} km/h` : pc.key}
+                              {car ? `${car.hp ?? '-'} HP · ${car.speed ?? '-'} km/h` : '-'}
                             </span>
                           </div>
                         </>
@@ -255,9 +252,9 @@ export function GuidePage() {
               )}
 
               {gameData.limitedStock.new.length > 0 && (
-                <div style={{ marginTop: 14 }}>
-                  <p className="muted-sm" style={{ marginBottom: 8 }}>
-                    <strong>NEW LIMITED STOCK ({gameData.limitedStock.new.length})</strong>
+                <div className="mt-md">
+                  <p className="muted-sm mb-sm">
+                    <strong>Limited Baru ({gameData.limitedStock.new.length})</strong>
                   </p>
                   <div className="sim-results-col">
                     {gameData.limitedStock.new.map((entry) => {
@@ -275,7 +272,7 @@ export function GuidePage() {
                           )}
                           <div className="box-item-meta">
                             <span className="box-item-name">{car?.name ?? entry.key}</span>
-                            <span className="box-item-sub">Stock: {entry.stock}</span>
+                            <span className="box-item-sub">Stok: {entry.stock}</span>
                           </div>
                         </>
                       );
@@ -298,13 +295,13 @@ export function GuidePage() {
           <div className="guide-card compact-panel">
             <div className="guide-card-head">
               <span className="guide-card-title-inline">
-                Arsip Limited Stock ({filteredArchive.length})
+                Arsip Limited ({filteredArchive.length})
               </span>
-              <div className="search-wrap" style={{ maxWidth: 210 }}>
+              <div className="search-wrap search-compact">
                 <Search className="search-ico" strokeWidth={1.75} aria-hidden="true" />
                 <input
                   type="search"
-                  className="search-input"
+                  className="search-input search-input-plain"
                   placeholder="Cari limited..."
                   value={stockQuery}
                   onChange={(e) => setStockQuery(e.target.value)}
@@ -312,7 +309,7 @@ export function GuidePage() {
               </div>
             </div>
             <div className="panel-scroll box-items-scroll">
-              <div className="tier-grid compact-grid">
+              <div className="tier-grid">
                 {filteredArchive.map((entry) => {
                   const car = entry.slug ? catalog?.slugMap.get(entry.slug) : undefined;
                   const inner = (
@@ -330,7 +327,7 @@ export function GuidePage() {
                       <div className="box-item-meta">
                         <span className="box-item-name">{car?.name ?? entry.key}</span>
                         <span className="box-item-sub">
-                          {car ? formatRupiah(car.cost) : entry.key}
+                          {car ? formatRupiah(car.cost) : '-'}
                         </span>
                       </div>
                     </>
@@ -351,13 +348,12 @@ export function GuidePage() {
         </div>
       )}
 
-      {/* TAB 2: Jobs & Minigame */}
       {tab === 'jobs' && (
-        <div className="guide-grid-2">
+        <div className="guide-grid-2 panel-enter" key="jobs">
           <div className="guide-card">
             <div className="guide-card-head">
               <span className="guide-card-title-inline">
-                <Briefcase className="ico-sm" aria-hidden="true" /> Gaji Pekerjaan
+                <Briefcase className="ico-sm" aria-hidden="true" /> Gaji Job
               </span>
               <label className="toggle-chip">
                 <input
@@ -368,18 +364,18 @@ export function GuidePage() {
                 <span>+50% Pass</span>
               </label>
             </div>
-            <table className="simple-table compact-table">
+            <table className="simple-table">
               <thead>
                 <tr>
                   <th>Pekerjaan</th>
-                  <th style={{ textAlign: 'right' }}>Gaji / Shift</th>
+                  <th className="ta-right">Gaji / Shift</th>
                 </tr>
               </thead>
               <tbody>
                 {gameData.jobs.list.map((job) => (
                   <tr key={job.key}>
                     <td>{job.name}</td>
-                    <td style={{ textAlign: 'right' }}>
+                    <td className="ta-right">
                       <strong>{formatRupiah(Math.round(job.salary * jobMult))}</strong>
                     </td>
                   </tr>
@@ -390,41 +386,41 @@ export function GuidePage() {
 
           <div className="guide-card">
             <div className="guide-card-head">
-              <span className="guide-card-title-inline">Reward Minigame</span>
+              <span className="guide-card-title-inline">Minigame</span>
             </div>
-            <table className="simple-table compact-table">
+            <table className="simple-table">
               <thead>
                 <tr>
                   <th>Hasil</th>
-                  <th style={{ textAlign: 'right' }}>Public Server</th>
-                  <th style={{ textAlign: 'right' }}>Private Server</th>
+                  <th className="ta-right">Public</th>
+                  <th className="ta-right">Private</th>
                 </tr>
               </thead>
               <tbody>
                 <tr>
                   <td>Menang</td>
-                  <td style={{ textAlign: 'right' }}>
+                  <td className="ta-right">
                     {formatRupiah(pubMg?.WIN_CASH_REWARD)} · {pubMg?.WIN_POINT_REWARD ?? 0} pt
                   </td>
-                  <td style={{ textAlign: 'right' }}>
+                  <td className="ta-right">
                     {formatRupiah(privMg?.WIN_CASH_REWARD)} · {privMg?.WIN_POINT_REWARD ?? 0} pt
                   </td>
                 </tr>
                 <tr>
                   <td>Seri</td>
-                  <td style={{ textAlign: 'right' }}>
+                  <td className="ta-right">
                     {formatRupiah(pubMg?.DRAW_CASH_REWARD)} · {pubMg?.DRAW_POINT_REWARD ?? 0} pt
                   </td>
-                  <td style={{ textAlign: 'right' }}>
+                  <td className="ta-right">
                     {formatRupiah(privMg?.DRAW_CASH_REWARD)} · {privMg?.DRAW_POINT_REWARD ?? 0} pt
                   </td>
                 </tr>
                 <tr>
                   <td>Kalah</td>
-                  <td style={{ textAlign: 'right' }}>
+                  <td className="ta-right">
                     {formatRupiah(pubMg?.LOSE_CASH_REWARD)} · {pubMg?.LOSE_POINT_REWARD ?? 0} pt
                   </td>
-                  <td style={{ textAlign: 'right' }}>
+                  <td className="ta-right">
                     {formatRupiah(privMg?.LOSE_CASH_REWARD)} · {privMg?.LOSE_POINT_REWARD ?? 0} pt
                   </td>
                 </tr>
@@ -434,9 +430,8 @@ export function GuidePage() {
         </div>
       )}
 
-      {/* TAB 3: Shop & Gamepass */}
       {tab === 'shop' && (
-        <div className="guide-split-rev">
+        <div className="guide-split-rev panel-enter" key="shop">
           <div className="guide-card compact-panel">
             <div className="guide-card-head">
               <span className="guide-card-title-inline">
@@ -444,7 +439,7 @@ export function GuidePage() {
               </span>
             </div>
             <div className="panel-scroll box-items-scroll">
-              <div className="tier-grid compact-grid">
+              <div className="tier-grid">
                 {gameData.products.gamepass.map((gp) => (
                   <div key={gp.key} className="box-item">
                     {gp.imgId ? (
@@ -475,14 +470,14 @@ export function GuidePage() {
 
           <div className="guide-card">
             <div className="guide-card-head">
-              <span className="guide-card-title-inline">Cash Pack (Rp / Robux)</span>
+              <span className="guide-card-title-inline">Cash Pack</span>
             </div>
-            <table className="simple-table compact-table">
+            <table className="simple-table">
               <thead>
                 <tr>
                   <th>Paket</th>
-                  <th style={{ textAlign: 'right' }}>Robux</th>
-                  <th style={{ textAlign: 'right' }}>Rp / R$</th>
+                  <th className="ta-right">Robux</th>
+                  <th className="ta-right">Rp / R$</th>
                 </tr>
               </thead>
               <tbody>
@@ -494,8 +489,8 @@ export function GuidePage() {
                         {cur.name}{' '}
                         {isBest && <span className="badge-new badge-inline">BEST</span>}
                       </td>
-                      <td style={{ textAlign: 'right' }}>{formatNumber(cur.price)} R$</td>
-                      <td style={{ textAlign: 'right' }}>
+                      <td className="ta-right">{formatNumber(cur.price)} R$</td>
+                      <td className="ta-right">
                         <strong>{formatRupiah(cur.ratePerRobux)}</strong>
                       </td>
                     </tr>
@@ -507,27 +502,26 @@ export function GuidePage() {
         </div>
       )}
 
-      {/* TAB 4: Fuel & Mod Prices */}
       {tab === 'mods' && (
-        <div className="guide-grid-2">
+        <div className="guide-grid-2 panel-enter" key="mods">
           <div className="guide-card">
             <div className="guide-card-head">
               <span className="guide-card-title-inline">
                 <Fuel className="ico-sm" aria-hidden="true" /> Harga BBM
               </span>
             </div>
-            <table className="simple-table compact-table">
+            <table className="simple-table">
               <thead>
                 <tr>
-                  <th>Jenis BBM</th>
-                  <th style={{ textAlign: 'right' }}>Harga</th>
+                  <th>Jenis</th>
+                  <th className="ta-right">Harga</th>
                 </tr>
               </thead>
               <tbody>
                 {sortedFuels.map(([name, price]) => (
                   <tr key={name}>
                     <td>{name}</td>
-                    <td style={{ textAlign: 'right' }}>{formatRupiah(price)}</td>
+                    <td className="ta-right">{formatRupiah(price)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -541,18 +535,18 @@ export function GuidePage() {
               </span>
             </div>
             <div className="panel-scroll box-items-scroll">
-              <table className="simple-table compact-table">
+              <table className="simple-table">
                 <thead>
                   <tr>
                     <th>Item</th>
-                    <th style={{ textAlign: 'right' }}>Harga</th>
+                    <th className="ta-right">Harga</th>
                   </tr>
                 </thead>
                 <tbody>
                   {majorModPrices.map((mp) => (
                     <tr key={mp.key}>
                       <td>{mp.label}</td>
-                      <td style={{ textAlign: 'right' }}>{formatRupiah(mp.price)}</td>
+                      <td className="ta-right">{formatRupiah(mp.price)}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -561,6 +555,6 @@ export function GuidePage() {
           </div>
         </div>
       )}
-    </m.main>
+    </main>
   );
 }

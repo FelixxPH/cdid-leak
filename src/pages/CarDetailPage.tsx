@@ -1,4 +1,3 @@
-import { AnimatePresence, m } from 'framer-motion';
 import {
   Check,
   ChevronLeft,
@@ -74,8 +73,6 @@ function formatDropPct(frac: number): string {
   if (pct < 1) return `${pct.toFixed(2)}%`;
   return `${pct % 1 === 0 ? pct.toFixed(0) : pct.toFixed(2)}%`;
 }
-
-const EASE = [0.16, 1, 0.3, 1] as const;
 
 type SpecTab = 'main' | 'tech' | 'calc';
 
@@ -153,7 +150,7 @@ export function CarDetailPage() {
   const [gameData, setGameData] = useState<GameData | null>(() => getCachedGameData());
   const [detail, setDetail] = useState<CarDetail | null>(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState(false);
   const [activeTab, setActiveTab] = useState<SpecTab>('main');
   const [copiedState, setCopiedState] = useState<'share' | 'json' | string | null>(null);
   const [calcInternals, setCalcInternals] = useState(0);
@@ -164,27 +161,29 @@ export function CarDetailPage() {
   useEffect(() => {
     let active = true;
     setLoading(true);
-    setError(null);
+    setError(false);
     setActiveTab('main');
     setCalcInternals(0);
     setCalcBrake(0);
     setCalcEcu(0);
     setCalcLimiter(false);
 
-    Promise.all([
-      catalog ? Promise.resolve(catalog) : loadCatalog(),
-      gameData ? Promise.resolve(gameData) : loadGameData(),
-      loadCarDetail(slug),
-    ])
-      .then(([cat, gd, det]) => {
+    // Load optional game economy data without blocking initial car detail render.
+    if (!getCachedGameData()) {
+      loadGameData().then((gd) => {
+        if (active && gd) setGameData(gd);
+      });
+    }
+
+    const catPromise = getCachedCatalog() ? Promise.resolve(getCachedCatalog()!) : loadCatalog();
+    Promise.all([catPromise, loadCarDetail(slug)])
+      .then(([cat, det]) => {
         if (!active) return;
         setCatalog(cat);
-        setGameData(gd);
         setDetail(det);
       })
-      .catch((err: unknown) => {
-        if (!active) return;
-        setError(err instanceof Error ? err.message : 'Gagal memuat detail mobil.');
+      .catch(() => {
+        if (active) setError(true);
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -193,7 +192,7 @@ export function CarDetailPage() {
     return () => {
       active = false;
     };
-  }, [slug, catalog, gameData]);
+  }, [slug]);
 
   const car: CarSummary | null = useMemo(
     () => (catalog ? (catalog.slugMap.get(slug) ?? null) : null),
@@ -233,11 +232,9 @@ export function CarDetailPage() {
 
   if (error) {
     return (
-      <main id="main" className="wrap nf-main">
-        <h1 className="nf-title">Gagal memuat detail mobil</h1>
-        <p className="nf-desc">
-          Data kendaraan tidak dapat diambil ({error}). Kembali ke katalog atau coba muat ulang halaman.
-        </p>
+      <main id="main" className="wrap nf-main page-enter">
+        <h1 className="nf-title">Gagal memuat data mobil</h1>
+        <p className="nf-desc">Coba muat ulang atau kembali ke katalog.</p>
         <div className="car-actions">
           <Link className="btn btn-primary" to="/">
             Kembali ke katalog
@@ -257,7 +254,7 @@ export function CarDetailPage() {
   if (loading) {
     return (
       <main id="main" className="wrap car-main" aria-busy="true">
-        <p className="sr-only">Memuat spesifikasi mobil...</p>
+        <p className="sr-only">Memuat spesifikasi...</p>
         <section className="car-top">
           <div className="car-top-left">
             <div className="skeleton-line short" />
@@ -279,11 +276,9 @@ export function CarDetailPage() {
 
   if (!car || !detail) {
     return (
-      <main id="main" className="wrap nf-main">
+      <main id="main" className="wrap nf-main page-enter">
         <h1 className="nf-title">Mobil tidak ditemukan</h1>
-        <p className="nf-desc">
-          Halaman yang kamu buka tidak ada di database CarData saat ini atau sudah berubah nama.
-        </p>
+        <p className="nf-desc">Data mobil tidak tersedia di katalog saat ini.</p>
         <Link className="btn btn-primary" to="/">
           Kembali ke katalog
         </Link>
@@ -327,19 +322,12 @@ export function CarDetailPage() {
   };
 
   return (
-    <m.main
-      id="main"
-      className="wrap car-main"
-      initial={{ opacity: 0, y: 8 }}
-      animate={{ opacity: 1, y: 0 }}
-      exit={{ opacity: 0, y: -6 }}
-      transition={{ duration: 0.24, ease: EASE }}
-    >
+    <main id="main" className="wrap car-main page-enter">
       <section className="car-top">
         <div className="car-top-left">
           <Link className="crumb" to="/">
             <ChevronLeft className="ico-sm" strokeWidth={1.75} aria-hidden="true" />
-            <span>Semua mobil</span>
+            <span>Katalog</span>
           </Link>
           <div className="car-title-row">
             <h1 className="car-h1">{car.name}</h1>
@@ -347,7 +335,7 @@ export function CarDetailPage() {
             {isUpdated && <span className="badge-updated badge-inline">UPDATED</span>}
           </div>
           <p className="car-id">
-            {car.key} · update {formatWibDateTime(catalog?.meta.updatedMs ?? 0, false)}
+            {car.dealer} · update {formatWibDateTime(catalog?.meta.updatedMs ?? 0, false)}
           </p>
         </div>
 
@@ -380,7 +368,7 @@ export function CarDetailPage() {
               ) : (
                 <Copy className="ico-sm" strokeWidth={1.75} aria-hidden="true" />
               )}
-              <span>{copiedState === 'json' ? 'Tersalin' : 'Salin JSON'}</span>
+              <span>{copiedState === 'json' ? 'Tersalin' : 'JSON'}</span>
             </button>
           </div>
         </div>
@@ -414,7 +402,7 @@ export function CarDetailPage() {
                           onClick={() => handleCopyAssetId(item.id)}
                           aria-label={`Salin ID aset ${item.id}`}
                         >
-                          <span>{assetCopied ? 'ID tersalin' : `#${item.id}`}</span>
+                          <span>{assetCopied ? 'Tersalin' : `#${item.id}`}</span>
                         </button>
                       </div>
                       <a
@@ -463,9 +451,9 @@ export function CarDetailPage() {
             )}
             {detail.extra?.odometer && (
               <div>
-                <div className="stat-label">Odometer Dealer</div>
+                <div className="stat-label">Odometer</div>
                 <div className="stat-val">
-                  {formatNumber(detail.extra.odometer[0])}–{formatNumber(detail.extra.odometer[1])} km
+                  {formatNumber(detail.extra.odometer[0])} - {formatNumber(detail.extra.odometer[1])} km
                 </div>
               </div>
             )}
@@ -475,7 +463,7 @@ export function CarDetailPage() {
             <div className="extra-meta-box">
               {detail.extra.passes && detail.extra.passes.length > 0 && (
                 <div className="extra-group">
-                  <span className="extra-label">Akses / Kategori</span>
+                  <span className="extra-label">Akses</span>
                   <div className="chip-row">
                     {detail.extra.passes.map((p) => (
                       <span key={p} className="meta-chip">
@@ -494,7 +482,7 @@ export function CarDetailPage() {
 
               {(detail.extra.noMod || (detail.extra.tuning && detail.extra.tuning.length > 0)) && (
                 <div className="extra-group">
-                  <span className="extra-label">Kompatibilitas Tuning</span>
+                  <span className="extra-label">Tuning</span>
                   <div className="chip-row">
                     {detail.extra.noMod ? (
                       <span className="meta-chip is-warn">Tidak bisa dimodif</span>
@@ -511,7 +499,7 @@ export function CarDetailPage() {
 
               {detail.extra.fuels && detail.extra.fuels.length > 0 && (
                 <div className="extra-group">
-                  <span className="extra-label">BBM yang Cocok</span>
+                  <span className="extra-label">BBM</span>
                   <div className="chip-row">
                     {detail.extra.fuels.map((f) => {
                       const fp = gameData?.fuelPrices[f];
@@ -529,7 +517,7 @@ export function CarDetailPage() {
               {detail.extra.boxes && detail.extra.boxes.length > 0 && (
                 <div className="extra-group">
                   <span className="extra-label">
-                    <Gift className="ico-xs" aria-hidden="true" /> Bisa didapat dari Box
+                    <Gift className="ico-xs" aria-hidden="true" /> Drop Box
                   </span>
                   <div className="chip-row">
                     {detail.extra.boxes.map((b) => (
@@ -552,7 +540,7 @@ export function CarDetailPage() {
           {recentChanges.length > 0 && (
             <section className="changes-box" aria-label="Perubahan terbaru">
               <div className="changes-head">
-                <span>Perubahan terbaru ({recentChanges.length})</span>
+                <span>Perubahan ({recentChanges.length})</span>
                 <span className="changes-time tabular">
                   {formatWibDateTime((detail.updatedAt ?? car.updated) * 1000, false)}
                 </span>
@@ -582,13 +570,6 @@ export function CarDetailPage() {
               onClick={() => setActiveTab('main')}
             >
               Spesifikasi
-              {activeTab === 'main' && (
-                <m.span
-                  layoutId="spec-tab-indicator"
-                  className="spec-tab-line"
-                  transition={{ duration: 0.22, ease: EASE }}
-                />
-              )}
             </button>
             {techKeys.length > 0 && (
               <button
@@ -599,14 +580,7 @@ export function CarDetailPage() {
                 aria-controls="spec-pane-tech"
                 onClick={() => setActiveTab('tech')}
               >
-                Teknis &amp; Suspensi ({techKeys.length})
-                {activeTab === 'tech' && (
-                  <m.span
-                    layoutId="spec-tab-indicator"
-                    className="spec-tab-line"
-                    transition={{ duration: 0.22, ease: EASE }}
-                  />
-                )}
+                Teknis ({techKeys.length})
               </button>
             )}
             {gameData && (
@@ -618,222 +592,194 @@ export function CarDetailPage() {
                 aria-controls="spec-pane-calc"
                 onClick={() => setActiveTab('calc')}
               >
-                <Wrench className="ico-xs" style={{ marginRight: 5 }} aria-hidden="true" />
-                Upgrade &amp; Farming
-                {activeTab === 'calc' && (
-                  <m.span
-                    layoutId="spec-tab-indicator"
-                    className="spec-tab-line"
-                    transition={{ duration: 0.22, ease: EASE }}
-                  />
-                )}
+                <Wrench className="ico-xs ico-gap" aria-hidden="true" />
+                Upgrade
               </button>
             )}
           </div>
 
-          <AnimatePresence mode="wait">
-            {activeTab === 'main' ? (
-              <m.div
-                key="main"
-                id="spec-pane-main"
-                role="tabpanel"
-                initial={{ opacity: 0, y: 6 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -4 }}
-                transition={{ duration: 0.18, ease: EASE }}
-              >
-                <SpecRows keys={mainKeys} props={detail.props} />
-              </m.div>
-            ) : activeTab === 'tech' ? (
-              <m.div
-                key="tech"
-                id="spec-pane-tech"
-                role="tabpanel"
-                initial={{ opacity: 0, y: 6 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -4 }}
-                transition={{ duration: 0.18, ease: EASE }}
-              >
-                <SpecRows keys={techKeys} props={detail.props} />
-              </m.div>
-            ) : (
-              gameData && (
-                <m.section
-                  key="calc"
-                  id="spec-pane-calc"
-                  role="tabpanel"
-                  className="calc-panel"
-                  style={{ marginTop: 14 }}
-                  initial={{ opacity: 0, y: 6 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -4 }}
-                  transition={{ duration: 0.18, ease: EASE }}
-                  aria-label="Kalkulator upgrade dan farming"
-                >
-                  {(() => {
-                    const vp = gameData.vehiclePrices;
-                    const canInternals = Boolean(detail.extra?.tuning?.includes('internals'));
-                    const canEcu = Boolean(detail.extra?.tuning?.includes('ecu'));
-                    const noMod = Boolean(detail.extra?.noMod);
+          {activeTab === 'main' && (
+            <div key="main" id="spec-pane-main" role="tabpanel" className="panel-enter">
+              <SpecRows keys={mainKeys} props={detail.props} />
+            </div>
+          )}
 
-                    const intPrices = [
-                      0,
-                      vp.EngineInternalsStage1Price ?? 45000000,
-                      vp.EngineInternalsStage2Price ?? 55000000,
-                      vp.EngineInternalsStage3Price ?? 70000000,
-                    ];
-                    const intMults = [
-                      1,
-                      vp.HorsepowerLevel1 ?? 1.1,
-                      vp.HorsepowerLevel2 ?? 1.3,
-                      vp.HorsepowerLevel3 ?? 1.5,
-                    ];
-                    const bfPrices = [
-                      0,
-                      vp.BFLevel1Price ?? 10000000,
-                      vp.BFLevel2Price ?? 25000000,
-                      vp.BFLevel3Price ?? 40000000,
-                    ];
-                    const bfAdd = [
-                      0,
-                      vp.BrakeforceLevel1 ?? 300,
-                      vp.BrakeforceLevel2 ?? 750,
-                      vp.BrakeforceLevel3 ?? 1500,
-                    ];
-                    const ecuPrices = [
-                      0,
-                      vp.ECURemapStage1Price ?? 2000000,
-                      vp.ECURemapStage2Price ?? 4500000,
-                      vp.ECURemapStage3Price ?? 6000000,
-                    ];
-                    const limiterPrice = vp.DeleteLimiter ?? 100000000;
+          {activeTab === 'tech' && (
+            <div key="tech" id="spec-pane-tech" role="tabpanel" className="panel-enter">
+              <SpecRows keys={techKeys} props={detail.props} />
+            </div>
+          )}
 
-                    const modCost =
-                      (canInternals ? intPrices[calcInternals] : 0) +
-                      bfPrices[calcBrake] +
-                      (canEcu ? ecuPrices[calcEcu] : 0) +
-                      (calcLimiter ? limiterPrice : 0);
-                    const totalCost = (car.cost ?? 0) + modCost;
-                    const projHp =
-                      car.hp !== null
-                        ? Math.round(car.hp * (canInternals ? intMults[calcInternals] : 1))
-                        : null;
-                    const projBrake = car.brake !== null ? car.brake + bfAdd[calcBrake] : null;
+          {activeTab === 'calc' && gameData && (
+            <section
+              key="calc"
+              id="spec-pane-calc"
+              role="tabpanel"
+              className="calc-panel panel-enter"
+              aria-label="Kalkulator upgrade"
+            >
+              {(() => {
+                const vp = gameData.vehiclePrices;
+                const canInternals = Boolean(detail.extra?.tuning?.includes('internals'));
+                const canEcu = Boolean(detail.extra?.tuning?.includes('ecu'));
+                const noMod = Boolean(detail.extra?.noMod);
 
-                    const jobSalary = gameData.jobs.list[0]?.salary ?? 14000000;
-                    const jobSalaryPass = Math.round(
-                      jobSalary * (1 + (gameData.jobs.gamepassBonus || 0.5)),
-                    );
-                    const mgWinCash =
-                      gameData.minigame.Reward?.PublicServer?.WIN_CASH_REWARD ?? 100000000;
+                const intPrices = [
+                  0,
+                  vp.EngineInternalsStage1Price ?? 45000000,
+                  vp.EngineInternalsStage2Price ?? 55000000,
+                  vp.EngineInternalsStage3Price ?? 70000000,
+                ];
+                const intMults = [
+                  1,
+                  vp.HorsepowerLevel1 ?? 1.1,
+                  vp.HorsepowerLevel2 ?? 1.3,
+                  vp.HorsepowerLevel3 ?? 1.5,
+                ];
+                const bfPrices = [
+                  0,
+                  vp.BFLevel1Price ?? 10000000,
+                  vp.BFLevel2Price ?? 25000000,
+                  vp.BFLevel3Price ?? 40000000,
+                ];
+                const bfAdd = [
+                  0,
+                  vp.BrakeforceLevel1 ?? 300,
+                  vp.BrakeforceLevel2 ?? 750,
+                  vp.BrakeforceLevel3 ?? 1500,
+                ];
+                const ecuPrices = [
+                  0,
+                  vp.ECURemapStage1Price ?? 2000000,
+                  vp.ECURemapStage2Price ?? 4500000,
+                  vp.ECURemapStage3Price ?? 6000000,
+                ];
+                const limiterPrice = vp.DeleteLimiter ?? 100000000;
 
-                    const shifts = totalCost > 0 ? Math.ceil(totalCost / jobSalary) : 0;
-                    const shiftsPass = totalCost > 0 ? Math.ceil(totalCost / jobSalaryPass) : 0;
-                    const mgWins = totalCost > 0 ? Math.ceil(totalCost / mgWinCash) : 0;
+                const modCost =
+                  (canInternals ? intPrices[calcInternals] : 0) +
+                  bfPrices[calcBrake] +
+                  (canEcu ? ecuPrices[calcEcu] : 0) +
+                  (calcLimiter ? limiterPrice : 0);
+                const totalCost = (car.cost ?? 0) + modCost;
+                const projHp =
+                  car.hp !== null
+                    ? Math.round(car.hp * (canInternals ? intMults[calcInternals] : 1))
+                    : null;
+                const projBrake = car.brake !== null ? car.brake + bfAdd[calcBrake] : null;
 
-                    return (
-                      <>
-                        {!noMod && (
-                          <div className="calc-controls">
-                            <div className="calc-row">
-                              <span className="extra-label">
-                                Engine Internals {!canInternals ? '(tidak didukung)' : ''}
-                              </span>
-                              <div className="seg-group">
-                                {['Stock', 'Lv 1', 'Lv 2', 'Lv 3'].map((lbl, idx) => (
-                                  <button
-                                    key={lbl}
-                                    type="button"
-                                    disabled={!canInternals}
-                                    className={
-                                      calcInternals === idx ? 'seg-btn is-active' : 'seg-btn'
-                                    }
-                                    onClick={() => setCalcInternals(idx)}
-                                  >
-                                    {lbl}
-                                  </button>
-                                ))}
-                              </div>
-                            </div>
+                const jobSalary = gameData.jobs.list[0]?.salary ?? 14000000;
+                const jobSalaryPass = Math.round(
+                  jobSalary * (1 + (gameData.jobs.gamepassBonus || 0.5)),
+                );
+                const mgWinCash =
+                  gameData.minigame.Reward?.PublicServer?.WIN_CASH_REWARD ?? 100000000;
 
-                            <div className="calc-row">
-                              <span className="extra-label">Brake Force</span>
-                              <div className="seg-group">
-                                {['Stock', 'Lv 1', 'Lv 2', 'Lv 3'].map((lbl, idx) => (
-                                  <button
-                                    key={lbl}
-                                    type="button"
-                                    className={calcBrake === idx ? 'seg-btn is-active' : 'seg-btn'}
-                                    onClick={() => setCalcBrake(idx)}
-                                  >
-                                    {lbl}
-                                  </button>
-                                ))}
-                              </div>
-                            </div>
+                const shifts = totalCost > 0 ? Math.ceil(totalCost / jobSalary) : 0;
+                const shiftsPass = totalCost > 0 ? Math.ceil(totalCost / jobSalaryPass) : 0;
+                const mgWins = totalCost > 0 ? Math.ceil(totalCost / mgWinCash) : 0;
 
-                            {canEcu && (
-                              <div className="calc-row">
-                                <span className="extra-label">ECU Remap</span>
-                                <div className="seg-group">
-                                  {['Stock', 'Lv 1', 'Lv 2', 'Lv 3'].map((lbl, idx) => (
-                                    <button
-                                      key={lbl}
-                                      type="button"
-                                      className={calcEcu === idx ? 'seg-btn is-active' : 'seg-btn'}
-                                      onClick={() => setCalcEcu(idx)}
-                                    >
-                                      {lbl}
-                                    </button>
-                                  ))}
-                                </div>
-                              </div>
-                            )}
+                return (
+                  <>
+                    {!noMod && (
+                      <div className="calc-controls">
+                        <div className="calc-row">
+                          <span className="extra-label">
+                            Engine Internals {!canInternals ? '(N/A)' : ''}
+                          </span>
+                          <div className="seg-group">
+                            {['Stock', 'Lv 1', 'Lv 2', 'Lv 3'].map((lbl, idx) => (
+                              <button
+                                key={lbl}
+                                type="button"
+                                disabled={!canInternals}
+                                className={
+                                  calcInternals === idx ? 'seg-btn is-active' : 'seg-btn'
+                                }
+                                onClick={() => setCalcInternals(idx)}
+                              >
+                                {lbl}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
 
-                            <div className="calc-row">
-                              <label className="toggle-chip">
-                                <input
-                                  type="checkbox"
-                                  checked={calcLimiter}
-                                  onChange={(e) => setCalcLimiter(e.target.checked)}
-                                />
-                                <span>Delete Limiter ({formatRupiah(limiterPrice)})</span>
-                              </label>
+                        <div className="calc-row">
+                          <span className="extra-label">Brake Force</span>
+                          <div className="seg-group">
+                            {['Stock', 'Lv 1', 'Lv 2', 'Lv 3'].map((lbl, idx) => (
+                              <button
+                                key={lbl}
+                                type="button"
+                                className={calcBrake === idx ? 'seg-btn is-active' : 'seg-btn'}
+                                onClick={() => setCalcBrake(idx)}
+                              >
+                                {lbl}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        {canEcu && (
+                          <div className="calc-row">
+                            <span className="extra-label">ECU Remap</span>
+                            <div className="seg-group">
+                              {['Stock', 'Lv 1', 'Lv 2', 'Lv 3'].map((lbl, idx) => (
+                                <button
+                                  key={lbl}
+                                  type="button"
+                                  className={calcEcu === idx ? 'seg-btn is-active' : 'seg-btn'}
+                                  onClick={() => setCalcEcu(idx)}
+                                >
+                                  {lbl}
+                                </button>
+                              ))}
                             </div>
                           </div>
                         )}
 
-                        <div className="calc-summary">
-                          <div className="mini-stat">
-                            <span className="mini-stat-label">Proyeksi HP</span>
-                            <strong className="mini-stat-val">
-                              {projHp !== null ? formatNumber(projHp, '', ' HP') : '-'}
-                            </strong>
-                          </div>
-                          <div className="mini-stat">
-                            <span className="mini-stat-label">Proyeksi Brake</span>
-                            <strong className="mini-stat-val">
-                              {projBrake !== null ? formatNumber(projBrake) : '-'}
-                            </strong>
-                          </div>
-                          <div className="mini-stat">
-                            <span className="mini-stat-label">Total (Mobil + Mod)</span>
-                            <strong className="mini-stat-val">{formatRupiah(totalCost)}</strong>
-                          </div>
-                          <div className="mini-stat">
-                            <span className="mini-stat-label">Estimasi Kerja</span>
-                            <strong className="mini-stat-val">
-                              {shifts} shift ({shiftsPass} w/ pass) · {mgWins}× menang minigame
-                            </strong>
-                          </div>
+                        <div className="calc-row">
+                          <label className="toggle-chip">
+                            <input
+                              type="checkbox"
+                              checked={calcLimiter}
+                              onChange={(e) => setCalcLimiter(e.target.checked)}
+                            />
+                            <span>Delete Limiter ({formatRupiah(limiterPrice)})</span>
+                          </label>
                         </div>
-                      </>
-                    );
-                  })()}
-                </m.section>
-              )
-            )}
-          </AnimatePresence>
+                      </div>
+                    )}
+
+                    <div className="calc-summary">
+                      <div className="mini-stat">
+                        <span className="mini-stat-label">Proyeksi HP</span>
+                        <strong className="mini-stat-val">
+                          {projHp !== null ? formatNumber(projHp, '', ' HP') : '-'}
+                        </strong>
+                      </div>
+                      <div className="mini-stat">
+                        <span className="mini-stat-label">Proyeksi Brake</span>
+                        <strong className="mini-stat-val">
+                          {projBrake !== null ? formatNumber(projBrake) : '-'}
+                        </strong>
+                      </div>
+                      <div className="mini-stat">
+                        <span className="mini-stat-label">Total</span>
+                        <strong className="mini-stat-val">{formatRupiah(totalCost)}</strong>
+                      </div>
+                      <div className="mini-stat">
+                        <span className="mini-stat-label">Estimasi</span>
+                        <strong className="mini-stat-val">
+                          {shifts} shift ({shiftsPass} pass) · {mgWins}× menang
+                        </strong>
+                      </div>
+                    </div>
+                  </>
+                );
+              })()}
+            </section>
+          )}
         </div>
       </section>
 
@@ -843,7 +789,7 @@ export function CarDetailPage() {
             <span>
               Lainnya di <strong>{car.dealer}</strong>
             </span>
-            <Link className="flx-link" to="/">
+            <Link className="flx-link" to={`/?dealer=${encodeURIComponent(car.dealer)}`}>
               Lihat semua
             </Link>
           </div>
@@ -882,6 +828,6 @@ export function CarDetailPage() {
           </ul>
         </section>
       )}
-    </m.main>
+    </main>
   );
 }
