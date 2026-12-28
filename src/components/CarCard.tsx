@@ -1,4 +1,4 @@
-import { Image as ImageIcon } from 'lucide-react';
+import { Gauge, Zap, Image as ImageIcon } from 'lucide-react';
 import { type CSSProperties, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { prefetchCarDetail } from '../lib/catalog';
@@ -16,10 +16,6 @@ export function CarCard({ car, index = 0 }: CarCardProps) {
   const [failed, setFailed] = useState(false);
   const isNew = isNewCar(car.added);
   const isUpdated = isUpdatedCar(car.updated);
-  const metaParts = [car.dealer, formatNumber(car.hp, '', ' HP'), formatNumber(car.speed, '', ' km/h')];
-  if (car.unob) metaParts.push('Unobtainable');
-  const metaText = metaParts.join(' · ');
-
   const handlePrefetch = () => {
     void loadCarDetailPage();
     prefetchCarDetail(car.slug);
@@ -63,12 +59,14 @@ export function CarCard({ car, index = 0 }: CarCardProps) {
           )}
         </div>
         <div className="card-body">
+          <span className="dealer">{car.dealer}{car.unob && ' · Unobtainable'}</span>
           <span className="card-name" title={car.name}>
             {car.name}
           </span>
           <span className="card-cost">{formatRupiah(car.cost)}</span>
-          <span className="card-meta" title={metaText}>
-            {metaText}
+          <span className="card-meta">
+            <span><Zap size={14} aria-hidden="true" />{formatNumber(car.hp, '', ' HP')}</span>
+            <span><Gauge size={14} aria-hidden="true" />{formatNumber(car.speed, '', ' km/h')}</span>
           </span>
         </div>
       </Link>
