@@ -1,5 +1,7 @@
-import { BookOpen, CarFront, Gift, GitCompare, Moon, Sun } from 'lucide-react';
-import { NavLink } from 'react-router-dom';
+import { ExternalLink, Menu, Moon, Sun, X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { NavLink, useLocation } from 'react-router-dom';
 import type { ThemeMode } from '../hooks/useTheme';
 import { DISCORD_URL, SITE_URL } from '../lib/format';
 import { prefetchRoute } from '../lib/prefetch';
@@ -10,83 +12,206 @@ interface HeaderProps {
 }
 
 const NAV_ITEMS = [
-  { to: '/', label: 'Katalog', mobileLabel: 'Katalog', end: true, Icon: CarFront },
-  { to: '/boxes', label: 'Box', mobileLabel: 'Box', end: false, Icon: Gift },
-  { to: '/compare', label: 'Bandingkan', mobileLabel: 'Banding', end: false, Icon: GitCompare },
-  { to: '/guide', label: 'Panduan', mobileLabel: 'Panduan', end: false, Icon: BookOpen },
+  { to: '/', label: 'Katalog', end: true },
+  { to: '/boxes', label: 'Box', end: false },
+  { to: '/compare', label: 'Bandingkan', end: false },
+  { to: '/guide', label: 'Panduan', end: false },
 ] as const;
 
 export function Header({ theme, onToggleTheme }: HeaderProps) {
+  const location = useLocation();
+  const [isScrolled, setIsScrolled] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuBtnRef = useRef<HTMLButtonElement>(null);
   const nextLabel = theme === 'dark' ? 'Terang' : 'Gelap';
+
+  useEffect(() => {
+    let rafId = 0;
+    const sync = () => {
+      rafId = 0;
+      const scrolled = window.scrollY > 8;
+      setIsScrolled((prev) => (prev !== scrolled ? scrolled : prev));
+    };
+    const onScroll = () => {
+      if (rafId) return;
+      rafId = window.requestAnimationFrame(sync);
+    };
+    sync();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => {
+      window.removeEventListener('scroll', onScroll);
+      if (rafId) window.cancelAnimationFrame(rafId);
+    };
+  }, []);
+
+  useEffect(() => {
+    setMenuOpen(false);
+  }, [location.pathname]);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setMenuOpen(false);
+        menuBtnRef.current?.focus();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [menuOpen]);
 
   return (
     <>
-      <header className="flx-header">
-        <div className="wrap">
+      <header className={isScrolled ? 'flx-header is-scrolled' : 'flx-header'}>
+        <nav className="wrap flx-navbar" aria-label="Navigasi utama">
           <a className="flx-brand" href={SITE_URL} aria-label="LixLabs">
             <img
               className="flx-logo"
               src="/logo-text.png"
               alt="LixLabs"
               width={88}
-              height={20}
+              height={26}
             />
           </a>
-          <nav className="flx-nav" aria-label="Navigasi utama">
-            <div className="desktop-nav-links">
-              {NAV_ITEMS.map((item) => (
-                <NavLink
-                  key={item.to}
-                  className={({ isActive }) => (isActive ? 'flx-link is-active' : 'flx-link')}
-                  to={item.to}
-                  end={item.end}
-                  onMouseEnter={() => prefetchRoute(item.to)}
-                  onFocus={() => prefetchRoute(item.to)}
-                >
-                  {item.label}
-                </NavLink>
-              ))}
-            </div>
-            <a
-              className="flx-link"
-              href={DISCORD_URL}
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              Discord
-            </a>
+
+          <div className="desktop-nav-links">
+            {NAV_ITEMS.map((item) => (
+              <NavLink
+                key={item.to}
+                className={({ isActive }) => (isActive ? 'flx-nav-link is-active' : 'flx-nav-link')}
+                to={item.to}
+                end={item.end}
+                onMouseEnter={() => prefetchRoute(item.to)}
+                onFocus={() => prefetchRoute(item.to)}
+              >
+                {item.label}
+              </NavLink>
+            ))}
+          </div>
+
+          <div className="desktop-nav-actions">
             <button
-              className="btn btn-quiet btn-sm"
+              className="nav-icon-btn"
+              type="button"
+              onClick={onToggleTheme}
+              aria-label={`Ubah ke tema ${nextLabel}`}
+              title={`Ubah ke tema ${nextLabel}`}
+            >
+              <span key={theme} className="theme-icon-swap">
+                {theme === 'dark' ? (
+                  <Sun className="ico" strokeWidth={1.75} aria-hidden="true" />
+                ) : (
+                  <Moon className="ico" strokeWidth={1.75} aria-hidden="true" />
+                )}
+              </span>
+            </button>
+
+            <div className="nav-divider">
+              <a
+                className="btn btn-primary btn-sm"
+                href={DISCORD_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                <span>Discord</span>
+                <ExternalLink className="ico-xs" strokeWidth={1.75} aria-hidden="true" />
+              </a>
+            </div>
+          </div>
+
+          <div className="mobile-nav-actions">
+            <button
+              className="nav-icon-btn is-mobile"
               type="button"
               onClick={onToggleTheme}
               aria-label={`Ubah ke tema ${nextLabel}`}
             >
-              {theme === 'dark' ? (
-                <Sun className="ico-sm" strokeWidth={1.75} aria-hidden="true" />
-              ) : (
-                <Moon className="ico-sm" strokeWidth={1.75} aria-hidden="true" />
-              )}
-              <span className="hide-mobile">{nextLabel}</span>
+              <span key={theme} className="theme-icon-swap">
+                {theme === 'dark' ? (
+                  <Sun className="ico" strokeWidth={1.75} aria-hidden="true" />
+                ) : (
+                  <Moon className="ico" strokeWidth={1.75} aria-hidden="true" />
+                )}
+              </span>
             </button>
-          </nav>
-        </div>
+
+            <button
+              ref={menuBtnRef}
+              className="nav-menu-btn"
+              type="button"
+              onClick={() => setMenuOpen((prev) => !prev)}
+              aria-label={menuOpen ? 'Tutup menu' : 'Buka menu'}
+              aria-expanded={menuOpen}
+              aria-controls="mobile-nav-drawer"
+            >
+              {menuOpen ? (
+                <X className="ico-menu" strokeWidth={1.75} aria-hidden="true" />
+              ) : (
+                <Menu className="ico-menu" strokeWidth={1.75} aria-hidden="true" />
+              )}
+            </button>
+          </div>
+        </nav>
       </header>
 
-      <nav className="mobile-nav" aria-label="Navigasi bawah">
-        {NAV_ITEMS.map(({ to, mobileLabel, end, Icon }) => (
-          <NavLink
-            key={to}
-            className={({ isActive }) => (isActive ? 'mobile-nav-link is-active' : 'mobile-nav-link')}
-            to={to}
-            end={end}
-            onTouchStart={() => prefetchRoute(to)}
-            onFocus={() => prefetchRoute(to)}
-          >
-            <Icon className="ico" strokeWidth={1.75} aria-hidden="true" />
-            <span>{mobileLabel}</span>
-          </NavLink>
-        ))}
-      </nav>
+      {menuOpen &&
+        createPortal(
+          <>
+            <div
+              className="mobile-drawer-backdrop"
+              onClick={() => setMenuOpen(false)}
+              aria-hidden="true"
+            />
+            <div
+              id="mobile-nav-drawer"
+              className="mobile-drawer"
+              role="dialog"
+              aria-modal="true"
+              aria-label="Menu navigasi"
+            >
+              <div className="mobile-drawer-section">
+                <span className="mobile-drawer-label">Menu</span>
+                <div className="mobile-drawer-links">
+                  {NAV_ITEMS.map((item) => (
+                    <NavLink
+                      key={item.to}
+                      className={({ isActive }) =>
+                        isActive ? 'mobile-drawer-link is-active' : 'mobile-drawer-link'
+                      }
+                      to={item.to}
+                      end={item.end}
+                      onTouchStart={() => prefetchRoute(item.to)}
+                      onFocus={() => prefetchRoute(item.to)}
+                      onClick={() => setMenuOpen(false)}
+                    >
+                      {item.label}
+                    </NavLink>
+                  ))}
+                </div>
+              </div>
+
+              <div className="mobile-drawer-foot">
+                <a
+                  className="btn btn-primary mobile-drawer-cta"
+                  href={DISCORD_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => setMenuOpen(false)}
+                >
+                  <span>Discord</span>
+                  <ExternalLink className="ico-sm" strokeWidth={1.75} aria-hidden="true" />
+                </a>
+              </div>
+            </div>
+          </>,
+          document.body,
+        )}
     </>
   );
 }
