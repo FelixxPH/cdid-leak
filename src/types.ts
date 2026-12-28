@@ -4,7 +4,6 @@ export type SortKey =
   | 'year:-1'
   | 'year:1'
   | 'added:-1'
-  | 'added:1'
   | 'updated:-1'
   | 'hp:-1'
   | 'hp:1'

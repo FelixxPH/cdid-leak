@@ -31,7 +31,6 @@ const VALID_SORTS = new Set<SortKey>([
   'year:-1',
   'year:1',
   'added:-1',
-  'added:1',
   'updated:-1',
   'hp:-1',
   'hp:1',
@@ -641,7 +640,6 @@ export function HomePage() {
           <option value="year:-1">Tahun terbaru</option>
           <option value="year:1">Tahun terlama</option>
           <option value="added:-1">Baru masuk</option>
-          <option value="added:1">Terlama masuk</option>
           <option value="updated:-1">Baru diperbarui</option>
           <option value="hp:-1">HP tertinggi</option>
           <option value="hp:1">HP terendah</option>
