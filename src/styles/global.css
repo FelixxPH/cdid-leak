@@ -1199,11 +1199,6 @@ time,
 .card:hover {
   border-color: var(--ctl);
   background: var(--raised);
-  transform: translateY(-2px);
-}
-
-.card:active {
-  transform: translateY(0);
 }
 
 .card-media {
@@ -1282,6 +1277,7 @@ time,
 }
 
 .card-body {
+  flex: 1;
   padding: 11px 12px 12px;
   display: flex;
   flex-direction: column;
@@ -2839,5 +2835,11 @@ time,
   .card-body { padding: 9px; }
   .card-name { font-size: 13px; }
   .card-cost { white-space: normal; overflow-wrap: anywhere; }
+  .card-cost[data-long] { word-break: break-all; }
+  :is(.rail, .grid-cards):has(.card-cost[data-long]) .card-cost { min-height: 2lh; }
   .card-meta { font-size: 11px; }
+}
+@media (max-width: 399px) {
+  .grid-cards .card-meta { flex-direction: column; }
+  .grid-cards .card-cost { font-size: 12px; }
 }

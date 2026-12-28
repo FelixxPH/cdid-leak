@@ -16,6 +16,7 @@ export function CarCard({ car, index = 0 }: CarCardProps) {
   const [failed, setFailed] = useState(false);
   const isNew = isNewCar(car.added);
   const isUpdated = isUpdatedCar(car.updated);
+  const price = formatRupiah(car.cost);
   const handlePrefetch = () => {
     void loadCarDetailPage();
     prefetchCarDetail(car.slug);
@@ -63,7 +64,7 @@ export function CarCard({ car, index = 0 }: CarCardProps) {
           <span className="card-name" title={car.name}>
             {car.name}
           </span>
-          <span className="card-cost">{formatRupiah(car.cost)}</span>
+          <span className="card-cost" data-long={price.length > 20 || undefined}>{price}</span>
           <span className="card-meta">
             <span><Zap size={14} aria-hidden="true" />{formatNumber(car.hp, '', ' HP')}</span>
             <span><Gauge size={14} aria-hidden="true" />{formatNumber(car.speed, '', ' km/h')}</span>
