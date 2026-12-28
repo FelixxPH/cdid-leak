@@ -10,7 +10,6 @@ local function sanitasi_nilai(val, visited)
     if tipe == "nil" or tipe == "boolean" or tipe == "string" then
         return val
     elseif tipe == "number" then
-        -- Hindari NaN / Infinity yang bikin JSONEncode gagal
         if val ~= val or val == math.huge or val == -math.huge then
             return nil
         end
@@ -143,7 +142,6 @@ local function ekstrak_rekursif(parent)
     return data
 end
 
--- === 1. DUMP CAR_DATA.JSON ===
 local hasil = {}
 local total = 0
 
@@ -178,7 +176,6 @@ else
     warn("writefile dan setclipboard tidak tersedia")
 end
 
--- === 2. DUMP GAME_DATA.JSON ===
 local function safe_require(inst)
     if not inst or not inst:IsA("ModuleScript") then
         return nil
@@ -197,7 +194,6 @@ local function ekstrak_game_data()
     }
 
     if shared then
-        -- Gacha / Boxes
         local gacha_mod = shared:FindFirstChild("Gacha")
         local gacha_raw = safe_require(gacha_mod)
         if gacha_mod then
@@ -225,7 +221,6 @@ local function ekstrak_game_data()
             }
         end
 
-        -- Tuning compatibility & blacklist
         local function req_child(name)
             local v = safe_require(shared:FindFirstChild(name))
             return type(v) == "table" and sanitasi_nilai(v) or nil
@@ -240,7 +235,6 @@ local function ekstrak_game_data()
             blacklistMod = req_child("BlacklistModification"),
         }
 
-        -- Category / Gamepass car lists
         game_data.categories = {
             limited = req_child("LimitedCar"),
             exclusive = req_child("ExclusiveCar"),
@@ -251,7 +245,6 @@ local function ekstrak_game_data()
             newCar = req_child("NewCar"),
         }
 
-        -- Fuel prices & compatibility
         local fuel_mod = shared:FindFirstChild("Fuel")
         local fuel_raw = safe_require(fuel_mod)
         if fuel_mod then
@@ -278,10 +271,8 @@ local function ekstrak_game_data()
             }
         end
 
-        -- Odometer per dealer
         game_data.odometer = req_child("Odometer")
 
-        -- Vehicle modification & sell prices
         local veh_raw = safe_require(shared:FindFirstChild("Vehicle"))
         if type(veh_raw) == "table" then
             local veh_prices = {}
@@ -293,7 +284,6 @@ local function ekstrak_game_data()
             game_data.vehiclePrices = veh_prices
         end
 
-        -- Products (Box pricing only)
         local prod_mod = shared:FindFirstChild("Product")
         if prod_mod then
             local prod_data = safe_require(prod_mod:FindFirstChild("Data"))
@@ -305,7 +295,6 @@ local function ekstrak_game_data()
         end
     end
 
-    -- Limited Stock (new + archive)
     local function dump_stock(folder_name)
         local folder = ReplicatedStorage:FindFirstChild(folder_name)
         local out = {}

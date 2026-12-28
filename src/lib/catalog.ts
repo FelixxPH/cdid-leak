@@ -160,9 +160,7 @@ export async function loadCarDetail(slug: string): Promise<CarDetail | null> {
 }
 
 export function prefetchCarDetail(slug: string): void {
-  void loadBucket(getBucketId(slug)).catch(() => {
-    // Prefetch failures are ignored; navigation handles error display.
-  });
+  void loadBucket(getBucketId(slug)).catch(() => {});
 }
 
 export function getCachedGameData(): GameData | null {

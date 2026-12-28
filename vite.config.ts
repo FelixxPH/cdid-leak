@@ -57,7 +57,6 @@ export default defineConfig({
   plugins: [react(), cleanAppDir(), serveCompiledAssets()],
   build: {
     outDir: 'dist/cdid',
-    // Keep Vite bundles separate from dist/cdid/assets/ thumbnails.
     assetsDir: 'app',
     emptyOutDir: false,
     rollupOptions: {

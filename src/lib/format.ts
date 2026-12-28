@@ -130,7 +130,6 @@ export function formatWibDateTime(timestampMs: number, includeSeconds = true): s
   return `${new Intl.DateTimeFormat('id-ID', opts).format(new Date(timestampMs)).replace(/\./g, ':')} WIB`;
 }
 
-// Mirrors bucket_id() in main.py using FNV-1a 32-bit masked to 64 buckets.
 export function getBucketId(slug: string): string {
   let h = 2166136261;
   for (let i = 0; i < slug.length; i++) {
@@ -222,7 +221,6 @@ export async function copyText(text: string): Promise<boolean> {
       await navigator.clipboard.writeText(text);
       return true;
     } catch {
-      // Fallback below for non-HTTPS or restricted clipboard contexts.
     }
   }
   const textarea = document.createElement('textarea');

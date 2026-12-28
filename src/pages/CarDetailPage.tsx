@@ -168,7 +168,6 @@ export function CarDetailPage() {
     setCalcEcu(0);
     setCalcLimiter(false);
 
-    // Load optional game economy data without blocking initial car detail render.
     if (!getCachedGameData()) {
       loadGameData().then((gd) => {
         if (active && gd) setGameData(gd);

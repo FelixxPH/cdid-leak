@@ -112,7 +112,6 @@ time,
   outline-offset: 2px;
 }
 
-/* Utilities */
 .mt-sm {
   margin-top: 12px;
 }
@@ -149,7 +148,6 @@ time,
   padding: 12px;
 }
 
-/* GPU-composited motion primitives */
 @keyframes page-enter {
   from {
     opacity: 0;
@@ -281,7 +279,6 @@ time,
   animation: spin-in 200ms var(--ease) backwards;
 }
 
-/* Header (StorefrontNavbar style) */
 .flx-header {
   position: sticky;
   top: 0;
@@ -554,7 +551,6 @@ time,
   min-height: 44px;
 }
 
-/* Controls */
 .ctl-input,
 .ctl-select,
 .btn {
@@ -686,7 +682,6 @@ time,
   vertical-align: -2px;
 }
 
-/* Home */
 .home-main {
   padding-block: clamp(20px, 3.4vw, 40px) 56px;
 }
@@ -723,7 +718,6 @@ time,
   font-weight: 500;
 }
 
-/* Search & controls bar */
 .bar {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto 196px auto;
@@ -840,7 +834,6 @@ time,
   border-color: var(--ctl);
 }
 
-/* Desktop inline filter panel */
 .adv-panel {
   border-bottom: 1px solid var(--line);
   margin-bottom: 8px;
@@ -876,7 +869,6 @@ time,
   width: 100%;
 }
 
-/* Mobile filter drawer */
 .drawer-backdrop {
   position: fixed;
   inset: 0;
@@ -934,7 +926,6 @@ time,
   background: var(--surface);
 }
 
-/* Active filter chips & metadata chips */
 .chip-row {
   display: flex;
   flex-wrap: wrap;
@@ -1012,7 +1003,6 @@ time,
   color: var(--accent);
 }
 
-/* Meta bar */
 .meta-bar {
   display: flex;
   align-items: center;
@@ -1031,7 +1021,6 @@ time,
   gap: 10px;
 }
 
-/* Empty, error & loading states */
 .state-box {
   padding: 44px 16px;
   text-align: center;
@@ -1097,7 +1086,6 @@ time,
   height: 10px;
 }
 
-/* Rails */
 .rails {
   display: flex;
   flex-direction: column;
@@ -1183,7 +1171,6 @@ time,
   scroll-snap-align: start;
 }
 
-/* Catalog Grid & Cards */
 .grid-cards {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(224px, 1fr));
@@ -1354,7 +1341,6 @@ time,
   font-size: 12.5px;
 }
 
-/* Car detail page */
 .car-main {
   padding-block: clamp(18px, 3vw, 32px) 56px;
   display: flex;
@@ -1576,7 +1562,6 @@ time,
   color: var(--muted);
 }
 
-/* Car changes box */
 .changes-box {
   margin-bottom: 16px;
   border: 1px solid var(--line);
@@ -1651,7 +1636,6 @@ time,
   font-weight: 600;
 }
 
-/* Spec tabs & dl */
 .spec-tabs {
   display: flex;
   align-items: center;
@@ -1787,7 +1771,6 @@ time,
   white-space: nowrap;
 }
 
-/* Upgrade calculator */
 .calc-panel {
   margin-top: 14px;
   border: 1px solid var(--line);
@@ -1819,7 +1802,6 @@ time,
   gap: 10px;
 }
 
-/* Related cars */
 .rel-strip {
   padding-top: 18px;
   border-top: 1px solid var(--line);
@@ -1910,7 +1892,6 @@ time,
   white-space: nowrap;
 }
 
-/* 404 */
 .nf-main {
   padding-block: clamp(48px, 10vw, 88px);
   display: flex;
@@ -1931,7 +1912,6 @@ time,
   margin-bottom: 4px;
 }
 
-/* Footer */
 .flx-footer {
   border-top: 1px solid var(--line);
   padding-block: 18px;
@@ -1955,7 +1935,6 @@ time,
   gap: 12px;
 }
 
-/* Compact dashboards (Boxes, Compare, Guide) */
 .compact-main {
   padding-block: 16px 32px;
   display: flex;
@@ -2072,7 +2051,6 @@ time,
   max-height: calc(100dvh - 210px);
 }
 
-/* Simulator */
 .sim-panel {
   border: 1px solid var(--line);
   border-radius: 4px;
@@ -2208,7 +2186,6 @@ time,
   border-radius: 4px;
 }
 
-/* Tier & box item grid */
 .tier-card {
   border: 1px solid var(--line);
   border-radius: 4px;
@@ -2339,7 +2316,6 @@ time,
   color: var(--tier-color, var(--text));
 }
 
-/* Compare */
 .compare-stack {
   display: flex;
   flex-direction: column;
@@ -2539,7 +2515,6 @@ time,
   text-align: center;
 }
 
-/* Modal picker */
 .picker-backdrop {
   position: fixed;
   inset: 0;
@@ -2580,7 +2555,6 @@ time,
   user-select: none;
 }
 
-/* Small laptop / landscape tablet */
 @media (max-width: 1199px) {
   .adv-grid {
     grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -2595,7 +2569,6 @@ time,
   }
 }
 
-/* Tablet */
 @media (max-width: 959px) {
   .boxes-split {
     grid-template-columns: minmax(0, 1fr);
@@ -2627,7 +2600,6 @@ time,
   }
 }
 
-/* Mobile & narrow tablet */
 @media (max-width: 859px) {
   .bar {
     grid-template-columns: minmax(0, 1fr) auto;
@@ -2665,7 +2637,6 @@ time,
     flex-wrap: wrap;
   }
 
-  /* 44px+ touch targets */
   .ctl-input,
   .ctl-select,
   .btn,
@@ -2710,7 +2681,6 @@ time,
   }
 }
 
-/* Mobile top-down drawer nav */
 @media (max-width: 767px) {
   .flx-navbar {
     gap: 12px;
@@ -2726,7 +2696,6 @@ time,
   }
 }
 
-/* Phone */
 @media (max-width: 599px) {
   .home-main {
     padding-block: 16px 32px;

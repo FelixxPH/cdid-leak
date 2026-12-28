@@ -207,7 +207,6 @@ def hitung_perubahan(lama: dict, baru: dict) -> list[dict]:
 
 
 def muat_dan_perbarui_state(data_mobil: dict, sekarang: int) -> tuple[dict[str, dict], int, int, bool]:
-    # Sinkronkan first_seen.json untuk kompatibilitas mundur.
     if HISTORY_FILE.is_file():
         raw_fs = json.loads(HISTORY_FILE.read_text(encoding="utf-8"))
         if not isinstance(raw_fs, dict):
@@ -797,7 +796,6 @@ def tulis_game_data(
             "tiers": tiers_out,
         })
 
-    # Products
     prod_raw = game_data.get("products") or {}
     gamepasses_out: list[dict] = []
     for key, entry in sorted((prod_raw.get("gamepass") or {}).items()):
@@ -846,7 +844,6 @@ def tulis_game_data(
             "imgId": aid if (aid and aid in aset_tersedia) else None,
         })
 
-    # Jobs
     jobs_raw = game_data.get("jobs") or {}
     job_list_out: list[dict] = []
     for key, entry in sorted((jobs_raw.get("list") or {}).items()):
@@ -858,7 +855,6 @@ def tulis_game_data(
             "salary": ke_angka(entry.get("Salary")) or 0,
         })
 
-    # CarPack
     cp_raw = game_data.get("carPack") or {}
     car_pack_out = None
     if isinstance(cp_raw, dict) and cp_raw.get("Cars"):
@@ -877,7 +873,6 @@ def tulis_game_data(
             "cars": pack_cars,
         }
 
-    # Limited Stock
     lim_raw = game_data.get("limitedStock") or {}
     def norm_stock(d: dict) -> list[dict]:
         rows = []

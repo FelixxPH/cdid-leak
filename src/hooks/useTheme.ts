@@ -17,7 +17,6 @@ export function useTheme() {
     try {
       localStorage.setItem(STORAGE_KEY, theme);
     } catch {
-      // Ignore storage quota or private-mode failures.
     }
   }, [theme]);
 
