@@ -1,11 +1,10 @@
 import { ChevronLeft, ChevronRight, Search, SlidersHorizontal, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { CarCard } from '../components/CarCard';
 import { FilterSheet } from '../components/FilterSheet';
 import { getCachedCatalog, loadCatalog } from '../lib/catalog';
 import {
-  formatRupiah,
   formatAgo,
   formatNumber,
   formatWibDateTime,
@@ -549,45 +548,32 @@ export function HomePage() {
     return chips;
   }, [filters, updateFilters]);
 
-  const featured = useMemo(() => catalog && sortCars(catalog.cars, 'added:-1').find(car => car.imgId), [catalog]);
   const pageStart = (safePage - 1) * PER_PAGE + 1;
 
   return (
     <main id="main" className="wrap home-main page-enter">
       <section className="hero">
-        <div>
-          <div className="series">Car Driving Indonesia</div>
-          <h1 className="hero-title">Katalog mobil</h1>
-          <p className="hero-sub">
-            Cek harga, spesifikasi, dan ketersediaan mobil.
-          </p>
-          <p className="hero-meta">
-            {catalog ? (
-              <>
-                <strong>{formatNumber(catalog.meta.total)}</strong> mobil
-                {(catalog.meta.newCount ?? 0) > 0 ? ` · ${formatNumber(catalog.meta.newCount)} baru` : ''}
-                {(catalog.meta.updatedCount ?? 0) > 0 ? ` · ${formatNumber(catalog.meta.updatedCount)} diperbarui` : ''}
-                {' · update '}
-                <time dateTime={new Date(catalog.meta.updatedMs).toISOString()}>
-                  {formatWibDateTime(catalog.meta.updatedMs, true)}
-                </time>
-                {agoText ? ` (${agoText})` : ''}
-              </>
-            ) : (
-              'Memuat daftar mobil...'
-            )}
-          </p>
-        </div>
-        {featured && (
-          <Link className="spotlight" to={`/car/${featured.slug}/`}>
-            <img src={`/assets/${featured.imgId}.webp`} alt="" />
-            <div>
-              <span className="series">Baru masuk</span>
-              <strong>{formatRupiah(featured.cost)}</strong>
-              {featured.name} ↗
-            </div>
-          </Link>
-        )}
+        <div className="series">Car Driving Indonesia</div>
+        <h1 className="hero-title">Fastest CDID Leak.</h1>
+        <p className="hero-sub">
+          Cek harga, spesifikasi, dan ketersediaan mobil.
+        </p>
+        <p className="hero-meta">
+          {catalog ? (
+            <>
+              <strong>{formatNumber(catalog.meta.total)}</strong> mobil
+              {(catalog.meta.newCount ?? 0) > 0 ? ` · ${formatNumber(catalog.meta.newCount)} baru` : ''}
+              {(catalog.meta.updatedCount ?? 0) > 0 ? ` · ${formatNumber(catalog.meta.updatedCount)} diperbarui` : ''}
+              {' · update '}
+              <time dateTime={new Date(catalog.meta.updatedMs).toISOString()}>
+                {formatWibDateTime(catalog.meta.updatedMs, true)}
+              </time>
+              {agoText ? ` (${agoText})` : ''}
+            </>
+          ) : (
+            'Memuat daftar mobil...'
+          )}
+        </p>
       </section>
 
       <div className="bar">
