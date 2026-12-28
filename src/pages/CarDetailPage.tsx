@@ -233,10 +233,10 @@ export function CarDetailPage() {
     return (
       <main id="main" className="wrap nf-main page-enter">
         <h1 className="nf-title">Gagal memuat data mobil</h1>
-        <p className="nf-desc">Coba muat ulang atau kembali ke katalog.</p>
+        <p className="nf-desc">Coba muat ulang atau kembali ke daftar mobil.</p>
         <div className="car-actions">
           <Link className="btn btn-primary" to="/">
-            Kembali ke katalog
+            Kembali ke mobil
           </Link>
           <button
             className="btn btn-quiet"
@@ -277,9 +277,9 @@ export function CarDetailPage() {
     return (
       <main id="main" className="wrap nf-main page-enter">
         <h1 className="nf-title">Mobil tidak ditemukan</h1>
-        <p className="nf-desc">Data mobil tidak tersedia di katalog saat ini.</p>
+        <p className="nf-desc">Data mobil tidak tersedia saat ini.</p>
         <Link className="btn btn-primary" to="/">
-          Kembali ke katalog
+          Kembali ke mobil
         </Link>
       </main>
     );
@@ -326,7 +326,7 @@ export function CarDetailPage() {
         <div className="car-top-left">
           <Link className="crumb" to="/">
             <ChevronLeft className="ico-sm" strokeWidth={1.75} aria-hidden="true" />
-            <span>Katalog</span>
+            <span>Mobil</span>
           </Link>
           <div className="car-title-row">
             <h1 className="car-h1">{car.name}</h1>

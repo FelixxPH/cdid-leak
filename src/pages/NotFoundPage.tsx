@@ -11,7 +11,7 @@ export function NotFoundPage() {
       <h1 className="nf-title">Halaman tidak ditemukan</h1>
       <p className="nf-desc">Halaman ini tidak tersedia.</p>
       <Link className="btn btn-primary" to="/">
-        Kembali ke katalog
+        Kembali ke mobil
       </Link>
     </main>
   );

@@ -176,9 +176,9 @@ export function BoxesPage() {
     return (
       <main id="main" className="wrap nf-main page-enter">
         <h1 className="nf-title">Data box belum tersedia</h1>
-        <p className="nf-desc">Coba lagi nanti atau kembali ke katalog.</p>
+        <p className="nf-desc">Coba lagi nanti atau kembali ke daftar mobil.</p>
         <Link className="btn btn-primary" to="/">
-          Kembali ke katalog
+          Kembali ke mobil
         </Link>
       </main>
     );

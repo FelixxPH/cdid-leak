@@ -571,7 +571,7 @@ export function HomePage() {
               {agoText ? ` (${agoText})` : ''}
             </>
           ) : (
-            'Memuat katalog...'
+            'Memuat daftar mobil...'
           )}
         </p>
       </section>
@@ -701,7 +701,7 @@ export function HomePage() {
 
       {error && (
         <div className="state-box" role="alert">
-          <h2 className="state-title">Gagal memuat katalog</h2>
+          <h2 className="state-title">Gagal memuat mobil</h2>
           <p className="state-desc">{error}</p>
           <button className="btn btn-primary btn-sm" type="button" onClick={() => fetchIndex(true)}>
             Coba lagi
@@ -711,7 +711,7 @@ export function HomePage() {
 
       {!catalog && !error && (
         <section aria-busy="true" aria-label="Memuat daftar mobil">
-          <p className="sr-only">Memuat katalog...</p>
+          <p className="sr-only">Memuat daftar mobil...</p>
           <div className="skeleton-grid">
             {Array.from({ length: 8 }).map((_, i) => (
               <div key={i} className="skeleton-card">
