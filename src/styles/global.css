@@ -2052,26 +2052,6 @@ time,
   align-items: start;
 }
 
-.guide-split {
-  display: grid;
-  grid-template-columns: 340px minmax(0, 1fr);
-  gap: 12px;
-  align-items: start;
-}
-
-.guide-split-rev {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 360px;
-  gap: 12px;
-  align-items: start;
-}
-
-.guide-grid-2 {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
-  gap: 12px;
-}
-
 .compact-panel {
   display: flex;
   flex-direction: column;
@@ -2229,16 +2209,14 @@ time,
 }
 
 /* Tier & box item grid */
-.tier-card,
-.guide-card {
+.tier-card {
   border: 1px solid var(--line);
   border-radius: 4px;
   background: var(--surface);
   overflow: hidden;
 }
 
-.box-right-head,
-.guide-card-head {
+.box-right-head {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -2246,18 +2224,6 @@ time,
   gap: 8px;
   padding: 10px 12px;
   border-bottom: 1px solid var(--line);
-}
-
-.guide-card-title-inline {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  font-size: 13px;
-  font-weight: 600;
-}
-
-.guide-pad {
-  padding: 12px;
 }
 
 .tier-pill-row {
@@ -2374,65 +2340,139 @@ time,
 }
 
 /* Compare */
-.compare-bar-slots {
+.compare-stack {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
+  flex-direction: column;
+  gap: 14px;
 }
 
-.compare-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 34px;
-  padding: 0 6px 0 4px;
+.compare-cards-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.compare-car-card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
   border: 1px solid var(--line);
   border-radius: 4px;
   background: var(--surface);
+  overflow: hidden;
 }
 
-.compare-chip-img {
-  width: 30px;
-  height: 22px;
-  object-fit: contain;
-  border-radius: 3px;
+.compare-car-media {
+  position: relative;
+  aspect-ratio: 16 / 10;
+  width: 100%;
   background: var(--bg);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px;
+  border-bottom: 1px solid var(--line);
+  overflow: hidden;
 }
 
-.compare-chip-name {
-  border: 0;
-  background: transparent;
+.compare-car-media img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+  transition: transform 220ms var(--ease);
+}
+
+.compare-car-media:hover img {
+  transform: scale(1.04);
+}
+
+.compare-car-body {
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.compare-car-title {
+  font-size: 14px;
+  font-weight: 600;
   color: var(--text);
-  font-size: 12.5px;
-  font-weight: 500;
-  cursor: pointer;
-  max-width: 170px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.compare-chip-name:hover {
+.compare-car-title:hover {
   color: var(--accent);
 }
 
-.compare-chip-x {
-  width: 24px;
-  height: 24px;
-  border: 0;
-  border-radius: 3px;
-  background: transparent;
-  color: var(--muted);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
+.compare-car-price {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text);
 }
 
-.compare-chip-x:hover {
-  background: var(--raised);
+.compare-car-meta {
+  font-size: 12px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.compare-car-actions {
+  margin-top: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.compare-car-actions .btn-quiet:first-child {
+  flex: 1 1 auto;
+}
+
+.compare-car-add {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 220px;
+  border: 1px dashed var(--ctl);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--sub);
+  font-size: 13.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 150ms var(--ease), color 150ms var(--ease), background-color 150ms var(--ease);
+}
+
+.compare-car-add:hover {
+  border-color: var(--accent);
   color: var(--text);
+  background: var(--surface);
+}
+
+.compare-empty-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.compare-suggest {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.compare-quick-card {
+  width: 100%;
+  text-align: left;
+  cursor: pointer;
 }
 
 .compare-table-wrap {
@@ -2442,29 +2482,24 @@ time,
   background: var(--surface);
 }
 
-.compare-table,
-.simple-table {
+.compare-table {
   width: 100%;
   border-collapse: collapse;
   font-size: 12.5px;
 }
 
 .compare-table th,
-.compare-table td,
-.simple-table th,
-.simple-table td {
+.compare-table td {
   padding: 8px 12px;
   border-bottom: 1px solid var(--line);
   text-align: left;
 }
 
-.compare-table tr:last-child td,
-.simple-table tr:last-child td {
+.compare-table tr:last-child td {
   border-bottom: 0;
 }
 
-.compare-table thead th,
-.simple-table thead th {
+.compare-table thead th {
   font-size: 11.5px;
   font-weight: 600;
   color: var(--muted);
@@ -2535,19 +2570,6 @@ time,
   max-height: 55dvh;
 }
 
-.countdown-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 3px 8px;
-  border-radius: 4px;
-  font-size: 12px;
-  font-weight: 600;
-  border: 1px solid var(--badge-updated);
-  color: var(--badge-updated);
-  font-variant-numeric: tabular-nums;
-}
-
 .toggle-chip {
   display: inline-flex;
   align-items: center;
@@ -2575,10 +2597,12 @@ time,
 
 /* Tablet */
 @media (max-width: 959px) {
-  .boxes-split,
-  .guide-split,
-  .guide-split-rev {
+  .boxes-split {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .compare-cards-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .sim-scroll,
@@ -2728,8 +2752,13 @@ time,
 
   .rel-row,
   .drawer-body,
-  .tier-grid {
+  .tier-grid,
+  .compare-cards-grid {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .compare-car-add {
+    min-height: 120px;
   }
 
   .pager {

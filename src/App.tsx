@@ -7,7 +7,6 @@ import {
   loadBoxesPage,
   loadCarDetailPage,
   loadComparePage,
-  loadGuidePage,
 } from './lib/prefetch';
 import { HomePage } from './pages/HomePage';
 import { NotFoundPage } from './pages/NotFoundPage';
@@ -15,7 +14,6 @@ import { NotFoundPage } from './pages/NotFoundPage';
 const CarDetailPage = lazy(() => loadCarDetailPage().then((m) => ({ default: m.CarDetailPage })));
 const BoxesPage = lazy(() => loadBoxesPage().then((m) => ({ default: m.BoxesPage })));
 const ComparePage = lazy(() => loadComparePage().then((m) => ({ default: m.ComparePage })));
-const GuidePage = lazy(() => loadGuidePage().then((m) => ({ default: m.GuidePage })));
 
 function RouteFallback() {
   return (
@@ -56,8 +54,6 @@ function AppShell() {
           <Route path="/boxes/" element={<BoxesPage />} />
           <Route path="/compare" element={<ComparePage />} />
           <Route path="/compare/" element={<ComparePage />} />
-          <Route path="/guide" element={<GuidePage />} />
-          <Route path="/guide/" element={<GuidePage />} />
           <Route path="*" element={<NotFoundPage />} />
         </Routes>
       </Suspense>

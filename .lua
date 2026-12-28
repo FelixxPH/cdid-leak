@@ -293,40 +293,16 @@ local function ekstrak_game_data()
             game_data.vehiclePrices = veh_prices
         end
 
-        -- Jobs
-        local job_raw = safe_require(shared:FindFirstChild("Job"))
-        if type(job_raw) == "table" then
-            game_data.jobs = {
-                multiplier = sanitasi_nilai(job_raw.Multiplier),
-                gamepassBonus = sanitasi_nilai(job_raw.Gamepass1),
-                list = sanitasi_nilai(job_raw.UIListTemplate),
-            }
-        end
-
-        -- Minigame config & rewards
-        game_data.minigame = req_child("MinigameConfig")
-
-        -- Products (Gamepass, Currency, Box)
+        -- Products (Box pricing only)
         local prod_mod = shared:FindFirstChild("Product")
         if prod_mod then
             local prod_data = safe_require(prod_mod:FindFirstChild("Data"))
             if type(prod_data) == "table" then
                 game_data.products = {
-                    gamepass = sanitasi_nilai(prod_data.Gamepass),
-                    currency = sanitasi_nilai(prod_data.Currency),
                     box = sanitasi_nilai(prod_data.Box),
                 }
             end
         end
-
-        -- Emotes
-        game_data.emotes = req_child("EmoteList")
-    end
-
-    -- Active CarPack
-    local car_pack = ReplicatedStorage:FindFirstChild("CarPack")
-    if car_pack then
-        game_data.carPack = sanitasi_nilai(car_pack:GetAttributes())
     end
 
     -- Limited Stock (new + archive)

@@ -668,17 +668,6 @@ export function CarDetailPage() {
                     : null;
                 const projBrake = car.brake !== null ? car.brake + bfAdd[calcBrake] : null;
 
-                const jobSalary = gameData.jobs.list[0]?.salary ?? 14000000;
-                const jobSalaryPass = Math.round(
-                  jobSalary * (1 + (gameData.jobs.gamepassBonus || 0.5)),
-                );
-                const mgWinCash =
-                  gameData.minigame.Reward?.PublicServer?.WIN_CASH_REWARD ?? 100000000;
-
-                const shifts = totalCost > 0 ? Math.ceil(totalCost / jobSalary) : 0;
-                const shiftsPass = totalCost > 0 ? Math.ceil(totalCost / jobSalaryPass) : 0;
-                const mgWins = totalCost > 0 ? Math.ceil(totalCost / mgWinCash) : 0;
-
                 return (
                   <>
                     {!noMod && (
@@ -765,14 +754,12 @@ export function CarDetailPage() {
                         </strong>
                       </div>
                       <div className="mini-stat">
-                        <span className="mini-stat-label">Total</span>
-                        <strong className="mini-stat-val">{formatRupiah(totalCost)}</strong>
+                        <span className="mini-stat-label">Biaya Mod</span>
+                        <strong className="mini-stat-val">{formatRupiah(modCost)}</strong>
                       </div>
                       <div className="mini-stat">
-                        <span className="mini-stat-label">Estimasi</span>
-                        <strong className="mini-stat-val">
-                          {shifts} shift ({shiftsPass} pass) · {mgWins}× menang
-                        </strong>
+                        <span className="mini-stat-label">Total</span>
+                        <strong className="mini-stat-val">{formatRupiah(totalCost)}</strong>
                       </div>
                     </div>
                   </>

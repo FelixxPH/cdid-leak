@@ -1,4 +1,4 @@
-import { Plus, Search, X } from 'lucide-react';
+import { Image as ImageIcon, Plus, RefreshCw, Search, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Link, useSearchParams } from 'react-router-dom';
@@ -123,6 +123,11 @@ export function ComparePage() {
     setPickerQuery('');
   };
 
+  const handleQuickAdd = (car: CarSummary) => {
+    if (selectedSlugs.includes(car.slug) || selectedSlugs.length >= 3) return;
+    setSlugs([...selectedSlugs, car.slug]);
+  };
+
   const handleRemove = (index: number) => {
     setSlugs(selectedSlugs.filter((_, i) => i !== index));
   };
@@ -133,6 +138,15 @@ export function ComparePage() {
       .map((slug) => catalog.slugMap.get(slug))
       .filter((c): c is CarSummary => Boolean(c));
   }, [catalog, selectedSlugs]);
+
+  const quickPickCars = useMemo(() => {
+    if (!catalog) return [];
+    return catalog.cars
+      .filter((c) => Boolean(c.imgId) && c.cost !== null)
+      .slice()
+      .sort((a, b) => (b.speed ?? 0) - (a.speed ?? 0))
+      .slice(0, 6);
+  }, [catalog]);
 
   const pickerResults = useMemo(() => {
     if (!catalog) return [];
@@ -256,110 +270,196 @@ export function ComparePage() {
       <div className="compact-bar">
         <div className="compact-bar-title">
           <h1 className="compact-h1">Bandingkan Mobil</h1>
-          <span className="muted-sm">Maks. 3</span>
+          <span className="muted-sm">Maks. 3 mobil</span>
         </div>
 
-        <div className="compare-bar-slots">
-          {selectedCars.map((car, idx) => (
-            <div key={car.slug} className="compare-chip">
-              {car.imgId ? (
-                <img src={`/assets/${car.imgId}.webp`} alt="" className="compare-chip-img" />
-              ) : (
-                <div className="compare-chip-img" />
-              )}
-              <button
-                type="button"
-                className="compare-chip-name"
-                onClick={() => {
-                  setPickerSlot(idx);
-                  setPickerQuery('');
-                }}
-                title="Ganti mobil"
-              >
-                {car.name}
-              </button>
-              <button
-                type="button"
-                className="compare-chip-x"
-                onClick={() => handleRemove(idx)}
-                aria-label={`Hapus ${car.name}`}
-              >
-                <X className="ico-xs" aria-hidden="true" />
-              </button>
-            </div>
-          ))}
-
-          {selectedCars.length < 3 && (
-            <button
-              type="button"
-              className="btn btn-primary btn-sm"
-              onClick={() => {
-                setPickerSlot(selectedCars.length);
-                setPickerQuery('');
-              }}
-            >
-              <Plus className="ico-sm" strokeWidth={2} aria-hidden="true" />
-              <span>Tambah</span>
-            </button>
-          )}
-        </div>
-      </div>
-
-      {selectedCars.length > 0 ? (
-        <div className="compare-table-wrap panel-enter">
-          <table className="compare-table">
-            <thead>
-              <tr>
-                <th>Spek</th>
-                {selectedCars.map((c) => (
-                  <th key={c.slug}>
-                    <Link to={`/car/${c.slug}`} className="flx-link link-bare">
-                      {c.name}
-                    </Link>
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((row) => {
-                const winner = getWinnerValue(row.values, row.mode);
-                return (
-                  <tr key={row.label}>
-                    <td className="compare-label">{row.label}</td>
-                    {row.values.map((val, i) => {
-                      const isWinner =
-                        winner !== null && typeof val === 'number' && val === winner;
-                      const display = row.format ? row.format(val) : String(val ?? '-');
-                      return (
-                        <td
-                          key={selectedCars[i].slug}
-                          className={isWinner ? 'compare-val is-winner' : 'compare-val'}
-                        >
-                          {display}
-                        </td>
-                      );
-                    })}
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      ) : (
-        <div className="empty-compare">
-          <p className="muted-sm">Pilih hingga 3 mobil untuk dibandingkan.</p>
+        {selectedCars.length < 3 && (
           <button
             type="button"
             className="btn btn-primary btn-sm"
             onClick={() => {
-              setPickerSlot(0);
+              setPickerSlot(selectedCars.length);
               setPickerQuery('');
             }}
           >
-            <Plus className="ico-sm" aria-hidden="true" />
-            <span>Pilih mobil</span>
+            <Plus className="ico-sm" strokeWidth={2} aria-hidden="true" />
+            <span>Tambah mobil</span>
           </button>
+        )}
+      </div>
+
+      {selectedCars.length > 0 ? (
+        <div className="panel-enter compare-stack">
+          <div className="compare-cards-grid" aria-label="Mobil yang dibandingkan">
+            {selectedCars.map((car, idx) => {
+              const summary = [
+                car.dealer,
+                formatNumber(car.hp, '', ' HP'),
+                formatNumber(car.speed, '', ' km/h'),
+              ].join(' · ');
+
+              return (
+                <article key={car.slug} className="compare-car-card">
+                  <Link className="compare-car-media" to={`/car/${car.slug}/`}>
+                    {car.imgId ? (
+                      <img
+                        src={`/assets/${car.imgId}.webp`}
+                        alt={car.name}
+                        width={320}
+                        height={200}
+                        loading="eager"
+                        decoding="async"
+                      />
+                    ) : (
+                      <span className="ph-wrap" aria-hidden="true">
+                        <ImageIcon size={28} strokeWidth={1.4} />
+                      </span>
+                    )}
+                  </Link>
+                  <div className="compare-car-body">
+                    <Link className="compare-car-title" to={`/car/${car.slug}/`} title={car.name}>
+                      {car.name}
+                    </Link>
+                    <span className="compare-car-price tabular">{formatRupiah(car.cost)}</span>
+                    <span className="compare-car-meta" title={summary}>
+                      {summary}
+                    </span>
+                    <div className="compare-car-actions">
+                      <button
+                        type="button"
+                        className="btn btn-quiet btn-sm"
+                        onClick={() => {
+                          setPickerSlot(idx);
+                          setPickerQuery('');
+                        }}
+                      >
+                        <RefreshCw className="ico-xs" strokeWidth={1.75} aria-hidden="true" />
+                        <span>Ganti</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-quiet btn-sq"
+                        onClick={() => handleRemove(idx)}
+                        aria-label={`Hapus ${car.name}`}
+                      >
+                        <X className="ico-sm" aria-hidden="true" />
+                      </button>
+                    </div>
+                  </div>
+                </article>
+              );
+            })}
+
+            {selectedCars.length < 3 && (
+              <button
+                type="button"
+                className="compare-car-add"
+                onClick={() => {
+                  setPickerSlot(selectedCars.length);
+                  setPickerQuery('');
+                }}
+              >
+                <Plus className="ico" strokeWidth={1.75} aria-hidden="true" />
+                <span>Tambah mobil</span>
+                <span className="muted-sm">Slot {selectedCars.length + 1}/3</span>
+              </button>
+            )}
+          </div>
+
+          <div className="compare-table-wrap">
+            <table className="compare-table">
+              <thead>
+                <tr>
+                  <th>Spek</th>
+                  {selectedCars.map((c) => (
+                    <th key={c.slug}>
+                      <Link to={`/car/${c.slug}`} className="flx-link link-bare">
+                        {c.name}
+                      </Link>
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((row) => {
+                  const winner = getWinnerValue(row.values, row.mode);
+                  return (
+                    <tr key={row.label}>
+                      <td className="compare-label">{row.label}</td>
+                      {row.values.map((val, i) => {
+                        const isWinner =
+                          winner !== null && typeof val === 'number' && val === winner;
+                        const display = row.format ? row.format(val) : String(val ?? '-');
+                        return (
+                          <td
+                            key={selectedCars[i].slug}
+                            className={isWinner ? 'compare-val is-winner' : 'compare-val'}
+                          >
+                            {display}
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
         </div>
+      ) : (
+        <section className="compare-empty-wrap panel-enter">
+          <div className="empty-compare">
+            <p className="muted-sm">Pilih hingga 3 mobil untuk dibandingkan.</p>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={() => {
+                setPickerSlot(0);
+                setPickerQuery('');
+              }}
+            >
+              <Plus className="ico-sm" aria-hidden="true" />
+              <span>Pilih mobil</span>
+            </button>
+          </div>
+
+          {quickPickCars.length > 0 && (
+            <div className="compare-suggest">
+              <h2 className="section-h2">Pilih cepat</h2>
+              <div className="grid-cards">
+                {quickPickCars.map((car) => (
+                  <button
+                    key={car.slug}
+                    type="button"
+                    className="card compare-quick-card"
+                    onClick={() => handleQuickAdd(car)}
+                  >
+                    <div className="card-media">
+                      <img
+                        src={`/assets/${car.imgId}.webp`}
+                        alt={car.name}
+                        width={240}
+                        height={150}
+                        loading="lazy"
+                        decoding="async"
+                        className="is-loaded"
+                      />
+                    </div>
+                    <div className="card-body ta-left">
+                      <span className="card-name" title={car.name}>
+                        {car.name}
+                      </span>
+                      <span className="card-cost">{formatRupiah(car.cost)}</span>
+                      <span className="card-meta">
+                        {formatNumber(car.hp, '', ' HP')} · {formatNumber(car.speed, '', ' km/h')}
+                      </span>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </section>
       )}
 
       {pickerSlot !== null &&
