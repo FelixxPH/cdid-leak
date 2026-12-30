@@ -1,6 +1,7 @@
 import { X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { getPassLabel } from '../lib/format';
 import type { CatalogData, FilterState } from '../types';
 
 interface FilterSheetProps {
@@ -127,6 +128,23 @@ export function FilterSheet({
       </label>
 
       <label className="adv-field">
+        <span className="adv-label">Akses / Badge</span>
+        <select
+          className="ctl-select"
+          value={filters.access}
+          onChange={(e) => onChange({ access: e.target.value })}
+        >
+          <option value="">Semua akses</option>
+          {catalog.accesses.map((access) => (
+            <option key={access} value={access}>
+              {getPassLabel(access)}
+            </option>
+          ))}
+          <option value="none">Standar (tanpa badge)</option>
+        </select>
+      </label>
+
+      <label className="adv-field">
         <span className="adv-label">Status</span>
         <select
           className="ctl-select"
@@ -134,10 +152,8 @@ export function FilterSheet({
           onChange={(e) => onChange({ status: e.target.value as FilterState['status'] })}
         >
           <option value="">Semua status</option>
-          <option value="0">Obtainable</option>
-          <option value="1">Unobtainable</option>
           <option value="2">Baru (7 hari)</option>
-          <option value="3">Diperbarui (7 hari)</option>
+          <option value="3">Baru diperbarui</option>
         </select>
       </label>
 

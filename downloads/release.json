@@ -1,12 +1,12 @@
 {
   "version": "2.1.4",
-  "updatedAt": "2026-12-30T12:36:45.660Z",
+  "updatedAt": "2026-12-30T12:49:26.605Z",
   "webController": true,
   "pc": {
     "filename": "cdid-freecam-setup.exe",
-    "url": "/downloads/cdid-freecam-setup.exe?v=2.1.4&h=974e39b9",
+    "url": "/downloads/cdid-freecam-setup.exe?v=2.1.4&h=161bb688",
     "available": true,
-    "sizeBytes": 16108440,
-    "sha256": "974e39b9f87bbea4b94e6b7fbcdf9b797a05c3d654a9fb2f5b048291be4a63af"
+    "sizeBytes": 16106341,
+    "sha256": "161bb68819d07036715fa764089f235b033860581d62384ee2ef600d78555743"
   }
 }

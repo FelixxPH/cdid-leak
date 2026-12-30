@@ -1,4 +1,4 @@
-import { getBucketId } from './format';
+import { PASS_ORDER, getBucketId, getPassLabel } from './format';
 import type { CarDetail, CarSummary, CatalogData, GameData, RawIndexPayload } from '../types';
 
 let catalogPromise: Promise<CatalogData> | null = null;
@@ -12,11 +12,13 @@ function parseCatalog(idx: RawIndexPayload): CatalogData {
   const aspsRaw = idx.a ?? [];
   const fuelsRaw = idx.f ?? [];
   const enginesRaw = idx.e ?? [];
+  const passesRaw = idx.p ?? [];
 
   const dealerSet = new Set<string>();
   const aspSet = new Set<string>();
   const fuelSet = new Set<string>();
   const seatSet = new Set<number>();
+  const accessSet = new Set<string>();
   let hasBigSeat = false;
 
   const slugMap = new Map<string, CarSummary>();
@@ -41,6 +43,15 @@ function parseCatalog(idx: RawIndexPayload): CatalogData {
     const imgId = row[14] || null;
     const added = row[15] || 0;
     const updated = row[16] || 0;
+    const passIdxs = Array.isArray(row[17]) ? row[17] : [];
+    const passes: string[] = [];
+    for (const pIdx of passIdxs) {
+      const pName = passesRaw[pIdx];
+      if (pName && !passes.includes(pName)) {
+        passes.push(pName);
+        accessSet.add(pName);
+      }
+    }
 
     if (dealer !== '-') dealerSet.add(dealer);
     if (asp) aspSet.add(asp);
@@ -68,7 +79,8 @@ function parseCatalog(idx: RawIndexPayload): CatalogData {
       imgId,
       added,
       updated,
-      find: `${key} ${name} ${dealer} ${fuel} ${engine} ${asp} ${year ?? ''}`.toLowerCase(),
+      passes,
+      find: `${key} ${name} ${dealer} ${fuel} ${engine} ${asp} ${year ?? ''} ${passes.map(getPassLabel).join(' ')}`.toLowerCase(),
     };
 
     slugMap.set(slug, car);
@@ -93,6 +105,13 @@ function parseCatalog(idx: RawIndexPayload): CatalogData {
     .map(String);
   if (hasBigSeat) seats.push('8+');
 
+  const orderedAccesses = [
+    ...PASS_ORDER.filter((p) => accessSet.has(p)),
+    ...Array.from(accessSet)
+      .filter((p) => !(PASS_ORDER as readonly string[]).includes(p))
+      .sort(),
+  ];
+
   return {
     meta: idx.meta ?? { updatedMs: Date.now(), total: cars.length },
     cars,
@@ -103,6 +122,7 @@ function parseCatalog(idx: RawIndexPayload): CatalogData {
     fuels: Array.from(fuelSet).sort(),
     aspirations: Array.from(aspSet).sort(),
     seats,
+    accesses: orderedAccesses,
   };
 }
 

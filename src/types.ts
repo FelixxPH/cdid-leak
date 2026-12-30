@@ -22,7 +22,8 @@ export interface FilterState {
   fuel: string;
   asp: string;
   seat: string;
-  status: '' | '0' | '1' | '2' | '3';
+  access: string;
+  status: '' | '2' | '3';
   yMin: string;
   yMax: string;
   cMin: string;
@@ -38,6 +39,7 @@ export const DEFAULT_FILTERS: FilterState = {
   fuel: '',
   asp: '',
   seat: '',
+  access: '',
   status: '',
   yMin: '',
   yMax: '',
@@ -66,6 +68,7 @@ export interface CarSummary {
   imgId: string | null;
   added: number;
   updated: number;
+  passes: string[];
   find: string;
 }
 
@@ -240,6 +243,7 @@ export interface CatalogData {
   fuels: string[];
   aspirations: string[];
   seats: string[];
+  accesses: string[];
 }
 
 export type IndexRow = [
@@ -260,6 +264,7 @@ export type IndexRow = [
   imgId: string | null,
   added: number,
   updated?: number,
+  passIdxs?: number[],
 ];
 
 export interface RawIndexPayload {
@@ -268,5 +273,6 @@ export interface RawIndexPayload {
   a: string[];
   f: string[];
   e: string[];
+  p?: string[];
   r: IndexRow[];
 }

@@ -23,6 +23,7 @@ import {
 import {
   LABELS,
   MAIN_KEYS,
+  PASS_LABELS,
   RESERVED_PROPS,
   TECH_KEYS,
   copyText,
@@ -30,6 +31,8 @@ import {
   formatRupiah,
   formatSpecValue,
   formatWibDateTime,
+  getPassBadgeClass,
+  getPassLabel,
   isNewCar,
   isUpdatedCar,
   parseRobloxColor,
@@ -37,16 +40,6 @@ import {
 } from '../lib/format';
 import { getCarUpdateNote } from '../lib/updateInfo';
 import type { CarDetail, CarSummary, CatalogData, GameData } from '../types';
-
-const PASS_LABELS: Record<string, string> = {
-  LimitedCar: 'Limited',
-  ExclusiveCar: 'Exclusive',
-  LuxuryCar: 'Luxury Pass',
-  RareImportCar: 'Rare Imports',
-  RetroCar: 'Retro Pass',
-  EmergencyCar: 'Emergency',
-  NewCar: 'New',
-};
 
 const TUNING_LABELS: Record<string, string> = {
   ecu: 'ECU Remap',
@@ -289,6 +282,10 @@ export function CarDetailPage() {
 
   const isNew = isNewCar(car.added);
   const isUpdated = isUpdatedCar(car.updated);
+  const carPasses = detail.extra?.passes?.length ? detail.extra.passes : car.passes;
+  const accessBadges = carPasses.filter((p) => !(p === 'NewCar' && isNew));
+  const accessSummary =
+    carPasses.length > 0 ? carPasses.map(getPassLabel).join(', ') : 'Standar';
   const carUpdateNote = getCarUpdateNote({
     isNew,
     isUpdated,
@@ -345,9 +342,11 @@ export function CarDetailPage() {
             <h1 className="car-h1">{car.name}</h1>
             {isNew && <span className="badge-new badge-inline">NEW</span>}
             {isUpdated && <span className="badge-updated badge-inline">UPDATED</span>}
-            <span className={car.unob ? 'badge-unob badge-inline' : 'badge-ob badge-inline'}>
-              {car.unob ? 'UNOBTAINABLE' : 'OBTAINABLE'}
-            </span>
+            {accessBadges.map((passKey) => (
+              <span key={passKey} className={`${getPassBadgeClass(passKey)} badge-inline`}>
+                {getPassLabel(passKey).toUpperCase()}
+              </span>
+            ))}
           </div>
           <p className="car-id">
             {car.dealer} · update {formatWibDateTime(catalog?.meta.updatedMs ?? 0, false)}
@@ -458,8 +457,10 @@ export function CarDetailPage() {
               <div className="stat-val">{formatNumber(car.speed, '', ' km/h')}</div>
             </div>
             <div>
-              <div className="stat-label">Status</div>
-              <div className="stat-val">{car.unob ? 'Unobtainable' : 'Obtainable'}</div>
+              <div className="stat-label">Akses</div>
+              <div className="stat-val" title={accessSummary}>
+                {accessSummary}
+              </div>
             </div>
             {car.cost !== null && (
               <div>

@@ -6,6 +6,59 @@ const RE_ASSET_ID = /(\d{5,})/;
 export const SITE_URL = 'https://lixlabs.id';
 export const DISCORD_URL = 'https://l.lixlabs.id/discord';
 
+export const PASS_LABELS: Record<string, string> = {
+  ExclusiveCar: 'Exclusive',
+  LimitedCar: 'Limited',
+  LuxuryCar: 'Luxury Pass',
+  RareImportCar: 'Rare Imports',
+  RetroCar: 'Retro Pass',
+  EmergencyCar: 'Emergency',
+  NewCar: 'New',
+};
+
+export const PASS_ORDER = [
+  'ExclusiveCar',
+  'LimitedCar',
+  'LuxuryCar',
+  'RareImportCar',
+  'RetroCar',
+  'EmergencyCar',
+  'NewCar',
+] as const;
+
+export function getPassLabel(passKey: string): string {
+  return PASS_LABELS[passKey] ?? passKey;
+}
+
+export function getPassBadgeClass(passKey: string): string {
+  switch (passKey) {
+    case 'ExclusiveCar':
+      return 'badge-pass badge-pass-exclusive';
+    case 'LimitedCar':
+      return 'badge-pass badge-pass-limited';
+    case 'LuxuryCar':
+      return 'badge-pass badge-pass-luxury';
+    case 'RareImportCar':
+      return 'badge-pass badge-pass-rare';
+    case 'RetroCar':
+      return 'badge-pass badge-pass-retro';
+    case 'EmergencyCar':
+      return 'badge-pass badge-pass-emergency';
+    case 'NewCar':
+      return 'badge-pass badge-pass-new';
+    default:
+      return 'badge-pass';
+  }
+}
+
+export function isNewAccessCar(passes: string[]): boolean {
+  return passes.includes('NewCar');
+}
+
+export function isRecentlyUpdatedCar(updatedUnixSec: number, passes: string[]): boolean {
+  return isUpdatedCar(updatedUnixSec) || isNewAccessCar(passes);
+}
+
 export const LABELS: Record<string, string> = {
   Dealership: 'Dealership',
   Cost: 'Harga',

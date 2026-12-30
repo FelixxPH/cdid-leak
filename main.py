@@ -624,18 +624,25 @@ def normalisasi_daftar_mobil(
     return daftar
 
 
-def tulis_indeks(daftar_mobil: list[dict], mtime: float, last_activity_at: int = 0) -> Path:
+def tulis_indeks(
+    daftar_mobil: list[dict],
+    mtime: float,
+    last_activity_at: int = 0,
+    enrichment: dict[str, dict] | None = None,
+) -> Path:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     dealer_map: dict[str, int] = {}
     asp_map: dict[str, int] = {}
     fuel_map: dict[str, int] = {}
     eng_map: dict[str, int] = {}
+    pass_map: dict[str, int] = {}
 
     def intern(kamus: dict[str, int], teks: str) -> int:
         if teks not in kamus:
             kamus[teks] = len(kamus)
         return kamus[teks]
 
+    enrich = enrichment or {}
     baris = [
         [
             m["slug"],
@@ -655,6 +662,10 @@ def tulis_indeks(daftar_mobil: list[dict], mtime: float, last_activity_at: int =
             m["img_id"],
             m["added"],
             m["updated"],
+            [
+                intern(pass_map, p)
+                for p in (enrich.get(m["key"].lower()) or {}).get("passes", [])
+            ],
         ]
         for m in daftar_mobil
     ]
@@ -671,6 +682,7 @@ def tulis_indeks(daftar_mobil: list[dict], mtime: float, last_activity_at: int =
         "a": list(asp_map.keys()),
         "f": list(fuel_map.keys()),
         "e": list(eng_map.keys()),
+        "p": list(pass_map.keys()),
         "r": baris,
     }
     target = DATA_DIR / "idx.json"
@@ -703,7 +715,9 @@ def bangun_enrichment_mobil(game_data: dict | None) -> tuple[dict[str, dict], di
     if isinstance(cats, dict):
         for src_key, label in CATEGORY_MAP:
             for kl in daftar_key_lower(cats.get(src_key)):
-                pastikan(kl).setdefault("passes", []).append(label)
+                passes_list = pastikan(kl).setdefault("passes", [])
+                if label not in passes_list:
+                    passes_list.append(label)
 
     fuel_cars = (game_data.get("fuel") or {}).get("cars") or {}
     if isinstance(fuel_cars, dict):
@@ -1124,7 +1138,7 @@ def main() -> None:
             ),
             default=0,
         )
-        path_idx = tulis_indeks(daftar_mobil, mtime, last_activity_at)
+        path_idx = tulis_indeks(daftar_mobil, mtime, last_activity_at, enrichment)
         bucket_ditulis = tulis_bucket_detail(daftar_mobil, enrichment, odo_map)
         path_game = tulis_game_data(game_data, key_to_slug, aset_tersedia, mtime)
         tulis_sitemap(daftar_mobil, mtime)

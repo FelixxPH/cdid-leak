@@ -2,7 +2,14 @@ import { Gauge, Zap, Image as ImageIcon } from 'lucide-react';
 import { type CSSProperties, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { prefetchCarDetail } from '../lib/catalog';
-import { formatNumber, formatRupiah, isNewCar, isUpdatedCar } from '../lib/format';
+import {
+  formatNumber,
+  formatRupiah,
+  getPassBadgeClass,
+  getPassLabel,
+  isNewCar,
+  isUpdatedCar,
+} from '../lib/format';
 import { loadCarDetailPage } from '../lib/prefetch';
 import type { CarSummary } from '../types';
 
@@ -16,6 +23,7 @@ export function CarCard({ car, index = 0 }: CarCardProps) {
   const [failed, setFailed] = useState(false);
   const isNew = isNewCar(car.added);
   const isUpdated = isUpdatedCar(car.updated);
+  const accessBadges = car.passes.filter((p) => !(p === 'NewCar' && isNew));
   const price = formatRupiah(car.cost);
   const handlePrefetch = () => {
     void loadCarDetailPage();
@@ -37,9 +45,11 @@ export function CarCard({ car, index = 0 }: CarCardProps) {
           <div className="badge-stack">
             {isNew && <span className="badge-new">NEW</span>}
             {isUpdated && <span className="badge-updated">UPDATED</span>}
-            <span className={car.unob ? 'badge-unob' : 'badge-ob'}>
-              {car.unob ? 'UNOBTAINABLE' : 'OBTAINABLE'}
-            </span>
+            {accessBadges.map((passKey) => (
+              <span key={passKey} className={getPassBadgeClass(passKey)}>
+                {getPassLabel(passKey).toUpperCase()}
+              </span>
+            ))}
           </div>
           {(!car.imgId || !loaded || failed) && (
             <span className="ph-wrap" aria-hidden="true">

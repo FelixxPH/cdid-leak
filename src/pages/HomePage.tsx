@@ -8,7 +8,9 @@ import {
   formatAgo,
   formatNumber,
   formatWibDateTime,
+  getPassLabel,
   isNewCar,
+  isRecentlyUpdatedCar,
   isUpdatedCar,
   parsePositiveInput,
 } from '../lib/format';
@@ -50,6 +52,7 @@ function hasFilterCriteria(f: FilterState): boolean {
     f.fuel !== '' ||
     f.asp !== '' ||
     f.seat !== '' ||
+    f.access !== '' ||
     f.status !== '' ||
     f.yMin !== '' ||
     f.yMax !== '' ||
@@ -67,7 +70,7 @@ function readStateFromParams(params: URLSearchParams): {
 } {
   const statusRaw = params.get('status') ?? '';
   const status: FilterState['status'] =
-    statusRaw === '0' || statusRaw === '1' || statusRaw === '2' || statusRaw === '3' ? statusRaw : '';
+    statusRaw === '2' || statusRaw === '3' ? statusRaw : '';
   const sortRaw = params.get('sort') as SortKey | null;
   const sort: SortKey = sortRaw && VALID_SORTS.has(sortRaw) ? sortRaw : DEFAULT_FILTERS.sort;
 
@@ -77,6 +80,7 @@ function readStateFromParams(params: URLSearchParams): {
     fuel: params.get('fuel') ?? '',
     asp: params.get('asp') ?? '',
     seat: params.get('seat') ?? '',
+    access: params.get('access') ?? '',
     status,
     yMin: params.get('yMin') ?? '',
     yMax: params.get('yMax') ?? '',
@@ -107,6 +111,7 @@ function buildParamsFromState(
   if (filters.fuel) params.set('fuel', filters.fuel);
   if (filters.asp) params.set('asp', filters.asp);
   if (filters.seat) params.set('seat', filters.seat);
+  if (filters.access) params.set('access', filters.access);
   if (filters.status) params.set('status', filters.status);
   if (filters.yMin) params.set('yMin', filters.yMin);
   if (filters.yMax) params.set('yMax', filters.yMax);
@@ -186,6 +191,7 @@ function countAdvancedFilters(f: FilterState): number {
   if (f.fuel) n++;
   if (f.asp) n++;
   if (f.seat) n++;
+  if (f.access) n++;
   if (f.status) n++;
   if (parsePositiveInput(f.yMin) !== null) n++;
   if (parsePositiveInput(f.yMax) !== null) n++;
@@ -344,9 +350,9 @@ export function HomePage() {
         newCount++;
         if (car.added > latest) latest = car.added;
       }
-      if (isUpdatedCar(car.updated)) {
+      if (isRecentlyUpdatedCar(car.updated, car.passes)) {
         updatedCount++;
-        if (car.updated > latest) latest = car.updated;
+        if (isUpdatedCar(car.updated) && car.updated > latest) latest = car.updated;
       }
     }
     return { recentNewCount: newCount, recentUpdatedCount: updatedCount, latestActivitySec: latest };
@@ -387,13 +393,18 @@ export function HomePage() {
           return false;
         }
       }
+      if (filters.access) {
+        if (filters.access === 'none') {
+          if (car.passes.length > 0) return false;
+        } else if (!car.passes.includes(filters.access)) {
+          return false;
+        }
+      }
       if (filters.status) {
         if (filters.status === '2') {
           if (!isNewCar(car.added)) return false;
         } else if (filters.status === '3') {
-          if (!isUpdatedCar(car.updated)) return false;
-        } else if (car.unob !== (filters.status === '1')) {
-          return false;
+          if (!isRecentlyUpdatedCar(car.updated, car.passes)) return false;
         }
       }
       if (yMin !== null && (car.year === null || car.year < yMin)) return false;
@@ -444,8 +455,15 @@ export function HomePage() {
     const byYear = sortCars(catalog.cars, 'year:-1');
     const bySpeed = sortCars(catalog.cars, 'speed:-1');
     const newCars = byCost.filter((c) => isNewCar(c.added)).sort((a, b) => b.added - a.added || (b.cost ?? 0) - (a.cost ?? 0));
-    const updatedCars = byCost.filter((c) => isUpdatedCar(c.updated)).sort((a, b) => b.updated - a.updated || (b.cost ?? 0) - (a.cost ?? 0));
-    const unobCars = byCost.filter((c) => c.unob);
+    const updatedCars = byCost
+      .filter((c) => isRecentlyUpdatedCar(c.updated, c.passes))
+      .sort((a, b) => {
+        const aUpd = isUpdatedCar(a.updated) ? a.updated : 0;
+        const bUpd = isUpdatedCar(b.updated) ? b.updated : 0;
+        return bUpd - aUpd || b.added - a.added || (b.cost ?? 0) - (a.cost ?? 0);
+      });
+    const exclusiveCars = byCost.filter((c) => c.passes.includes('ExclusiveCar'));
+    const limitedCars = byCost.filter((c) => c.passes.includes('LimitedCar'));
 
     const sections: RailSection[] = [];
     if (newCars.length > 0) {
@@ -489,13 +507,22 @@ export function HomePage() {
         onSeeAll: () => openPreset({ sort: 'speed:-1' }),
       },
     );
-    if (unobCars.length > 0) {
+    if (exclusiveCars.length > 0) {
       sections.push({
-        id: 'unob',
-        title: 'Unobtainable & Limited',
-        total: unobCars.length,
-        items: unobCars.slice(0, RAIL_LIMIT),
-        onSeeAll: () => openPreset({ status: '1', sort: 'cost:-1' }),
+        id: 'exclusive',
+        title: 'Exclusive',
+        total: exclusiveCars.length,
+        items: exclusiveCars.slice(0, RAIL_LIMIT),
+        onSeeAll: () => openPreset({ access: 'ExclusiveCar', sort: 'cost:-1' }),
+      });
+    }
+    if (limitedCars.length > 0) {
+      sections.push({
+        id: 'limited',
+        title: 'Limited',
+        total: limitedCars.length,
+        items: limitedCars.slice(0, RAIL_LIMIT),
+        onSeeAll: () => openPreset({ access: 'LimitedCar', sort: 'cost:-1' }),
       });
     }
 
@@ -555,15 +582,16 @@ export function HomePage() {
         clear: () => updateFilters({ seat: '' }),
       });
     }
+    if (filters.access) {
+      chips.push({
+        key: 'access',
+        label:
+          filters.access === 'none' ? 'Standar (tanpa badge)' : getPassLabel(filters.access),
+        clear: () => updateFilters({ access: '' }),
+      });
+    }
     if (filters.status) {
-      const label =
-        filters.status === '0'
-          ? 'Obtainable'
-          : filters.status === '1'
-            ? 'Unobtainable'
-            : filters.status === '2'
-              ? 'Baru (7 hari)'
-              : 'Diperbarui (7 hari)';
+      const label = filters.status === '2' ? 'Baru (7 hari)' : 'Baru diperbarui';
       chips.push({
         key: 'status',
         label,
