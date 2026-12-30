@@ -30,6 +30,7 @@
   const btnRetrySession = document.getElementById('btnRetrySession');
   const btnStartCine = document.getElementById('btnStartCine');
   const btnRigMode = document.getElementById('btnRigMode');
+  const btnCruise = document.getElementById('btnCruise');
   const btnClutch = document.getElementById('btnClutch');
   const btnCleanHud = document.getElementById('btnCleanHud');
   const cleanRestoreBtn = document.getElementById('cleanRestoreBtn');
@@ -54,6 +55,7 @@
   const btnHorizon = document.getElementById('btnHorizon');
   const btnLevel = document.getElementById('btnLevel');
   const btnRollToggle = document.getElementById('btnRollToggle');
+  const btnOrbit = document.getElementById('btnOrbit');
   const btnAutoSync = document.getElementById('btnAutoSync');
   const btnSound = document.getElementById('btnSound');
   const btnFlipY = document.getElementById('btnFlipY');
@@ -63,8 +65,8 @@
   const btnFull = document.getElementById('btnFull');
   const joystick = document.getElementById('joystick');
   const joyKnob = document.getElementById('joyKnob');
-  const btnAltUp = document.getElementById('btnAltUp');
-  const btnAltDown = document.getElementById('btnAltDown');
+  const altJoystick = document.getElementById('altJoystick');
+  const altKnob = document.getElementById('altKnob');
   const zoomReadout = document.getElementById('zoomReadout');
   const zoomMenuReadout = document.getElementById('zoomMenuReadout');
   const zoomSlider = document.getElementById('zoomSlider');
@@ -118,7 +120,16 @@
   let rttMs = -1;
   let seq = 0;
   let cineStarted = false;
-  let showGrid = readBoolParam('grid', true);
+  const GRID_MODES = ['3x3', 'cross', 'phi', 'off'];
+  const GRID_LABELS = { '3x3': 'Grid 3×3', cross: 'Grid +', phi: 'Grid Phi', off: 'Grid OFF' };
+  const rawGridParam = (urlParams.get('grid') || '').toLowerCase();
+  let gridMode = '3x3';
+  if (rawGridParam === '0' || rawGridParam === 'off') gridMode = 'off';
+  else if (rawGridParam === 'cross' || rawGridParam === 'phi' || rawGridParam === '3x3') gridMode = rawGridParam;
+
+  const rawOrbitParam = (urlParams.get('orbit') || '').toLowerCase();
+  let orbitMode = (rawOrbitParam === 'left' || rawOrbitParam === 'right') ? rawOrbitParam : 'off';
+
   let showHorizon = readBoolParam('horizon', localStorage.getItem('cdid_horizon') !== '0');
   let rollEnabled = readBoolParam('roll', localStorage.getItem('cdid_roll_on') !== '0');
   let autoSync = readBoolParam('sync', localStorage.getItem('cdid_auto_sync') !== '0');
@@ -172,7 +183,8 @@
       setOrDel('aspect', ASPECTS[aspectIdx], !userPickedAspect);
       const zoomRounded = Math.round(targetZoom * 2) / 2;
       setOrDel('zoom', String(zoomRounded), zoomRounded === 0);
-      setOrDel('grid', '0', showGrid);
+      setOrDel('grid', gridMode, gridMode === '3x3');
+      setOrDel('orbit', orbitMode, orbitMode === 'off');
       setOrDel('horizon', showHorizon ? '1' : '0', showHorizon === true);
       setOrDel('roll', rollEnabled ? '1' : '0', rollEnabled === true);
       setOrDel('sync', autoSync ? '1' : '0', autoSync === true);
@@ -234,6 +246,13 @@
   let joyKeys = new Set();
   let joyMag = 0;
   let altKeys = new Set();
+  let altMag = 0;
+  let altDir = 0;
+  let cruiseActive = false;
+  let cruiseJoyKeys = new Set();
+  let cruiseJoyMag = 0;
+  let cruiseAltKeys = new Set();
+  let cruiseAltMag = 0;
   let latestMedia = null;
   let previewImgBmp = null;
   let previewBitmapOwned = false;
@@ -1035,12 +1054,14 @@
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
       resetMotionState();
-      joyKeys = new Set();
-      joyMag = 0;
-      joystick.style.setProperty('--joy-mag', '0');
-      altKeys = new Set();
-      btnAltUp.classList.remove('is-active');
-      btnAltDown.classList.remove('is-active');
+      resetJoystick();
+      resetAltJoystick();
+      cruiseActive = false;
+      cruiseJoyKeys = new Set();
+      cruiseJoyMag = 0;
+      cruiseAltKeys = new Set();
+      cruiseAltMag = 0;
+      renderDroneModeUi();
       releaseWakeLock();
     } else if (cineStarted) {
       acquireWakeLock();
@@ -1248,6 +1269,40 @@
     sendAction('reset_roll_r');
   });
 
+  function renderGridUi() {
+    btnGrid.textContent = GRID_LABELS[gridMode] || 'Grid';
+    btnGrid.classList.toggle('is-active', gridMode !== 'off');
+  }
+
+  function renderDroneModeUi() {
+    if (btnCruise) {
+      btnCruise.classList.toggle('chip-warn', cruiseActive);
+      btnCruise.setAttribute('aria-pressed', cruiseActive ? 'true' : 'false');
+      btnCruise.textContent = cruiseActive ? 'Cruise*' : 'Cruise';
+    }
+    if (btnOrbit) {
+      btnOrbit.classList.toggle('is-active', orbitMode !== 'off');
+      btnOrbit.textContent = orbitMode === 'left' ? 'Orbit L' : (orbitMode === 'right' ? 'Orbit R' : 'Orbit OFF');
+    }
+  }
+
+  function stopCruise() {
+    if (!cruiseActive) return;
+    cruiseActive = false;
+    cruiseJoyKeys = new Set();
+    cruiseJoyMag = 0;
+    cruiseAltKeys = new Set();
+    cruiseAltMag = 0;
+    renderDroneModeUi();
+  }
+
+  function stopOrbit() {
+    if (orbitMode === 'off') return;
+    orbitMode = 'off';
+    renderDroneModeUi();
+    syncUrlParams();
+  }
+
   btnRollToggle.addEventListener('click', () => {
     rollEnabled = !rollEnabled;
     localStorage.setItem('cdid_roll_on', rollEnabled ? '1' : '0');
@@ -1267,6 +1322,48 @@
       localStorage.setItem('cdid_auto_sync', autoSync ? '1' : '0');
       btnAutoSync.classList.toggle('is-active', autoSync);
       btnAutoSync.textContent = autoSync ? 'Sync ON' : 'Sync OFF';
+      syncUrlParams();
+    });
+  }
+
+  if (btnCruise) {
+    btnCruise.addEventListener('click', () => {
+      if (cruiseActive) {
+        stopCruise();
+        haptic(8);
+        return;
+      }
+      stopOrbit();
+      if (joyKeys.size > 0 && joyMag > 0) {
+        cruiseJoyKeys = new Set(joyKeys);
+        cruiseJoyMag = joyMag;
+      } else {
+        cruiseJoyKeys = new Set();
+        cruiseJoyMag = 0;
+      }
+      if (altKeys.size > 0 && altMag > 0) {
+        cruiseAltKeys = new Set(altKeys);
+        cruiseAltMag = altMag;
+      } else {
+        cruiseAltKeys = new Set();
+        cruiseAltMag = 0;
+      }
+      if (cruiseJoyKeys.size === 0 && cruiseAltKeys.size === 0) {
+        cruiseJoyKeys = new Set(['W']);
+        cruiseJoyMag = 0.45;
+      }
+      cruiseActive = true;
+      haptic(12);
+      renderDroneModeUi();
+    });
+  }
+
+  if (btnOrbit) {
+    btnOrbit.addEventListener('click', () => {
+      stopCruise();
+      orbitMode = orbitMode === 'off' ? 'left' : (orbitMode === 'left' ? 'right' : 'off');
+      haptic(10);
+      renderDroneModeUi();
       syncUrlParams();
     });
   }
@@ -1390,6 +1487,10 @@
     setCleanHud(false);
     clearCalTimers();
     resetMotionState();
+    resetJoystick();
+    resetAltJoystick();
+    stopCruise();
+    stopOrbit();
     calStage = 0;
     clutchHeld = false;
     clutchLocked = false;
@@ -1410,8 +1511,9 @@
   });
 
   btnGrid.addEventListener('click', () => {
-    showGrid = !showGrid;
-    btnGrid.classList.toggle('is-active', showGrid);
+    const idx = GRID_MODES.indexOf(gridMode);
+    gridMode = GRID_MODES[(idx + 1) % GRID_MODES.length];
+    renderGridUi();
     syncUrlParams();
   });
 
@@ -1558,6 +1660,8 @@
   }
 
   joystick.addEventListener('pointerdown', (e) => {
+    stopCruise();
+    stopOrbit();
     joyPid = e.pointerId;
     joystick.classList.add('is-dragging');
     joystick.setPointerCapture(e.pointerId);
@@ -1569,23 +1673,63 @@
   joystick.addEventListener('pointerup', resetJoystick);
   joystick.addEventListener('pointercancel', resetJoystick);
 
-  function bindAltButton(btn, key) {
-    const down = (e) => {
-      e.preventDefault();
-      altKeys.add(key);
-      btn.classList.add('is-active');
-    };
-    const up = () => {
-      altKeys.delete(key);
-      btn.classList.remove('is-active');
-    };
-    btn.addEventListener('pointerdown', down);
-    btn.addEventListener('pointerup', up);
-    btn.addEventListener('pointercancel', up);
-    btn.addEventListener('pointerleave', up);
+  // Vertical-only drone altitude joystick (E up / Q down) with analog throttle speed.
+  let altPid = null;
+  function updateAltJoystick(clientY) {
+    if (!altJoystick || !altKnob) return;
+    const rect = altJoystick.getBoundingClientRect();
+    const cy = rect.top + rect.height / 2;
+    const maxR = rect.height * 0.36;
+    const dy = Math.max(-maxR, Math.min(maxR, clientY - cy));
+    altKnob.style.transform = `translate(0px, ${dy.toFixed(1)}px)`;
+    const thRatio = 0.42 - ((altSens - 20) / 80) * 0.30;
+    const th = maxR * thRatio;
+    const absDy = Math.abs(dy);
+    altMag = absDy <= th ? 0 : Math.min(1, (absDy - th) / Math.max(1, maxR - th));
+    altJoystick.style.setProperty('--alt-mag', altMag.toFixed(2));
+    const prevDir = altDir;
+    if (dy < -th) {
+      altDir = 1;
+      altKeys = new Set(['E']);
+    } else if (dy > th) {
+      altDir = -1;
+      altKeys = new Set(['Q']);
+    } else {
+      altDir = 0;
+      altKeys = new Set();
+    }
+    if (altDir !== 0 && prevDir === 0) haptic(6);
   }
-  bindAltButton(btnAltUp, 'E');
-  bindAltButton(btnAltDown, 'Q');
+
+  function resetAltJoystick() {
+    altPid = null;
+    altMag = 0;
+    altDir = 0;
+    altKeys = new Set();
+    if (altJoystick) {
+      altJoystick.style.setProperty('--alt-mag', '0');
+      altJoystick.classList.remove('is-dragging');
+    }
+    if (altKnob) {
+      altKnob.style.transform = 'translate(0px, 0px)';
+    }
+  }
+
+  if (altJoystick) {
+    altJoystick.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      stopCruise();
+      altPid = e.pointerId;
+      altJoystick.classList.add('is-dragging');
+      altJoystick.setPointerCapture(e.pointerId);
+      updateAltJoystick(e.clientY);
+    });
+    altJoystick.addEventListener('pointermove', (e) => {
+      if (e.pointerId === altPid) updateAltJoystick(e.clientY);
+    });
+    altJoystick.addEventListener('pointerup', resetAltJoystick);
+    altJoystick.addEventListener('pointercancel', resetAltJoystick);
+  }
 
   // Touch drag look fallback, pinch-to-zoom, tap-to-focus, and double-tap clean HUD.
   canvas.addEventListener('pointerdown', (e) => {
@@ -1696,12 +1840,32 @@
     seq += 1;
 
     const nowLoop = performance.now();
-    const effectiveAlt = altSpeed * (altSens / 100);
-    const effectiveJoy = joyKeys.size > 0 ? joyMag * joySpeed : 0;
-    const hasAlt = altKeys.size > 0;
-    const hasJoy = joyKeys.size > 0 && joyMag > 0;
-    const useSlow = (hasJoy && effectiveJoy < 0.55) || (hasAlt && effectiveAlt < 0.7);
-    const useFast = (hasJoy && effectiveJoy >= 1.25) || (hasAlt && effectiveAlt > 1.35);
+    const orbitActive = orbitMode !== 'off' && cineStarted && !isClutchActive() && calStage === 0 && !document.hidden;
+    let runJoyKeys = joyKeys;
+    let runJoyMag = joyMag;
+    let runAltKeys = altKeys;
+    let runAltMag = altMag;
+    if (cruiseActive) {
+      if (runJoyKeys.size === 0 && cruiseJoyKeys.size > 0) {
+        runJoyKeys = cruiseJoyKeys;
+        runJoyMag = cruiseJoyMag;
+      }
+      if (runAltKeys.size === 0 && cruiseAltKeys.size > 0) {
+        runAltKeys = cruiseAltKeys;
+        runAltMag = cruiseAltMag;
+      }
+    } else if (orbitActive) {
+      runJoyKeys = new Set([orbitMode === 'left' ? 'A' : 'D']);
+      runJoyMag = 0.55;
+      dx += (orbitMode === 'left' ? 3.2 : -3.2) * joySpeed;
+    }
+
+    const effectiveJoy = runJoyKeys.size > 0 ? runJoyMag * joySpeed : 0;
+    const effectiveAlt = runAltKeys.size > 0 ? runAltMag * altSpeed : 0;
+    const hasJoy = runJoyKeys.size > 0 && runJoyMag > 0;
+    const hasAlt = runAltKeys.size > 0 && runAltMag > 0;
+    const useSlow = (hasJoy && effectiveJoy < 0.55) || (hasAlt && effectiveAlt < 0.55);
+    const useFast = (hasJoy && effectiveJoy >= 1.25) || (hasAlt && effectiveAlt >= 1.25);
     const speedMode = useSlow ? 'slow' : (useFast ? 'fast' : 'normal');
 
     const allowJoy = !hasJoy
@@ -1710,11 +1874,12 @@
         ((nowLoop % 90) < Math.max(18, (effectiveJoy < 0.55 ? effectiveJoy / 0.55 : effectiveJoy / 0.95) * 90)));
     const allowAlt = !hasAlt
       ? false
-      : (effectiveAlt >= 0.95 || ((nowLoop % 90) < Math.max(18, (effectiveAlt / 0.95) * 90)));
+      : (effectiveAlt >= 0.95 ||
+        ((nowLoop % 90) < Math.max(18, (effectiveAlt < 0.55 ? effectiveAlt / 0.55 : effectiveAlt / 0.95) * 90)));
 
     const activeMove = [
-      ...(allowJoy ? joyKeys : []),
-      ...(allowAlt ? altKeys : []),
+      ...(allowJoy ? runJoyKeys : []),
+      ...(allowAlt ? runAltKeys : []),
     ];
     const keys = cineStarted && calStage !== 1 && !document.hidden
       ? Array.from(new Set(activeRollKey ? [...activeMove, activeRollKey] : activeMove))
@@ -1832,12 +1997,13 @@
     ctx.fillRect(0, fy, fx, fh);
     ctx.fillRect(fx + fw, fy, w - (fx + fw), fh);
 
-    if (showGrid) {
+    if (gridMode !== 'off') {
       ctx.strokeStyle = 'rgba(248, 250, 252, 0.2)';
       ctx.lineWidth = 1;
-      for (let i = 1; i <= 2; i += 1) {
-        const gx = fx + (fw * i) / 3;
-        const gy = fy + (fh * i) / 3;
+      const ratios = gridMode === 'phi' ? [0.382, 0.618] : [1 / 3, 2 / 3];
+      for (const r of ratios) {
+        const gx = fx + fw * r;
+        const gy = fy + fh * r;
         ctx.beginPath();
         ctx.moveTo(gx, fy);
         ctx.lineTo(gx, fy + fh);
@@ -1846,6 +2012,23 @@
         ctx.moveTo(fx, gy);
         ctx.lineTo(fx + fw, gy);
         ctx.stroke();
+      }
+      if (gridMode === 'cross') {
+        const cx = fx + fw / 2;
+        const cy = fy + fh / 2;
+        ctx.strokeStyle = 'rgba(248, 250, 252, 0.52)';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(cx - 10, cy); ctx.lineTo(cx - 3, cy);
+        ctx.moveTo(cx + 3, cy); ctx.lineTo(cx + 10, cy);
+        ctx.moveTo(cx, cy - 10); ctx.lineTo(cx, cy - 3);
+        ctx.moveTo(cx, cy + 3); ctx.lineTo(cx, cy + 10);
+        ctx.stroke();
+      } else if (gridMode === 'phi') {
+        ctx.fillStyle = 'rgba(248, 250, 252, 0.55)';
+        ctx.beginPath();
+        ctx.arc(fx + fw / 2, fy + fh / 2, 2.2, 0, Math.PI * 2);
+        ctx.fill();
       }
     }
 
@@ -1900,22 +2083,49 @@
       }
     }
 
-    // Subtle clutch indicator pill on viewfinder
-    if (isClutchActive() && cineStarted) {
+    // Subtle mode indicator pills on viewfinder
+    if (cineStarted) {
       const cx = fx + fw / 2;
-      const py = fy + 26;
-      ctx.save();
-      ctx.fillStyle = 'rgba(20, 22, 25, 0.82)';
-      ctx.strokeStyle = 'rgba(245, 158, 11, 0.8)';
-      ctx.lineWidth = 1;
-      ctx.fillRect(cx - 56, py - 12, 112, 22);
-      ctx.strokeRect(cx - 56, py - 12, 112, 22);
-      ctx.font = '700 10px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillStyle = '#F59E0B';
-      ctx.fillText('GYRO DITAHAN', cx, py - 1);
-      ctx.restore();
+      let pillY = fy + 26;
+      const drawPill = (text, color, border) => {
+        ctx.save();
+        ctx.fillStyle = 'rgba(20, 22, 25, 0.82)';
+        ctx.strokeStyle = border;
+        ctx.lineWidth = 1;
+        const pw = Math.max(84, text.length * 7.5 + 22);
+        ctx.fillRect(cx - pw / 2, pillY - 11, pw, 22);
+        ctx.strokeRect(cx - pw / 2, pillY - 11, pw, 22);
+        ctx.font = '700 10px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = color;
+        ctx.fillText(text, cx, pillY);
+        ctx.restore();
+        pillY += 26;
+      };
+      if (isClutchActive()) drawPill('GYRO DITAHAN', '#F59E0B', 'rgba(245, 158, 11, 0.8)');
+      if (orbitMode !== 'off') drawPill(orbitMode === 'left' ? 'ORBIT L' : 'ORBIT R', '#5C9DFF', 'rgba(92, 157, 255, 0.85)');
+      else if (cruiseActive) drawPill('CRUISE', '#10B981', 'rgba(16, 185, 129, 0.8)');
+
+      // Live vertical altitude throttle bar on the right frame edge
+      const dispAltMag = altMag > 0 ? altMag : (cruiseActive ? cruiseAltMag : 0);
+      const dispAltKeys = altKeys.size > 0 ? altKeys : (cruiseActive ? cruiseAltKeys : null);
+      if (dispAltMag > 0 && dispAltKeys && dispAltKeys.size > 0) {
+        const up = dispAltKeys.has('E');
+        const barH = Math.min(110, fh * 0.42);
+        const bx = fx + fw - 14;
+        const by = fy + fh / 2 - barH / 2;
+        const midY = by + barH / 2;
+        const fillH = (barH / 2) * dispAltMag;
+        ctx.save();
+        ctx.fillStyle = 'rgba(20, 22, 25, 0.72)';
+        ctx.fillRect(bx, by, 4, barH);
+        ctx.fillStyle = up ? '#10B981' : '#5C9DFF';
+        ctx.fillRect(bx, up ? midY - fillH : midY, 4, fillH);
+        ctx.fillStyle = 'rgba(248, 250, 252, 0.75)';
+        ctx.fillRect(bx - 2, midY - 0.5, 8, 1);
+        ctx.restore();
+      }
     }
 
     // Subtle corner brackets
@@ -1939,7 +2149,8 @@
   }
 
   btnAspect.textContent = ASPECTS[aspectIdx];
-  btnGrid.classList.toggle('is-active', showGrid);
+  renderGridUi();
+  renderDroneModeUi();
   if (cleanHud) setCleanHud(true);
   else if (initialMenuOpen) setMenuOpen(true);
   renderSettingsUi();

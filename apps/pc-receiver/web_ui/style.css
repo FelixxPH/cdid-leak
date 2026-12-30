@@ -189,6 +189,7 @@ body {
 
 body.is-clean-hud .hud-top,
 body.is-clean-hud .hud-move,
+body.is-clean-hud .hud-alt,
 body.is-clean-hud .lens-bar {
   opacity: 0;
   pointer-events: none;
@@ -252,36 +253,17 @@ body.is-clean-hud .menu-panel {
   z-index: 10;
   display: flex;
   align-items: flex-end;
-  gap: 10px;
   transition: opacity 220ms var(--ease);
 }
 
-.alt-btns {
+.hud-alt {
+  position: fixed;
+  right: max(160px, calc(156px + env(safe-area-inset-right)));
+  bottom: max(16px, env(safe-area-inset-bottom));
+  z-index: 10;
   display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.alt-btn {
-  width: 44px;
-  height: 44px;
-  border: 1px solid var(--line);
-  border-radius: 50%;
-  background: rgba(20, 22, 25, 0.78);
-  color: var(--text);
-  font-size: 13px;
-  font-weight: 700;
-  cursor: pointer;
-  touch-action: none;
-  transition: transform 140ms var(--ease), background-color 150ms var(--ease), border-color 150ms var(--ease), color 150ms var(--ease);
-}
-
-.alt-btn:active,
-.alt-btn.is-active {
-  border-color: var(--accent);
-  background: var(--cta);
-  color: #FFFFFF;
-  transform: scale(0.94);
+  align-items: flex-end;
+  transition: opacity 220ms var(--ease);
 }
 
 .joystick {
@@ -293,6 +275,66 @@ body.is-clean-hud .menu-panel {
   border: 1px solid rgba(92, 157, 255, calc(0.32 + var(--joy-mag) * 0.55));
   background: rgba(20, 22, 25, 0.62);
   touch-action: none;
+}
+
+.joy-caption {
+  position: absolute;
+  left: 50%;
+  bottom: 8px;
+  transform: translateX(-50%);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: rgba(148, 163, 184, 0.65);
+  pointer-events: none;
+}
+
+.joystick-vert {
+  --alt-mag: 0;
+  border-color: rgba(92, 157, 255, calc(0.32 + var(--alt-mag) * 0.55));
+}
+
+.joy-vtrack {
+  position: absolute;
+  top: 20px;
+  bottom: 20px;
+  left: 50%;
+  width: 4px;
+  transform: translateX(-50%);
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.28);
+  pointer-events: none;
+}
+
+.joy-vtrack::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 14px;
+  height: 1px;
+  transform: translate(-50%, -50%);
+  background: rgba(248, 250, 252, 0.35);
+}
+
+.joy-vlabel {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: rgba(148, 163, 184, 0.78);
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+.joy-vlabel-up {
+  top: 6px;
+}
+
+.joy-vlabel-down {
+  bottom: 6px;
 }
 
 .joy-ring {
@@ -321,7 +363,8 @@ body.is-clean-hud .menu-panel {
   transition: transform 200ms var(--ease);
 }
 
-.joystick.is-dragging .joy-knob {
+.joystick.is-dragging .joy-knob,
+.joystick-vert.is-dragging .joy-knob {
   transition: none;
 }
 
@@ -866,6 +909,11 @@ body.is-clean-hud .menu-panel {
 
 @media (orientation: portrait) {
   .hud-move {
+    bottom: max(188px, calc(174px + env(safe-area-inset-bottom)));
+  }
+
+  .hud-alt {
+    right: max(14px, env(safe-area-inset-right));
     bottom: max(188px, calc(174px + env(safe-area-inset-bottom)));
   }
 

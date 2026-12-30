@@ -20,6 +20,7 @@
       <span id="focusText" class="focus-text">-</span>
     </div>
     <div class="hud-right-ctrl">
+      <button id="btnCruise" class="chip" type="button" aria-pressed="false" aria-label="Kunci gerak dolly">Cruise</button>
       <button id="btnClutch" class="chip" type="button" aria-pressed="false" aria-label="Tahan atau kunci gyro">Tahan</button>
       <button id="btnMenu" class="chip" type="button" aria-expanded="false" aria-controls="menuPanel">Menu</button>
     </div>
@@ -56,6 +57,7 @@
       <button id="btnHorizon" class="chip is-active" type="button">Horizon</button>
       <button id="btnCleanHud" class="chip" type="button" aria-pressed="false">Bersih</button>
       <button id="btnRollToggle" class="chip is-active" type="button">Roll ON</button>
+      <button id="btnOrbit" class="chip" type="button">Orbit OFF</button>
       <button id="btnAutoSync" class="chip is-active" type="button">Sync ON</button>
       <button id="btnSound" class="chip is-active" type="button">Suara</button>
       <button id="btnFlipY" class="chip" type="button">Invert Y</button>
@@ -117,10 +119,16 @@
     <div id="joystick" class="joystick" role="application" aria-label="Joystick W A S D">
       <span class="joy-ring" aria-hidden="true"></span>
       <span id="joyKnob" class="joy-knob" aria-hidden="true"></span>
+      <span class="joy-caption" aria-hidden="true">MOVE</span>
     </div>
-    <div class="alt-btns" aria-label="Tinggi kamera">
-      <button id="btnAltUp" class="alt-btn" type="button" aria-label="Naik (E)">▲</button>
-      <button id="btnAltDown" class="alt-btn" type="button" aria-label="Turun (Q)">▼</button>
+  </div>
+
+  <div class="hud-alt" aria-label="Kontrol tinggi kamera">
+    <div id="altJoystick" class="joystick joystick-vert" role="application" aria-label="Joystick naik turun E Q">
+      <span class="joy-vtrack" aria-hidden="true"></span>
+      <span class="joy-vlabel joy-vlabel-up" aria-hidden="true">▲ E</span>
+      <span class="joy-vlabel joy-vlabel-down" aria-hidden="true">▼ Q</span>
+      <span id="altKnob" class="joy-knob" aria-hidden="true"></span>
     </div>
   </div>
 
