@@ -59,18 +59,18 @@ function getWibTodayParts(nowMs: number): { year: number; dayNum: number } {
 }
 
 export function getNearbySpecialDate(
-  nowMs = Date.now(),
+  refMs = Date.now(),
   lookaheadDays = 3,
-  lookbehindDays = 2,
+  lookbehindDays = 0,
 ): { name: string; daysUntil: number } | null {
-  const { year, dayNum: todayNum } = getWibTodayParts(nowMs);
+  const { year, dayNum: refDayNum } = getWibTodayParts(refMs);
   const candidates: { name: string; daysUntil: number }[] = [];
 
   for (const y of [year - 1, year, year + 1]) {
     for (const item of FIXED_SPECIAL_DATES) {
       candidates.push({
         name: item.name,
-        daysUntil: toDayNumber(y, item.month, item.day) - todayNum,
+        daysUntil: toDayNumber(y, item.month, item.day) - refDayNum,
       });
     }
   }
@@ -79,26 +79,25 @@ export function getNearbySpecialDate(
     const [y, m, d] = item.date.split('-').map(Number);
     candidates.push({
       name: item.name,
-      daysUntil: toDayNumber(y, m, d) - todayNum,
+      daysUntil: toDayNumber(y, m, d) - refDayNum,
     });
   }
 
-  let bestUpcoming: { name: string; daysUntil: number } | null = null;
-  let bestRecent: { name: string; daysUntil: number } | null = null;
+  let best: { name: string; daysUntil: number } | null = null;
 
   for (const c of candidates) {
-    if (c.daysUntil >= 0 && c.daysUntil <= lookaheadDays) {
-      if (!bestUpcoming || c.daysUntil < bestUpcoming.daysUntil) {
-        bestUpcoming = c;
-      }
-    } else if (c.daysUntil < 0 && c.daysUntil >= -lookbehindDays) {
-      if (!bestRecent || c.daysUntil > bestRecent.daysUntil) {
-        bestRecent = c;
+    if (c.daysUntil >= -lookbehindDays && c.daysUntil <= lookaheadDays) {
+      if (
+        !best ||
+        Math.abs(c.daysUntil) < Math.abs(best.daysUntil) ||
+        (Math.abs(c.daysUntil) === Math.abs(best.daysUntil) && c.daysUntil > best.daysUntil)
+      ) {
+        best = c;
       }
     }
   }
 
-  return bestUpcoming ?? bestRecent;
+  return best;
 }
 
 export function getHomeUpdateNotice(params: {
@@ -111,8 +110,6 @@ export function getHomeUpdateNotice(params: {
   const hasRecent = newCount > 0 || updatedCount > 0;
   const ageDays =
     latestActivitySec > 0 ? Math.max(0, (nowMs - latestActivitySec * 1000) / DAY_MS) : Infinity;
-  const special = getNearbySpecialDate(nowMs, 3, 2);
-  const upcomingSpecial = special && special.daysUntil >= 0 ? special : null;
 
   if (hasRecent) {
     const prefix =
@@ -123,18 +120,22 @@ export function getHomeUpdateNotice(params: {
           : `${formatNumber(updatedCount)} mobil diperbarui`;
 
     if (ageDays <= FRESH_DAYS) {
+      const upcomingSpecial = getNearbySpecialDate(nowMs, 3, 0);
       const desc = upcomingSpecial
         ? `${prefix} dalam 3 hari terakhir, kemungkinan ada update untuk ${upcomingSpecial.name}.`
         : `${prefix} dalam 3 hari terakhir, kemungkinan akan ada update CDID dalam waktu dekat.`;
       return { title: 'Info update CDID', desc };
     }
 
-    const desc = upcomingSpecial
-      ? `${prefix} minggu ini, kemungkinan ada update untuk ${upcomingSpecial.name} atau update baru saja rilis.`
-      : `${prefix} minggu ini, kemungkinan CDID baru saja rilis update atau akan update dalam waktu dekat.`;
+    const eventSpecial =
+      latestActivitySec > 0 ? getNearbySpecialDate(latestActivitySec * 1000, 3, 3) : null;
+    const desc = eventSpecial
+      ? `${prefix} minggu ini, kemungkinan terkait update ${eventSpecial.name}.`
+      : `${prefix} minggu ini, kemungkinan dari update CDID yang baru rilis.`;
     return { title: 'Info update CDID', desc };
   }
 
+  const upcomingSpecial = getNearbySpecialDate(nowMs, 3, 0);
   if (upcomingSpecial) {
     return {
       title: 'Info update CDID',
@@ -165,8 +166,6 @@ export function getCarUpdateNote(params: {
   const latestCarSec = Math.max(isNew ? addedSec : 0, isUpdated ? updatedSec : 0);
   const ageDays =
     latestCarSec > 0 ? Math.max(0, (nowMs - latestCarSec * 1000) / DAY_MS) : WEEK_DAYS;
-  const special = getNearbySpecialDate(nowMs, 3, 2);
-  const upcomingSpecial = special && special.daysUntil >= 0 ? special : null;
 
   const prefix =
     isNew && isUpdated
@@ -176,12 +175,15 @@ export function getCarUpdateNote(params: {
         : 'Baru diperbarui';
 
   if (ageDays <= FRESH_DAYS) {
+    const upcomingSpecial = getNearbySpecialDate(nowMs, 3, 0);
     return upcomingSpecial
       ? `${prefix} dalam 3 hari terakhir, kemungkinan ada update untuk ${upcomingSpecial.name}.`
       : `${prefix} dalam 3 hari terakhir, kemungkinan akan ada update CDID dalam waktu dekat.`;
   }
 
-  return upcomingSpecial
-    ? `${prefix} minggu ini, kemungkinan terkait update untuk ${upcomingSpecial.name}.`
-    : `${prefix} minggu ini, kemungkinan terkait update CDID terbaru.`;
+  const eventSpecial =
+    latestCarSec > 0 ? getNearbySpecialDate(latestCarSec * 1000, 3, 3) : null;
+  return eventSpecial
+    ? `${prefix} minggu ini, kemungkinan terkait update ${eventSpecial.name}.`
+    : `${prefix} minggu ini, kemungkinan dari update CDID yang baru rilis.`;
 }
