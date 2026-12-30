@@ -592,13 +592,13 @@ export function HomePage() {
           <div className="update-notice-body">
             <Info className="update-notice-ico" strokeWidth={1.75} aria-hidden="true" />
             <div className="update-notice-text">
-              <strong className="update-notice-title">Terdeteksi pembaruan data mobil CDID</strong>
+              <strong className="update-notice-title">Info update CDID</strong>
               <p className="update-notice-desc">
                 {recentNewCount > 0 && recentUpdatedCount > 0
-                  ? `Terdapat ${formatNumber(recentNewCount)} mobil baru masuk dan ${formatNumber(recentUpdatedCount)} mobil diperbarui dalam 7 hari terakhir — menandakan CDID kemungkinan akan merilis update dalam waktu dekat atau baru saja merilis update akhir-akhir ini.`
+                  ? `${formatNumber(recentNewCount)} mobil baru dan ${formatNumber(recentUpdatedCount)} mobil diperbarui minggu ini. Biasanya CDID baru rilis update atau mau update dalam waktu dekat.`
                   : recentNewCount > 0
-                    ? `Terdapat ${formatNumber(recentNewCount)} mobil baru masuk dalam 7 hari terakhir — menandakan CDID kemungkinan akan merilis update dalam waktu dekat atau baru saja merilis update akhir-akhir ini.`
-                    : `Terdapat ${formatNumber(recentUpdatedCount)} mobil diperbarui dalam 7 hari terakhir — menandakan CDID kemungkinan akan merilis update dalam waktu dekat atau baru saja merilis update akhir-akhir ini.`}
+                    ? `${formatNumber(recentNewCount)} mobil baru masuk minggu ini. Biasanya CDID baru rilis update atau mau update dalam waktu dekat.`
+                    : `${formatNumber(recentUpdatedCount)} mobil diperbarui minggu ini. Biasanya CDID baru rilis update atau mau update dalam waktu dekat.`}
               </p>
             </div>
           </div>
@@ -609,7 +609,7 @@ export function HomePage() {
                 type="button"
                 onClick={() => openPreset({ status: '2', sort: 'added:-1' })}
               >
-                Lihat baru ({formatNumber(recentNewCount)})
+                Mobil baru ({formatNumber(recentNewCount)})
               </button>
             )}
             {recentUpdatedCount > 0 && (
@@ -618,7 +618,7 @@ export function HomePage() {
                 type="button"
                 onClick={() => openPreset({ status: '3', sort: 'updated:-1' })}
               >
-                Lihat diperbarui ({formatNumber(recentUpdatedCount)})
+                Diperbarui ({formatNumber(recentUpdatedCount)})
               </button>
             )}
           </div>

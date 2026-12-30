@@ -379,10 +379,10 @@ export function CarDetailPage() {
           <Info className="update-notice-ico" strokeWidth={1.75} aria-hidden="true" />
           <p className="update-notice-desc">
             {isNew && isUpdated
-              ? 'Mobil ini baru masuk dan diperbarui dalam 7 hari terakhir — menandakan CDID kemungkinan akan merilis update dalam waktu dekat atau baru saja merilis update akhir-akhir ini.'
+              ? 'Baru masuk dan diperbarui minggu ini. Kemungkinan terkait update CDID terbaru atau yang akan rilis.'
               : isNew
-                ? 'Mobil ini baru masuk dalam 7 hari terakhir — menandakan CDID kemungkinan akan merilis update dalam waktu dekat atau baru saja merilis update akhir-akhir ini.'
-                : 'Data mobil ini baru diperbarui dalam 7 hari terakhir — menandakan CDID kemungkinan akan merilis update dalam waktu dekat atau baru saja merilis update akhir-akhir ini.'}
+                ? 'Baru masuk minggu ini. Kemungkinan terkait update CDID terbaru atau yang akan rilis.'
+                : 'Baru diperbarui minggu ini. Kemungkinan terkait update CDID terbaru atau yang akan rilis.'}
           </p>
         </div>
       )}

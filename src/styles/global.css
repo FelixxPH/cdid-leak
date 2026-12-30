@@ -2911,6 +2911,11 @@ time,
   flex-shrink: 0;
 }
 
+.update-notice-actions .btn-quiet {
+  border-color: var(--muted);
+  color: var(--text);
+}
+
 @media (max-width: 640px) {
   .update-notice-actions {
     width: 100%;
@@ -2918,5 +2923,6 @@ time,
 
   .update-notice-actions .btn {
     flex: 1 1 auto;
+    min-height: 44px;
   }
 }
