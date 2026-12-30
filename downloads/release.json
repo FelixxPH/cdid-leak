@@ -1,23 +1,23 @@
 {
   "version": "2.2.1",
-  "updatedAt": "2026-12-30T15:38:45.513Z",
+  "updatedAt": "2026-12-30T15:40:57.786Z",
   "webController": true,
   "pc": {
     "filename": "cdid-freecam-setup.exe",
-    "url": "/downloads/cdid-freecam-setup.exe?v=2.2.1&h=4e92cfa3",
+    "url": "/downloads/cdid-freecam-setup.exe?v=2.2.1&h=fe0e7430",
     "available": true,
-    "sizeBytes": 16141392,
-    "sha256": "4e92cfa3b4726f667768dc92f8f18853df1007a5db5c899a0b6ada61a4dedf27"
+    "sizeBytes": 16142747,
+    "sha256": "fe0e7430206c380a0cd45db1ab22217854167038656a8196dc9ae05fe21114fc"
   },
   "platforms": {
     "windows": {
       "filename": "cdid-freecam-setup.exe",
-      "url": "/downloads/cdid-freecam-setup.exe?v=2.2.1&h=4e92cfa3",
+      "url": "/downloads/cdid-freecam-setup.exe?v=2.2.1&h=fe0e7430",
       "format": "exe",
       "arch": "x64",
       "available": true,
-      "sizeBytes": 16141392,
-      "sha256": "4e92cfa3b4726f667768dc92f8f18853df1007a5db5c899a0b6ada61a4dedf27"
+      "sizeBytes": 16142747,
+      "sha256": "fe0e7430206c380a0cd45db1ab22217854167038656a8196dc9ae05fe21114fc"
     },
     "macos": {
       "filename": "cdid-freecam-macos.zip",
@@ -30,12 +30,12 @@
     },
     "linux": {
       "filename": "cdid-freecam-linux.tar.gz",
-      "url": "/downloads/cdid-freecam-linux.tar.gz?v=2.2.1&h=f5500c2b",
+      "url": "/downloads/cdid-freecam-linux.tar.gz?v=2.2.1&h=32b55eb4",
       "format": "tar.gz",
       "arch": "x86_64 & ARM64",
       "available": true,
       "sizeBytes": 68471,
-      "sha256": "f5500c2b46ea22e7cc6559eae7d24a9b88adcd3116c0a3d4e3e4634b33d4ccbd"
+      "sha256": "32b55eb46c7ec64508210afc3acf632eb6af552f7cf3f9b08bdd0e78716145e3"
     }
   }
 }
