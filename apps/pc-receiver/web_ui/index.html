@@ -36,23 +36,66 @@
         <span id="zoomMenuReadout" class="menu-value">1.0x</span>
       </div>
       <input id="zoomSlider" class="zoom-slider" type="range" min="-8" max="14" step="0.5" value="0" aria-label="Zoom kustom" />
+      <p class="menu-hint">Atur jarak pandang lensa kamera secara halus.</p>
     </div>
 
     <div class="menu-grid">
-      <button id="btnAspect" class="chip" type="button">16:9</button>
-      <button id="btnGrid" class="chip is-active" type="button">Grid 3×3</button>
-      <button id="btnLevel" class="chip" type="button">Level 0°</button>
-      <button id="btnRollToggle" class="chip is-active" type="button">Roll ON</button>
-      <button id="btnOrbit" class="chip" type="button">Orbit OFF</button>
-      <button id="btnAutoSync" class="chip" type="button">Sync OFF</button>
-      <button id="btnHandheld" class="chip" type="button">Handheld</button>
-      <button id="btnFlipY" class="chip" type="button">Invert Y</button>
-      <button id="btnSound" class="chip is-active" type="button">Suara</button>
-      <button id="btnCal" class="chip" type="button">Kalibrasi</button>
-      <button id="btnCleanHud" class="chip" type="button" aria-pressed="false">Bersih</button>
-      <button id="btnFull" class="chip" type="button">Full</button>
-      <button id="btnReset" class="chip" type="button">Reset</button>
-      <button id="btnStop" class="chip chip-danger menu-span-2-col" type="button">Stop Cine</button>
+      <button id="btnAspect" class="chip" type="button">
+        <span class="menu-btn-title">Rasio 16:9</span>
+        <span class="menu-btn-desc">Ubah rasio bingkai foto dan video</span>
+      </button>
+      <button id="btnGrid" class="chip is-active" type="button">
+        <span class="menu-btn-title">Garis Bantu 3×3</span>
+        <span class="menu-btn-desc">Tampilkan panduan komposisi layar</span>
+      </button>
+      <button id="btnLevel" class="chip" type="button">
+        <span class="menu-btn-title">Luruskan Roll</span>
+        <span class="menu-btn-desc">Kembalikan kemiringan kamera ke 0°</span>
+      </button>
+      <button id="btnRollToggle" class="chip is-active" type="button">
+        <span class="menu-btn-title">Roll Aktif</span>
+        <span class="menu-btn-desc">Ikuti kemiringan HP dengan tombol Z dan C</span>
+      </button>
+      <button id="btnOrbit" class="chip" type="button">
+        <span class="menu-btn-title">Orbit Mati</span>
+        <span class="menu-btn-desc">Putar kamera mengelilingi objek</span>
+      </button>
+      <button id="btnAutoSync" class="chip" type="button">
+        <span class="menu-btn-title">Sinkron Sudut Mati</span>
+        <span class="menu-btn-desc">Sesuaikan arah kamera PC dengan sudut HP</span>
+      </button>
+      <button id="btnHandheld" class="chip" type="button">
+        <span class="menu-btn-title">Goyang Halus</span>
+        <span class="menu-btn-desc">Tambahkan gerakan kamera perlahan</span>
+      </button>
+      <button id="btnFlipY" class="chip" type="button">
+        <span class="menu-btn-title">Balik Atas-Bawah</span>
+        <span class="menu-btn-desc">Tukar arah gerak naik dan turun gyro</span>
+      </button>
+      <button id="btnSound" class="chip is-active" type="button">
+        <span class="menu-btn-title">Suara Aktif</span>
+        <span class="menu-btn-desc">Putar bunyi saat foto atau rekam</span>
+      </button>
+      <button id="btnCal" class="chip" type="button">
+        <span class="menu-btn-title">Kalibrasi Gyro</span>
+        <span class="menu-btn-desc">Ukur ulang skala gerak kamera 90°</span>
+      </button>
+      <button id="btnCleanHud" class="chip" type="button" aria-pressed="false">
+        <span class="menu-btn-title">Mode Bersih</span>
+        <span class="menu-btn-desc">Sembunyikan tombol di layar</span>
+      </button>
+      <button id="btnFull" class="chip" type="button">
+        <span class="menu-btn-title">Full Screen</span>
+        <span class="menu-btn-desc">Buka tampilan layar penuh</span>
+      </button>
+      <button id="btnReset" class="chip" type="button">
+        <span class="menu-btn-title">Reset Kamera</span>
+        <span class="menu-btn-desc">Muat ulang mode Cine (Shift+L dua kali)</span>
+      </button>
+      <button id="btnStop" class="chip chip-danger menu-span-2" type="button">
+        <span class="menu-btn-title">Keluar Cine</span>
+        <span class="menu-btn-desc">Matikan mode Freecam di Roblox</span>
+      </button>
     </div>
 
     <details class="menu-details">
@@ -64,6 +107,7 @@
             <span id="speedReadout" class="menu-value">1.0x</span>
           </div>
           <input id="speedSlider" class="zoom-slider" type="range" min="0.2" max="2.0" step="0.1" value="1.0" aria-label="Kecepatan joystick" />
+          <span class="menu-hint">Kecepatan maksimum geser kamera (WASD).</span>
         </div>
         <div class="menu-slider-row">
           <div class="menu-row-head">
@@ -71,6 +115,7 @@
             <span id="joySensReadout" class="menu-value">75%</span>
           </div>
           <input id="joySensSlider" class="zoom-slider" type="range" min="30" max="100" step="5" value="75" aria-label="Sensitivitas joystick" />
+          <span class="menu-hint">Batas respons awal (deadzone) joystick kiri.</span>
         </div>
         <div class="menu-slider-row">
           <div class="menu-row-head">
@@ -78,6 +123,7 @@
             <span id="altSpeedReadout" class="menu-value">1.0x</span>
           </div>
           <input id="altSpeedSlider" class="zoom-slider" type="range" min="0.2" max="2.0" step="0.1" value="1.0" aria-label="Kecepatan naik turun" />
+          <span class="menu-hint">Kecepatan maksimum naik dan turun (joystick kanan).</span>
         </div>
         <div class="menu-slider-row">
           <div class="menu-row-head">
@@ -85,6 +131,7 @@
             <span id="altSensReadout" class="menu-value">75%</span>
           </div>
           <input id="altSensSlider" class="zoom-slider" type="range" min="20" max="100" step="5" value="75" aria-label="Sensitivitas naik turun" />
+          <span class="menu-hint">Batas respons awal (deadzone) joystick kanan.</span>
         </div>
         <div class="menu-slider-row">
           <div class="menu-row-head">
@@ -92,6 +139,7 @@
             <span id="gyroSensReadout" class="menu-value">1.0x</span>
           </div>
           <input id="gyroSensSlider" class="zoom-slider" type="range" min="0.4" max="2.5" step="0.1" value="1.0" aria-label="Sensitivitas gyro" />
+          <span class="menu-hint">Besar putaran kamera saat HP digerakkan.</span>
         </div>
         <div class="menu-slider-row">
           <div class="menu-row-head">
@@ -99,7 +147,22 @@
             <span id="gyroSmoothReadout" class="menu-value">0.30</span>
           </div>
           <input id="gyroSmoothSlider" class="zoom-slider" type="range" min="0.10" max="0.60" step="0.05" value="0.30" aria-label="Kehalusan gyro" />
+          <span class="menu-hint">Redaman gerak gyro. Nilai lebih tinggi membuat gerakan lebih halus.</span>
         </div>
+      </div>
+    </details>
+
+    <details class="menu-details">
+      <summary class="menu-summary">Panduan HUD</summary>
+      <div class="menu-details-body">
+        <dl class="menu-guide-list">
+          <div><dt>Lock</dt><dd>Kunci fokus ke objek di tengah layar agar diikuti otomatis.</dd></div>
+          <div><dt>Cruise</dt><dd>Kunci kecepatan dan arah gerak kamera (dolly otomatis).</dd></div>
+          <div><dt>Tahan</dt><dd>Tahan sebentar atau ketuk untuk mengunci gerakan gyro.</dd></div>
+          <div><dt>Joystick Kiri (MOVE)</dt><dd>Geser maju, mundur, kiri, dan kanan (WASD).</dd></div>
+          <div><dt>Joystick Kanan (E/Q)</dt><dd>Naik dan turun dengan kecepatan mengikuti tarikan.</dd></div>
+          <div><dt>Ketuk Layar</dt><dd>Ketuk objek untuk memindahkan Lock, atau ketuk 2 kali untuk Mode Bersih.</dd></div>
+        </dl>
       </div>
     </details>
   </aside>
@@ -144,7 +207,7 @@
         <button id="btnShutter" class="shutter-btn" type="button" aria-label="Ambil foto atau rekam video"></button>
       </div>
 
-      <button id="btnLevelQuick" class="chip rig-quick-btn" type="button" aria-label="Luruskan roll ke 0 derajat">Level 0°</button>
+      <button id="btnLevelQuick" class="chip rig-quick-btn" type="button" aria-label="Luruskan roll kamera ke 0 derajat">Luruskan</button>
     </div>
   </div>
 
