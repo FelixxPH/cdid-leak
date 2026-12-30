@@ -14,8 +14,6 @@ function parseArgs(argv) {
     const arg = argv[i];
     if (arg === '--pc-url' && argv[i + 1]) {
       opts.pcUrl = argv[++i];
-    } else if (arg === '--android-url' && argv[i + 1]) {
-      opts.androidUrl = argv[++i];
     } else if (arg === '--version' && argv[i + 1]) {
       opts.version = argv[++i];
     }
@@ -34,18 +32,12 @@ function loadManifest() {
     return JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'));
   }
   return {
-    version: '1.0.0',
+    version: '2.0.0',
     updatedAt: null,
+    webController: true,
     pc: {
       filename: 'cdid-freecam-setup.exe',
       url: '/downloads/cdid-freecam-setup.exe',
-      available: false,
-      sizeBytes: 0,
-      sha256: '',
-    },
-    android: {
-      filename: 'cdid-freecam-android.apk',
-      url: '/downloads/cdid-freecam-android.apk',
       available: false,
       sizeBytes: 0,
       sha256: '',
@@ -108,7 +100,6 @@ function main() {
     updatedAt: new Date().toISOString(),
     webController: true,
     pc: inspectArtifact(current.pc, opts.pcUrl, 'pc', version),
-    android: inspectArtifact(current.android, opts.androidUrl, 'android', version),
   };
 
   const tmpPath = `${MANIFEST_PATH}.tmp`;
@@ -129,9 +120,6 @@ function main() {
   console.log(`[ok] Updated ${path.relative(ROOT_DIR, MANIFEST_PATH)}`);
   console.log(
     `     pc: ${next.pc.available ? `${next.pc.filename} (${next.pc.sizeBytes} bytes)` : 'unavailable'}`,
-  );
-  console.log(
-    `     android: ${next.android.available ? `${next.android.filename} (${next.android.sizeBytes} bytes)` : 'unavailable'}`,
   );
 }
 

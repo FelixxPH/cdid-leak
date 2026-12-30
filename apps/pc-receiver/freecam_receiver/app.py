@@ -12,7 +12,6 @@ import time
 from pathlib import Path
 
 from . import __version__
-from .bt_server import BluetoothServer
 from .controller import FreecamController
 from .installer_ui import is_installed_location, run_installer_ui, run_uninstaller_ui
 from .media_hub import MediaHub
@@ -134,7 +133,6 @@ def _draw_qr(canvas, url: str) -> None:
 def _run_studio_gui(
     server: FreecamServer,
     web_server: WebControllerServer,
-    bt_server: BluetoothServer,
     skip_firewall: bool,
 ) -> None:
     import tkinter as tk
@@ -503,7 +501,6 @@ def _run_studio_gui(
             web_server.start()
         except OSError:
             pass
-        bt_server.start()
         state["ip"] = get_local_ip_for()
         state["https_ok"] = web_server.https_enabled
         state["url"] = web_server.access_url()
@@ -671,8 +668,6 @@ def main(argv: list[str] | None = None) -> int:
         http_port=args.web_port,
         https_port=args.https_port,
     )
-    bt_server = BluetoothServer(controller=controller)
-    atexit.register(bt_server.stop)
     atexit.register(web_server.stop)
     atexit.register(server.stop)
 
@@ -680,19 +675,16 @@ def main(argv: list[str] | None = None) -> int:
         if args.headless:
             server.start()
             web_server.start()
-            bt_server.start()
             _run_headless(server, web_server)
         else:
             try:
-                _run_studio_gui(server, web_server, bt_server, args.skip_firewall)
+                _run_studio_gui(server, web_server, args.skip_firewall)
             except Exception as err:
                 print(f"GUI tidak tersedia ({err}), beralih ke mode headless.")
                 server.start()
                 web_server.start()
-                bt_server.start()
                 _run_headless(server, web_server)
     finally:
-        bt_server.stop()
         web_server.stop()
         server.stop()
     return 0

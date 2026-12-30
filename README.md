@@ -67,7 +67,6 @@ apps/pc-receiver/
 │   ├── media_hub.py             # Penyimpanan & preview frame Roblox
 │   ├── permissions.py           # Helper aturan Windows Firewall (UDP 5005/5006, TCP 5007/5443)
 │   ├── server.py                # Server UDP discovery/control (opsional/legacy)
-│   ├── bt_server.py             # Server Bluetooth RFCOMM (opsional)
 │   ├── win32_input.py           # Driver ctypes SendInput 64-bit safe
 │   └── window_focus.py          # Deteksi & fokus window Roblox
 └── tests/test_receiver.py       # Unit test lengkap

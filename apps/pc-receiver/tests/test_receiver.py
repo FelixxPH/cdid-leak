@@ -552,23 +552,6 @@ class MediaHubTests(unittest.TestCase):
             self.assertEqual(found, ["clip.mp4"])
 
 
-class BluetoothTests(unittest.TestCase):
-    def test_handles_unavailable_bluetooth_gracefully(self) -> None:
-        from freecam_receiver.bt_server import BluetoothServer
-
-        driver = FakeDriver()
-        ctrl = FreecamController(
-            driver=driver,
-            focus_checker=lambda: FocusInfo(True, "Roblox", "RobloxPlayerBeta.exe"),
-            auto_freecam_enabled=False,
-            sleep_fn=lambda _s: None,
-        )
-        bt = BluetoothServer(ctrl)
-        started = bt.start()
-        self.assertIsInstance(started, bool)
-        bt.stop()
-
-
 class PermissionsTests(unittest.TestCase):
     def test_firewall_rule_check_and_request_noop_non_windows(self) -> None:
         with patch.object(permissions.sys, "platform", "linux"):
