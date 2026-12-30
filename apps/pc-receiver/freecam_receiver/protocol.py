@@ -41,6 +41,8 @@ ALLOWED_ACTIONS = frozenset(
         "reset_cine",
         "stop_cine",
         "calibrate_pitch",
+        "lock_target",
+        "unlock_target",
     }
 )
 ALLOWED_ASPECTS = frozenset({"16:9", "9:16", "4:3", "1:1", "21:9"})
@@ -186,6 +188,12 @@ def parse_packet(raw: bytes) -> dict[str, Any] | None:
         aspect = obj.get("aspect")
         if isinstance(aspect, str) and aspect in ALLOWED_ASPECTS:
             out_action["aspect"] = aspect
+        for axis_key in ("tx", "ty"):
+            raw_coord = obj.get(axis_key)
+            if not isinstance(raw_coord, bool) and isinstance(raw_coord, (int, float)):
+                num_c = float(raw_coord)
+                if math.isfinite(num_c):
+                    out_action[axis_key] = max(0.05, min(0.95, num_c))
         code = _extract_code(obj)
         if code is not None:
             out_action["code"] = code
@@ -244,6 +252,7 @@ def encode_status(
     rejected: str = "",
     ui_state: str = "",
     cam_rot: dict[str, float] | None = None,
+    target: dict[str, Any] | None = None,
 ) -> bytes:
     payload: dict[str, Any] = {
         "v": PROTOCOL_VERSION,
@@ -270,4 +279,6 @@ def encode_status(
         payload["ui_state"] = ui_state[:24]
     if cam_rot is not None:
         payload["cam_rot"] = cam_rot
+    if target is not None:
+        payload["target"] = target
     return json.dumps(payload, separators=(",", ":")).encode("utf-8")

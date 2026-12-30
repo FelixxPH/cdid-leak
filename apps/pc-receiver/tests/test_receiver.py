@@ -1344,6 +1344,128 @@ class V2StudioTests(unittest.TestCase):
         self.assertGreater(rot["yaw"], 0.5)
         self.assertGreaterEqual(rot["conf"], 0.35)
 
+    def test_visual_target_tracker_locks_and_tracks_moving_subject(self) -> None:
+        from freecam_receiver.target_tracker import VisualTargetTracker
+
+        w, h = 96, 64
+
+        def _make_scene(cx: int, cy: int) -> bytes:
+            buf = bytearray([25, 28, 34] * (w * h))
+            for y in range(max(0, cy - 6), min(h, cy + 7)):
+                for x in range(max(0, cx - 8), min(w, cx + 9)):
+                    i = (y * w + x) * 3
+                    buf[i] = 240
+                    buf[i + 1] = 190
+                    buf[i + 2] = 60
+            return bytes(buf)
+
+        tracker = VisualTargetTracker()
+        f0 = _make_scene(w // 2, h // 2)
+        self.assertTrue(tracker.lock_on_rgb(w, h, f0, 0.5, 0.5))
+
+        f1 = _make_scene(w // 2 + 10, h // 2 + 6)
+        err_x, err_y, conf, active = tracker.update_rgb(w, h, f1)
+        self.assertTrue(active)
+        self.assertGreater(conf, 0.5)
+        self.assertGreater(err_x, 0.03)
+        self.assertGreater(err_y, 0.03)
+
+        # Controller integration: lock_target + shifted frame emits positive dx/dy.
+        driver = FakeDriver()
+        now = {"t": 10.0}
+        scene = {"frame": f0}
+        ctrl = FreecamController(
+            driver=driver,
+            focus_checker=lambda: FocusInfo(True, "Roblox", "RobloxPlayerBeta.exe"),
+            auto_freecam_enabled=False,
+            sleep_fn=lambda _s: None,
+            clock_fn=lambda: now["t"],
+            frame_capturer=lambda: (w, h, scene["frame"]),
+        )
+        addr = ("127.0.0.1", 5006)
+        with patch("freecam_receiver.window_focus.focus_roblox_window", return_value=True):
+            ctrl.handle_action({"action": "start_cine"}, addr)
+        st = ctrl.handle_action({"action": "lock_target", "tx": 0.5, "ty": 0.5}, addr)
+        self.assertTrue(st["target"]["locked"])
+
+        scene["frame"] = f1
+        now["t"] += 0.1
+        ctrl._last_packet_at = now["t"]
+        ctrl.tick_watchdog()
+        moves = [(e[1], e[2]) for e in driver.events if e[0] == "move"]
+        self.assertTrue(moves)
+        last_dx, last_dy = moves[-1]
+        self.assertGreater(last_dx, 0)
+        self.assertGreater(last_dy, 0)
+
+    def test_protected_build_hides_source_and_imports_cleanly(self) -> None:
+        import importlib.util
+        import os
+        import subprocess
+        import sys
+        import tarfile
+        import tempfile
+        import zipfile
+
+        protect_script = ROOT.parents[1] / "scripts" / "protect-freecam.py"
+        spec = importlib.util.spec_from_file_location("protect_freecam_test", protect_script)
+        assert spec and spec.loader
+        protect_mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(protect_mod)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp) / "staged"
+            protect_mod.build_protected_staging(out_dir)
+
+            pkg_out = out_dir / "freecam_receiver"
+            vault = pkg_out / "_core.bin"
+            self.assertTrue(vault.is_file())
+            self.assertFalse((pkg_out / "controller.py").exists())
+            self.assertFalse((pkg_out / "app.py").exists())
+            self.assertFalse((pkg_out / "target_tracker.py").exists())
+            self.assertNotIn(b"CameraRotationTracker", vault.read_bytes())
+
+            env = dict(os.environ)
+            env["PYTHONPATH"] = str(out_dir)
+            proc = subprocess.run(
+                [
+                    sys.executable,
+                    "-c",
+                    (
+                        "import freecam_receiver, freecam_receiver.controller, "
+                        "freecam_receiver.target_tracker, freecam_receiver.rotation_tracker, "
+                        "freecam_receiver.protocol; "
+                        "assert freecam_receiver.__version__; "
+                        "assert hasattr(freecam_receiver.target_tracker, 'VisualTargetTracker'); "
+                        "print('PROTECTED_IMPORT_OK')"
+                    ),
+                ],
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=10,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 0, msg=proc.stderr or proc.stdout)
+            self.assertIn("PROTECTED_IMPORT_OK", proc.stdout)
+
+        # Verify Unix bundles contain _core.bin and zero plaintext freecam_receiver/*.py modules.
+        pkg_script = ROOT.parents[1] / "scripts" / "package-unix-freecam.py"
+        spec_u = importlib.util.spec_from_file_location("pkg_unix_prot", pkg_script)
+        assert spec_u and spec_u.loader
+        mod_u = importlib.util.module_from_spec(spec_u)
+        spec_u.loader.exec_module(mod_u)
+        mac_zip, linux_tar = mod_u.build_packages()
+
+        with zipfile.ZipFile(mac_zip, "r") as zf:
+            names = zf.namelist()
+            self.assertIn("CDID-Freecam-macOS/freecam_receiver/_core.bin", names)
+            self.assertNotIn("CDID-Freecam-macOS/freecam_receiver/controller.py", names)
+        with tarfile.open(linux_tar, "r:gz") as tf:
+            names = tf.getnames()
+            self.assertIn("cdid-freecam-linux/freecam_receiver/_core.bin", names)
+            self.assertNotIn("cdid-freecam-linux/freecam_receiver/controller.py", names)
+
 
 if __name__ == "__main__":
     unittest.main()

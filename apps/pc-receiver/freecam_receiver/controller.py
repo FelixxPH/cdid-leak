@@ -14,6 +14,7 @@ from .capture import capture_roblox_photo
 from .media_hub import MediaHub
 from .protocol import HEARTBEAT_TIMEOUT_SEC, generate_access_code
 from .rotation_tracker import CameraRotationTracker
+from .target_tracker import VisualTargetTracker
 from .win32_input import InputDriver
 from .window_focus import FocusInfo
 
@@ -28,6 +29,7 @@ CHORD_HOLD_SEC = 0.035
 REC_COOLDOWN_SEC = 1.5
 ROLL_DOUBLE_TAP_GUARD_SEC = 0.55
 ROTATION_POLL_SEC = 0.16
+TARGET_POLL_SEC = 0.065
 AUTO_UI_POLL_SEC = 0.85
 AUTO_UI_FIX_COOLDOWN_SEC = 1.6
 
@@ -53,6 +55,7 @@ class ControllerSnapshot:
     access_code: str = ""
     ui_state: str = "unknown"
     cam_rot: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 0.0)
+    target_state: tuple[bool, float, float, float] = (False, 0.5, 0.5, 0.0)
 
 
 class FreecamController:
@@ -85,6 +88,8 @@ class FreecamController:
         self._frame_capturer = frame_capturer
         self._topmost_applied = False
         self._rot_tracker = CameraRotationTracker()
+        self._target_tracker = VisualTargetTracker()
+        self._pending_lock_pos: tuple[float, float] | None = None
         self._last_rot_poll_at = -10.0
         self._ui_state = "unknown"
         self._last_ui_poll_at = -10.0
@@ -146,6 +151,8 @@ class FreecamController:
     def force_disconnect(self, reason: str = "Sesi diputus dari PC") -> None:
         with self._lock:
             self._set_topmost_locked(False)
+            self._target_tracker.unlock()
+            self._pending_lock_pos = None
             if self._connected or self._held_keys or self._rmb_held:
                 self._release_all_locked(reason)
                 self._record_event_locked(reason)
@@ -444,6 +451,8 @@ class FreecamController:
             if action == "stop_cine":
                 self._release_all_locked("Cine dihentikan")
                 self._set_topmost_locked(False)
+                self._target_tracker.unlock()
+                self._pending_lock_pos = None
                 if self._cine_active and info is not None and info.is_roblox:
                     should_toggle = True
                     if self._ui_state_detector is not None:
@@ -491,6 +500,8 @@ class FreecamController:
             elif action == "reset_cine":
                 self._release_all_locked("Reset Cine (Shift+L x2)")
                 self._rot_tracker.reset()
+                self._target_tracker.unlock()
+                self._pending_lock_pos = None
                 self._set_topmost_locked(True)
                 self._trigger_cine_chord_locked()
                 self._sleep(0.18)
@@ -519,6 +530,26 @@ class FreecamController:
                 self._tap_key_locked("X")
                 self._rot_tracker.reset(yaw=False, pitch=False, roll=True)
                 self._last_message = "Reset roll (X)"
+            elif action == "lock_target":
+                tx = max(0.05, min(0.95, float(pkt.get("tx", 0.5))))
+                ty = max(0.05, min(0.95, float(pkt.get("ty", 0.5))))
+                frame = self._frame_capturer() if self._frame_capturer is not None else None
+                if frame is not None:
+                    fw, fh, frgb = frame
+                    if self._target_tracker.lock_on_rgb(fw, fh, frgb, tx, ty):
+                        self._pending_lock_pos = None
+                        self._last_message = "Target terkunci"
+                        self._record_event_locked("Target terkunci")
+                    else:
+                        self._pending_lock_pos = (tx, ty)
+                else:
+                    self._pending_lock_pos = (tx, ty)
+                    self._last_message = "Menunggu frame target..."
+            elif action == "unlock_target":
+                self._target_tracker.unlock()
+                self._pending_lock_pos = None
+                self._last_message = "Target dilepas"
+                self._record_event_locked("Target dilepas")
             elif action == "speed_step_up":
                 self._driver.mouse_wheel(1)
                 self._last_message = "Kecepatan naik"
@@ -599,6 +630,8 @@ class FreecamController:
         with self._lock:
             if self._client_addr == addr or self._client_addr is None:
                 self._set_topmost_locked(False)
+                self._target_tracker.unlock()
+                self._pending_lock_pos = None
                 self._release_all_locked("HP terputus, semua tombol dilepas")
                 self._connected = False
                 self._client_id = ""
@@ -622,12 +655,17 @@ class FreecamController:
             polled_ui = self._ui_state_detector()
 
         polled_frame: tuple[int, int, bytes] | None = None
+        poll_interval = (
+            TARGET_POLL_SEC
+            if (self._target_tracker.locked or self._pending_lock_pos is not None)
+            else ROTATION_POLL_SEC
+        )
         if (
             self._frame_capturer is not None
             and info.is_roblox
             and self._cine_active
             and not self._calibrating
-            and (now_pre - self._last_rot_poll_at) >= ROTATION_POLL_SEC
+            and (now_pre - self._last_rot_poll_at) >= poll_interval
         ):
             self._last_rot_poll_at = now_pre
             polled_frame = self._frame_capturer()
@@ -650,8 +688,32 @@ class FreecamController:
                 if new_rot != prev_rot:
                     changed = True
 
+                if self._pending_lock_pos is not None:
+                    lx, ly = self._pending_lock_pos
+                    if self._target_tracker.lock_on_rgb(fw, fh, frgb, lx, ly):
+                        self._pending_lock_pos = None
+                        self._last_message = "Target terkunci"
+                        self._record_event_locked("Target terkunci")
+                        changed = True
+                elif self._target_tracker.locked and info.is_roblox and self._cine_active and not self._calibrating:
+                    prev_tgt = self._target_tracker.snapshot()
+                    err_x, err_y, conf, active_lock = self._target_tracker.update_rgb(fw, fh, frgb)
+                    if active_lock and conf >= 0.30 and (abs(err_x) > 0.018 or abs(err_y) > 0.018):
+                        if self._look_hold_rmb and not self._rmb_held:
+                            self._driver.mouse_right_down()
+                            self._rmb_held = True
+                        ix = int(max(-14.0, min(14.0, err_x * 110.0)))
+                        iy = int(max(-12.0, min(12.0, err_y * 95.0)))
+                        if ix != 0 or iy != 0:
+                            self._driver.mouse_move_relative(ix, iy)
+                            self._rot_tracker.on_mouse_delta(ix, iy)
+                    if self._target_tracker.snapshot() != prev_tgt:
+                        changed = True
+
             if self._connected and (now - self._last_packet_at) > HEARTBEAT_TIMEOUT_SEC:
                 self._set_topmost_locked(False)
+                self._target_tracker.unlock()
+                self._pending_lock_pos = None
                 self._release_all_locked("Timeout > 1 detik, semua tombol dilepas")
                 self._record_event_locked("Timeout, semua tombol dilepas")
                 self._connected = False
@@ -711,11 +773,13 @@ class FreecamController:
             "message": self._last_message,
             "ui_state": self._ui_state,
             "cam_rot": self._rot_tracker.snapshot(),
+            "target": self._target_tracker.snapshot(),
         }
 
     def _build_snapshot_locked(self) -> ControllerSnapshot:
         client_ip = self._client_addr[0] if self._client_addr else ""
         rot = self._rot_tracker.snapshot()
+        tgt = self._target_tracker.snapshot()
         return ControllerSnapshot(
             connected=self._connected,
             client_id=self._client_id,
@@ -736,6 +800,7 @@ class FreecamController:
             access_code=self._access_code,
             ui_state=self._ui_state,
             cam_rot=(rot["yaw"], rot["pitch"], rot["roll"], rot["conf"]),
+            target_state=(bool(tgt["locked"]), float(tgt["x"]), float(tgt["y"]), float(tgt["conf"])),
         )
 
     def snapshot(self) -> ControllerSnapshot:

@@ -58,12 +58,19 @@ function serveCompiledAssets(): Plugin {
 
 export default defineConfig({
   plugins: [react(), cleanAppDir(), serveCompiledAssets()],
+  esbuild: {
+    drop: ['console', 'debugger'],
+    legalComments: 'none',
+  },
   build: {
     outDir: 'dist/cdid',
     assetsDir: 'app',
     emptyOutDir: false,
+    sourcemap: false,
     rollupOptions: {
       output: {
+        entryFileNames: 'app/[hash].js',
+        chunkFileNames: 'app/[hash].js',
         manualChunks: {
           react: ['react', 'react-dom', 'react-router-dom'],
         },

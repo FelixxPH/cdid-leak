@@ -178,12 +178,22 @@ Dependensi sistem yang disarankan:
 
 
 def _iter_source_files() -> list[tuple[str, bytes]]:
+    import importlib.util
+
+    protect_script = ROOT_DIR / "scripts" / "protect-freecam.py"
+    spec = importlib.util.spec_from_file_location("protect_freecam", protect_script)
+    if spec is None or spec.loader is None:
+        raise RuntimeError("Tidak dapat memuat scripts/protect-freecam.py")
+    protect_mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(protect_mod)
+    staged_dir = protect_mod.build_protected_staging()
+
     items: list[tuple[str, bytes]] = []
-    main_py = SRC_DIR / "main.py"
+    main_py = staged_dir / "main.py"
     items.append(("main.py", main_py.read_bytes().replace(b"\r\n", b"\n")))
 
     for sub in ("freecam_receiver", "web_ui", "assets"):
-        folder = SRC_DIR / sub
+        folder = staged_dir / sub
         if not folder.is_dir():
             continue
         for path in sorted(folder.rglob("*")):
@@ -191,7 +201,7 @@ def _iter_source_files() -> list[tuple[str, bytes]]:
                 continue
             if "__pycache__" in path.parts or path.suffix == ".pyc":
                 continue
-            rel = path.relative_to(SRC_DIR).as_posix()
+            rel = path.relative_to(staged_dir).as_posix()
             raw = path.read_bytes()
             if path.suffix in (".py", ".js", ".css", ".html", ".svg", ".txt", ".sh", ".command"):
                 raw = raw.replace(b"\r\n", b"\n")

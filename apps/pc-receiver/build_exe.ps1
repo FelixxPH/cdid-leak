@@ -40,6 +40,10 @@ try {
 }
 
 try {
+    python (Join-Path $RepoRoot "scripts\protect-freecam.py")
+    if ($LASTEXITCODE -ne 0) {
+        throw "Gagal membuat protected staging bundle."
+    }
     python -m PyInstaller --clean --noconfirm cdid_freecam_pc.spec
     $SetupExe = Join-Path $ScriptDir "dist\cdid-freecam-setup.exe"
     if (-not (Test-Path $SetupExe)) {

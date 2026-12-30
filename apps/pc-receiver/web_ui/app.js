@@ -30,6 +30,7 @@
   const btnRetrySession = document.getElementById('btnRetrySession');
   const btnStartCine = document.getElementById('btnStartCine');
   const btnRigMode = document.getElementById('btnRigMode');
+  const btnTrackLock = document.getElementById('btnTrackLock');
   const btnCruise = document.getElementById('btnCruise');
   const btnClutch = document.getElementById('btnClutch');
   const btnCleanHud = document.getElementById('btnCleanHud');
@@ -237,6 +238,7 @@
   let wasTilted = false;
   let wasLevelSnapped = true;
   let inGameRot = { yaw: 0, pitch: 0, roll: 0, conf: 0 };
+  let targetState = { locked: false, x: 0.5, y: 0.5, conf: 0 };
 
   let clutchHeld = false;
   let clutchLocked = false;
@@ -499,11 +501,19 @@
     }
   }
 
-  function sendAction(action, aspect) {
+  function sendAction(action, aspect, extra) {
     seq += 1;
     const msg = { v: 1, type: 'action', seq, ts: Date.now(), action };
     if (aspect) msg.aspect = aspect;
+    if (extra && typeof extra === 'object') Object.assign(msg, extra);
     sendJson(msg);
+  }
+
+  function renderTrackLockUi() {
+    if (!btnTrackLock) return;
+    btnTrackLock.classList.toggle('is-active', targetState.locked);
+    btnTrackLock.setAttribute('aria-pressed', targetState.locked ? 'true' : 'false');
+    btnTrackLock.textContent = targetState.locked ? 'Lock*' : 'Lock';
   }
 
   function updateStatusUi(st) {
@@ -575,6 +585,17 @@
           rotBadge.classList.add('hidden');
         }
       }
+    }
+
+    if (st.target && typeof st.target === 'object') {
+      targetState.locked = Boolean(st.target.locked);
+      const tx = Number(st.target.x);
+      const ty = Number(st.target.y);
+      const tc = Number(st.target.conf);
+      if (Number.isFinite(tx)) targetState.x = tx;
+      if (Number.isFinite(ty)) targetState.y = ty;
+      if (Number.isFinite(tc)) targetState.conf = tc;
+      renderTrackLockUi();
     }
 
     if (st.last_media && (!latestMedia || st.last_media.id !== latestMedia.id)) {
@@ -1326,6 +1347,23 @@
     });
   }
 
+  if (btnTrackLock) {
+    btnTrackLock.addEventListener('click', () => {
+      haptic(12);
+      if (targetState.locked) {
+        targetState.locked = false;
+        renderTrackLockUi();
+        sendAction('unlock_target');
+      } else {
+        targetState.locked = true;
+        targetState.x = 0.5;
+        targetState.y = 0.5;
+        renderTrackLockUi();
+        sendAction('lock_target', null, { tx: 0.5, ty: 0.5 });
+      }
+    });
+  }
+
   if (btnCruise) {
     btnCruise.addEventListener('click', () => {
       if (cruiseActive) {
@@ -1786,6 +1824,17 @@
           lastTapUpTs = now;
           focusReticle = { x: e.clientX, y: e.clientY, startAt: now };
           haptic(8);
+          if (frameRect && (targetState.locked || orbitMode !== 'off')) {
+            const nx = (e.clientX - frameRect.x) / Math.max(1, frameRect.w);
+            const ny = (e.clientY - frameRect.y) / Math.max(1, frameRect.h);
+            if (nx >= 0.05 && nx <= 0.95 && ny >= 0.05 && ny <= 0.95) {
+              targetState.locked = true;
+              targetState.x = nx;
+              targetState.y = ny;
+              renderTrackLockUi();
+              sendAction('lock_target', null, { tx: Number(nx.toFixed(3)), ty: Number(ny.toFixed(3)) });
+            }
+          }
         }
       }
       dragPointerId = null;
@@ -1857,7 +1906,10 @@
     } else if (orbitActive) {
       runJoyKeys = new Set([orbitMode === 'left' ? 'A' : 'D']);
       runJoyMag = 0.55;
-      dx += (orbitMode === 'left' ? 3.2 : -3.2) * joySpeed;
+      // When visual target lock is active, let PC tracker aim at the locked subject instead of blind counter-yaw.
+      if (!targetState.locked) {
+        dx += (orbitMode === 'left' ? 3.2 : -3.2) * joySpeed;
+      }
     }
 
     const effectiveJoy = runJoyKeys.size > 0 ? runJoyMag * joySpeed : 0;
@@ -2104,8 +2156,40 @@
         pillY += 26;
       };
       if (isClutchActive()) drawPill('GYRO DITAHAN', '#F59E0B', 'rgba(245, 158, 11, 0.8)');
+      if (targetState.locked) drawPill('TARGET LOCK', '#10B981', 'rgba(16, 185, 129, 0.85)');
       if (orbitMode !== 'off') drawPill(orbitMode === 'left' ? 'ORBIT L' : 'ORBIT R', '#5C9DFF', 'rgba(92, 157, 255, 0.85)');
       else if (cruiseActive) drawPill('CRUISE', '#10B981', 'rgba(16, 185, 129, 0.8)');
+
+      // ActiveTrack-style green corner-bracket box around locked subject
+      if (targetState.locked) {
+        const tx = fx + targetState.x * fw;
+        const ty = fy + targetState.y * fh;
+        const boxS = 54;
+        const hs = boxS / 2;
+        const bk = 11;
+        ctx.save();
+        ctx.setLineDash([4, 4]);
+        ctx.strokeStyle = 'rgba(16, 185, 129, 0.35)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(fx + fw / 2, fy + fh / 2);
+        ctx.lineTo(tx, ty);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.strokeStyle = '#10B981';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(tx - hs, ty - hs + bk); ctx.lineTo(tx - hs, ty - hs); ctx.lineTo(tx - hs + bk, ty - hs);
+        ctx.moveTo(tx + hs - bk, ty - hs); ctx.lineTo(tx + hs, ty - hs); ctx.lineTo(tx + hs, ty - hs + bk);
+        ctx.moveTo(tx - hs, ty + hs - bk); ctx.lineTo(tx - hs, ty + hs); ctx.lineTo(tx - hs + bk, ty + hs);
+        ctx.moveTo(tx + hs - bk, ty + hs); ctx.lineTo(tx + hs, ty + hs); ctx.lineTo(tx + hs, ty + hs - bk);
+        ctx.stroke();
+        ctx.font = '700 9px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#10B981';
+        ctx.fillText('LOCK', tx, ty - hs - 6);
+        ctx.restore();
+      }
 
       // Live vertical altitude throttle bar on the right frame edge
       const dispAltMag = altMag > 0 ? altMag : (cruiseActive ? cruiseAltMag : 0);

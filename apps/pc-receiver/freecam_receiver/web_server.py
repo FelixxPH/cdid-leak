@@ -356,6 +356,7 @@ class _WebRequestHandler(socketserver.BaseRequestHandler):
             rejected=status.get("rejected", ""),
             ui_state=status.get("ui_state", ""),
             cam_rot=status.get("cam_rot"),
+            target=status.get("target"),
         )
         return raw.decode("utf-8")
 
@@ -430,6 +431,12 @@ class _WebRequestHandler(socketserver.BaseRequestHandler):
                     "pitch": snap.cam_rot[1],
                     "roll": snap.cam_rot[2],
                     "conf": snap.cam_rot[3],
+                },
+                "target": {
+                    "locked": snap.target_state[0],
+                    "x": snap.target_state[1],
+                    "y": snap.target_state[2],
+                    "conf": snap.target_state[3],
                 },
             }
             return send_text(self._build_status_text(ws, st, host_ip))
