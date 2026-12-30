@@ -81,7 +81,8 @@
   if (!Number.isFinite(gyroSens) || gyroSens < 0.4 || gyroSens > 2.5) gyroSens = 1.0;
   let gyroSmooth = Number(localStorage.getItem('cdid_gyro_smooth') || '0.30');
   if (!Number.isFinite(gyroSmooth) || gyroSmooth < 0.1 || gyroSmooth > 0.6) gyroSmooth = 0.30;
-  let lastRollPulseAt = 0;
+  let lastRollSwitchAt = 0;
+  let lastRollDir = null;
   let rollFlatSince = 0;
   let basePxPerRad = Number(localStorage.getItem('cdid_px_per_rad') || '360');
   if (!Number.isFinite(basePxPerRad) || basePxPerRad < 140 || basePxPerRad > 900) {
@@ -190,6 +191,8 @@
     targetRollDeg = 0;
     virtualRollDeg = 0;
     activeRollKey = null;
+    lastRollDir = null;
+    rollFlatSince = 0;
     wasTilted = false;
   }
 
@@ -326,19 +329,24 @@
     latestRollDeg = rollDeg;
     if (!cineStarted || calStage === 1 || document.hidden) return;
     if (neutralRollDeg === null) neutralRollDeg = rollDeg;
-    // Clamp roll gently (+-28 deg) and rate-limit Z/C pulses so CDID never resets roll to 0.
-    const rel = Math.max(-28, Math.min(28, rollDeg - neutralRollDeg));
-    targetRollDeg += 0.18 * (rel - targetRollDeg);
+    // Unrestricted roll angle, smooth steady HOLD (no pulsing), and anti-reversal hysteresis.
+    let rel = rollDeg - neutralRollDeg;
+    while (rel > 180) rel -= 360;
+    while (rel < -180) rel += 360;
+    targetRollDeg += 0.14 * (rel - targetRollDeg);
 
     const nowMs = performance.now();
-    if (Math.abs(targetRollDeg) < 7.0) {
+    // Level reset only after holding phone flat (< 8 deg) for 450ms.
+    if (Math.abs(targetRollDeg) < 8.0) {
       activeRollKey = null;
       if (wasTilted) {
         if (!rollFlatSince) rollFlatSince = nowMs;
-        if (nowMs - rollFlatSince >= 250) {
+        if (nowMs - rollFlatSince >= 450) {
           wasTilted = false;
           rollFlatSince = 0;
           virtualRollDeg = 0;
+          lastRollDir = null;
+          lastRollSwitchAt = nowMs;
           sendAction('reset_roll_r');
         }
       }
@@ -346,29 +354,34 @@
     }
 
     rollFlatSince = 0;
-    if (Math.abs(targetRollDeg) < 12.0) {
+    // Wide 15 deg deadzone prevents slight hand sway from triggering Z or C.
+    if (Math.abs(targetRollDeg) < 15.0) {
       activeRollKey = null;
       return;
     }
 
     wasTilted = true;
     const err = targetRollDeg - virtualRollDeg;
-    if (nowMs - lastRollPulseAt >= 180) {
-      if (err > 4.0) {
-        activeRollKey = 'C';
-        virtualRollDeg = Math.min(targetRollDeg, virtualRollDeg + 2.0);
-        lastRollPulseAt = nowMs;
-      } else if (err < -4.0) {
-        activeRollKey = 'Z';
-        virtualRollDeg = Math.max(targetRollDeg, virtualRollDeg - 2.0);
-        lastRollPulseAt = nowMs;
-      } else {
-        activeRollKey = null;
-      }
-    } else if (nowMs - lastRollPulseAt >= 70) {
-      // Short pulse release avoids spamming Z/C every frame.
+    const desiredDir = err > 10.0 ? 'C' : (err < -10.0 ? 'Z' : null);
+
+    if (desiredDir === null) {
       activeRollKey = null;
+      return;
     }
+
+    // Never flip rapidly between Z and C (600ms cooldown prevents Z-C-Z spam).
+    if (lastRollDir !== null && desiredDir !== lastRollDir && (nowMs - lastRollSwitchAt) < 600) {
+      activeRollKey = null;
+      return;
+    }
+
+    if (desiredDir !== lastRollDir) {
+      lastRollDir = desiredDir;
+      lastRollSwitchAt = nowMs;
+    }
+    activeRollKey = desiredDir;
+    const step = desiredDir === 'C' ? 0.9 : -0.9;
+    virtualRollDeg += step;
   }, { passive: true });
 
   document.addEventListener('visibilitychange', () => {
