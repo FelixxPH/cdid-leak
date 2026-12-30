@@ -8,6 +8,7 @@ import time
 from typing import Any
 
 from .controller import ControllerSnapshot, FreecamController
+from .media_hub import MediaHub
 from .protocol import (
     CONTROL_PORT,
     DISCOVERY_PORT,
@@ -45,12 +46,15 @@ class FreecamServer:
         host: str = "0.0.0.0",
         discovery_port: int = DISCOVERY_PORT,
         control_port: int = CONTROL_PORT,
+        media_hub: MediaHub | None = None,
     ) -> None:
         self.controller = controller
         self.host = host
         self.discovery_port = discovery_port
         self.control_port = control_port
+        self.media_hub = media_hub
         self.host_name = socket.gethostname() or "PC"
+        self.controller.set_on_media_ready(self._push_latest_status)
 
         self._stop_event = threading.Event()
         self._discovery_sock: socket.socket | None = None
@@ -59,6 +63,7 @@ class FreecamServer:
         self._last_status_sent_at = 0.0
         self._last_sent_focus: bool | None = None
         self._last_peer_addr: tuple[str, int] | None = None
+        self._last_beacon_at = 0.0
 
     def start(self) -> None:
         if self._threads:
@@ -79,6 +84,9 @@ class FreecamServer:
         ctrl.bind((self.host, self.control_port))
         self._control_sock = ctrl
         self.control_port = ctrl.getsockname()[1]
+
+        if self.media_hub is not None:
+            self.media_hub.start()
 
         self._threads = [
             threading.Thread(target=self._discovery_loop, name="fc-discovery", daemon=True),
@@ -102,7 +110,26 @@ class FreecamServer:
                     pass
         self._discovery_sock = None
         self._control_sock = None
+        if self.media_hub is not None:
+            self.media_hub.stop()
         self.controller.release_all("Server dihentikan")
+
+    def _push_latest_status(self) -> None:
+        peer = self._last_peer_addr
+        if peer is None:
+            return
+        snap = self.controller.snapshot()
+        self._send_status(
+            peer,
+            {
+                "roblox_focused": snap.roblox_focused,
+                "connected": snap.connected,
+                "auto_freecam_triggered": snap.auto_freecam_triggered,
+                "recording": snap.recording,
+                "keys": list(snap.active_keys),
+                "message": snap.last_message,
+            },
+        )
 
     def snapshot(self) -> ControllerSnapshot:
         return self.controller.snapshot()
@@ -111,6 +138,11 @@ class FreecamServer:
         sock = self._control_sock
         if sock is None:
             return
+        last_media = None
+        if self.media_hub is not None:
+            local_ip = get_local_ip_for(addr[0])
+            last_media = self.media_hub.latest_payload(local_ip)
+
         payload = encode_status(
             roblox_focused=status["roblox_focused"],
             connected=status["connected"],
@@ -119,6 +151,7 @@ class FreecamServer:
             ping_ts=status.get("ping_ts"),
             message=status.get("message", ""),
             recording=status.get("recording", False),
+            last_media=last_media,
         )
         try:
             sock.sendto(payload, addr)
@@ -216,4 +249,19 @@ class FreecamServer:
                         "message": snap.last_message,
                     },
                 )
+
+            now = time.monotonic()
+            snap = self.controller.snapshot()
+            if not snap.connected and self._discovery_sock is not None and (now - self._last_beacon_at) >= 1.5:
+                self._last_beacon_at = now
+                beacon = encode_discover_ack(
+                    host_name=self.host_name,
+                    ip=get_local_ip_for(),
+                    control_port=self.control_port,
+                    roblox_focused=snap.roblox_focused,
+                )
+                try:
+                    self._discovery_sock.sendto(beacon, ("255.255.255.255", self.discovery_port))
+                except OSError:
+                    pass
             self._stop_event.wait(WATCHDOG_INTERVAL_SEC)

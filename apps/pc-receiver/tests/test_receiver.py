@@ -11,6 +11,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from freecam_receiver import capture, permissions
+from freecam_receiver.media_hub import MediaHub
 from freecam_receiver.controller import FreecamController
 from freecam_receiver.protocol import (
     HEARTBEAT_TIMEOUT_SEC,
@@ -397,6 +398,74 @@ class CaptureTests(unittest.TestCase):
         ctrl.handle_action({"action": "toggle_video"}, addr)
         self.assertEqual(captured, ["21:9"])
         self.assertEqual(len(driver.events), 2)
+
+
+class MediaHubTests(unittest.TestCase):
+    def test_serves_registered_photo_and_rejects_traversal(self) -> None:
+        import tempfile
+        import urllib.error
+        import urllib.request
+
+        with tempfile.TemporaryDirectory() as tmp:
+            photo = Path(tmp) / "shot.png"
+            png = capture.encode_png_rgb(1, 1, bytes([10, 20, 30]))
+            photo.write_bytes(png)
+
+            hub = MediaHub(host="127.0.0.1", port=0, video_dirs=[Path(tmp)])
+            hub.start()
+            try:
+                item = hub.register("photo", photo)
+                assert item is not None
+                payload = hub.latest_payload("127.0.0.1")
+                assert payload is not None
+                with urllib.request.urlopen(payload["url"], timeout=2) as resp:
+                    self.assertEqual(resp.status, 200)
+                    self.assertEqual(resp.read(), png)
+
+                with self.assertRaises(urllib.error.HTTPError) as ctx:
+                    urllib.request.urlopen(f"http://127.0.0.1:{hub.port}/media/..%2Fshot.png", timeout=2)
+                self.assertEqual(ctx.exception.code, 404)
+            finally:
+                hub.stop()
+
+    def test_watch_new_video_registers_stable_mp4(self) -> None:
+        import tempfile
+        import threading
+        import time
+
+        with tempfile.TemporaryDirectory() as tmp:
+            vid = Path(tmp) / "clip.mp4"
+            started = time.time()
+            vid.write_bytes(b"ftypmp42" + b"0" * 64)
+
+            found: list[str] = []
+            evt = threading.Event()
+            hub = MediaHub(host="127.0.0.1", port=0, video_dirs=[Path(tmp)])
+            hub.watch_new_video(
+                started_at=started,
+                on_found=lambda item: (found.append(item.name), evt.set()),
+                timeout_sec=3.0,
+                poll_sec=0.1,
+            )
+            self.assertTrue(evt.wait(timeout=2.5))
+            self.assertEqual(found, ["clip.mp4"])
+
+
+class BluetoothTests(unittest.TestCase):
+    def test_handles_unavailable_bluetooth_gracefully(self) -> None:
+        from freecam_receiver.bt_server import BluetoothServer
+
+        driver = FakeDriver()
+        ctrl = FreecamController(
+            driver=driver,
+            focus_checker=lambda: FocusInfo(True, "Roblox", "RobloxPlayerBeta.exe"),
+            auto_freecam_enabled=False,
+            sleep_fn=lambda _s: None,
+        )
+        bt = BluetoothServer(ctrl)
+        started = bt.start()
+        self.assertIsInstance(started, bool)
+        bt.stop()
 
 
 class PermissionsTests(unittest.TestCase):

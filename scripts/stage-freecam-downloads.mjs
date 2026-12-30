@@ -106,7 +106,21 @@ function main() {
     android: inspectArtifact(current.android, opts.androidUrl, 'android'),
   };
 
-  fs.writeFileSync(MANIFEST_PATH, `${JSON.stringify(next, null, 2)}\n`, 'utf8');
+  const tmpPath = `${MANIFEST_PATH}.tmp`;
+  const payload = `${JSON.stringify(next, null, 2)}\n`;
+  let written = false;
+  for (let attempt = 1; attempt <= 5; attempt += 1) {
+    try {
+      fs.writeFileSync(tmpPath, payload, 'utf8');
+      fs.renameSync(tmpPath, MANIFEST_PATH);
+      written = true;
+      break;
+    } catch (err) {
+      if (attempt === 5) throw err;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 180 * attempt);
+    }
+  }
+  if (!written) throw new Error('Failed to update release.json');
   console.log(`[ok] Updated ${path.relative(ROOT_DIR, MANIFEST_PATH)}`);
   console.log(
     `     pc: ${next.pc.available ? `${next.pc.filename} (${next.pc.sizeBytes} bytes)` : 'unavailable'}`,

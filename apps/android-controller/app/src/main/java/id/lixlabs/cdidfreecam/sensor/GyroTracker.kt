@@ -150,10 +150,12 @@ class GyroTracker(
             (deltaNs / 1_000_000_000f).coerceIn(0f, 0.05f)
         }
 
-        // Remap device gyroscope axes for landscape left (ROTATION_90) vs right (ROTATION_270).
+        // Remap device gyroscope axes across all 4 screen orientations.
         val rawX = event.values[0]
         val rawY = event.values[1]
         val (yawRate, pitchRate) = when (rotationProvider()) {
+            Surface.ROTATION_0 -> Pair(rawY, rawX)
+            Surface.ROTATION_180 -> Pair(-rawY, -rawX)
             Surface.ROTATION_270 -> Pair(-rawX, -rawY)
             else -> Pair(rawX, rawY)
         }
@@ -206,6 +208,8 @@ class GyroTracker(
         SensorManager.getRotationMatrixFromVector(rotMatrix, event.values)
         val rot = rotationProvider()
         val (axisX, axisY) = when (rot) {
+            Surface.ROTATION_0 -> Pair(SensorManager.AXIS_X, SensorManager.AXIS_Y)
+            Surface.ROTATION_180 -> Pair(SensorManager.AXIS_MINUS_X, SensorManager.AXIS_MINUS_Y)
             Surface.ROTATION_270 -> Pair(SensorManager.AXIS_MINUS_Y, SensorManager.AXIS_X)
             else -> Pair(SensorManager.AXIS_Y, SensorManager.AXIS_MINUS_X)
         }

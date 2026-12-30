@@ -11,8 +11,8 @@ android {
         applicationId = "id.lixlabs.cdidfreecam"
         minSdk = 24
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 3
+        versionName = "1.0.2"
     }
 
     signingConfigs {
@@ -23,6 +23,8 @@ android {
                 storePassword = (project.findProperty("CDID_KEYSTORE_PASS") as String?) ?: "cdidfreecam-local"
                 keyAlias = (project.findProperty("CDID_KEY_ALIAS") as String?) ?: "cdidfreecam"
                 keyPassword = (project.findProperty("CDID_KEY_PASS") as String?) ?: "cdidfreecam-local"
+                enableV2Signing = true
+                enableV3Signing = true
             }
         }
     }

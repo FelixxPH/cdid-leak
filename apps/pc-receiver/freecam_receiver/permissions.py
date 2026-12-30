@@ -9,23 +9,15 @@ import sys
 import time
 from pathlib import Path
 
-RULE_NAME = "CDID Freecam UDP"
+RULE_NAME = "CDID Freecam UDP v2"
+MEDIA_RULE_NAME = "CDID Freecam Media v2"
 CREATE_NO_WINDOW = 0x08000000
 
 
-def _firewall_add_args() -> str:
-    return (
-        f'advfirewall firewall add rule name="{RULE_NAME}" '
-        "dir=in action=allow protocol=UDP localport=5005,5006 profile=private"
-    )
-
-
-def has_firewall_rule() -> bool:
-    if sys.platform != "win32":
-        return True
+def _rule_exists(name: str) -> bool:
     try:
         proc = subprocess.run(
-            ["netsh", "advfirewall", "firewall", "show", "rule", f"name={RULE_NAME}"],
+            ["netsh", "advfirewall", "firewall", "show", "rule", f"name={name}"],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             creationflags=CREATE_NO_WINDOW,
@@ -37,8 +29,23 @@ def has_firewall_rule() -> bool:
         return False
 
 
+def _firewall_add_cmd() -> str:
+    return (
+        f'/c netsh advfirewall firewall add rule name="{RULE_NAME}" '
+        "dir=in action=allow protocol=UDP localport=5005,5006 profile=any remoteip=localsubnet "
+        f'&& netsh advfirewall firewall add rule name="{MEDIA_RULE_NAME}" '
+        "dir=in action=allow protocol=TCP localport=5007 profile=any remoteip=localsubnet"
+    )
+
+
+def has_firewall_rule() -> bool:
+    if sys.platform != "win32":
+        return True
+    return _rule_exists(RULE_NAME) and _rule_exists(MEDIA_RULE_NAME)
+
+
 def request_firewall_permission() -> bool:
-    """Prompt UAC once to add the Private UDP 5005,5006 inbound rule."""
+    """Prompt UAC once to add Private UDP 5005,5006 and TCP 5007 inbound rules."""
     if sys.platform != "win32":
         return True
     if has_firewall_rule():
@@ -49,8 +56,8 @@ def request_firewall_permission() -> bool:
     result = ctypes.windll.shell32.ShellExecuteW(
         None,
         "runas",
-        "netsh",
-        _firewall_add_args(),
+        "cmd.exe",
+        _firewall_add_cmd(),
         None,
         0,
     )
@@ -58,7 +65,7 @@ def request_firewall_permission() -> bool:
     if result <= 32:
         return False
 
-    for _ in range(10):
+    for _ in range(12):
         time.sleep(0.25)
         if has_firewall_rule():
             return True

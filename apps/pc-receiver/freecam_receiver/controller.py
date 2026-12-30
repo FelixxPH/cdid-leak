@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .capture import capture_roblox_photo
+from .media_hub import MediaHub
 from .protocol import HEARTBEAT_TIMEOUT_SEC
 from .win32_input import InputDriver
 from .window_focus import FocusInfo
@@ -48,12 +49,16 @@ class FreecamController:
         sleep_fn: Callable[[float], None] = time.sleep,
         clock_fn: Callable[[], float] = time.monotonic,
         photo_capturer: Callable[[str], Path | None] = capture_roblox_photo,
+        media_hub: MediaHub | None = None,
+        on_media_ready: Callable[[], None] | None = None,
     ) -> None:
         self._driver = driver
         self._focus_checker = focus_checker
         self._sleep = sleep_fn
         self._clock = clock_fn
         self._photo_capturer = photo_capturer
+        self._media_hub = media_hub
+        self._on_media_ready = on_media_ready
         self._lock = threading.RLock()
 
         self._auto_freecam_enabled = auto_freecam_enabled
@@ -66,6 +71,7 @@ class FreecamController:
         self._last_seq = -1
         self._session_auto_triggered = False
         self._recording = False
+        self._rec_started_at = 0.0
 
         self._held_keys: set[str] = set()
         self._rmb_held = False
@@ -75,6 +81,10 @@ class FreecamController:
 
         self._last_focus = FocusInfo(is_roblox=False, title="", process_name="")
         self._last_message = "Menunggu koneksi dari HP"
+
+    def set_on_media_ready(self, callback: Callable[[], None] | None) -> None:
+        with self._lock:
+            self._on_media_ready = callback
 
     def set_auto_freecam(self, enabled: bool) -> None:
         with self._lock:
@@ -253,13 +263,29 @@ class FreecamController:
                 aspect = str(pkt.get("aspect", "16:9"))
                 saved = self._photo_capturer(aspect)
                 if saved is not None:
+                    if self._media_hub is not None:
+                        self._media_hub.register("photo", saved)
                     self._last_message = f"Foto: {saved.name}"
                 else:
                     self._last_message = "Gagal ambil foto"
             elif action == "toggle_video":
                 self._driver.send_win_alt_r()
                 self._recording = not self._recording
-                self._last_message = "Merekam video" if self._recording else "Video berhenti"
+                if self._recording:
+                    self._rec_started_at = time.time()
+                    self._last_message = "Merekam video"
+                else:
+                    self._last_message = "Video berhenti"
+                    hub = self._media_hub
+                    cb = self._on_media_ready
+                    if hub is not None:
+                        def _on_found(item) -> None:
+                            with self._lock:
+                                self._last_message = f"Video: {item.name}"
+                            if cb is not None:
+                                cb()
+
+                        hub.watch_new_video(self._rec_started_at, _on_found)
 
             return self._status_dict_locked()
 

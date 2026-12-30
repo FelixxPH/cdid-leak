@@ -8,7 +8,9 @@ import signal
 import time
 
 from . import __version__
+from .bt_server import BluetoothServer
 from .controller import FreecamController
+from .media_hub import MediaHub
 from .permissions import has_firewall_rule, install_to_local_appdata, request_firewall_permission
 from .protocol import CONTROL_PORT, DISCOVERY_PORT
 from .server import FreecamServer, get_local_ip_for
@@ -50,7 +52,16 @@ def _run_headless(server: FreecamServer, local_ip: str) -> None:
         time.sleep(0.25)
 
 
-def _run_gui(server: FreecamServer, local_ip: str, initial_fw_ok: bool) -> None:
+def _find_icon_path() -> str | None:
+    import sys
+    from pathlib import Path
+
+    base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[1]))
+    ico = base / "assets" / "cdid_freecam.ico"
+    return str(ico) if ico.is_file() else None
+
+
+def _run_gui(server: FreecamServer, local_ip: str, initial_fw_ok: bool, bt_active: bool) -> None:
     import tkinter as tk
 
     # Colors aligned strictly to DESIGN.md (Industrial Matte + Cobalt Blue).
@@ -67,9 +78,15 @@ def _run_gui(server: FreecamServer, local_ip: str, initial_fw_ok: bool) -> None:
 
     root = tk.Tk()
     root.title("CDID Freecam")
+    ico_path = _find_icon_path()
+    if ico_path:
+        try:
+            root.iconbitmap(ico_path)
+        except Exception:
+            pass
     root.configure(bg=bg)
     root.resizable(False, False)
-    root.geometry("380x246")
+    root.geometry("380x262")
 
     header = tk.Frame(root, bg=bg, padx=20, pady=14)
     header.pack(fill="x")
@@ -121,6 +138,15 @@ def _run_gui(server: FreecamServer, local_ip: str, initial_fw_ok: bool) -> None:
         bg=surface,
     )
     fw_lbl.pack(side="left")
+
+    transport_text = "Wi-Fi / USB  |  BT Aktif" if bt_active else "Wi-Fi / USB  |  BT Off"
+    tk.Label(
+        panel,
+        text=transport_text,
+        font=("Segoe UI", 8),
+        fg=text_sub,
+        bg=surface,
+    ).grid(row=3, column=0, sticky="w", pady=(6, 0))
 
     def allow_firewall() -> None:
         granted = request_firewall_permission()
@@ -253,18 +279,24 @@ def main(argv: list[str] | None = None) -> int:
 
     driver = Win32SendInputDriver()
     focus = WindowFocusChecker()
+    media_hub = MediaHub()
     controller = FreecamController(
         driver=driver,
         focus_checker=focus.check,
         auto_freecam_enabled=not args.no_auto_freecam,
         look_hold_rmb=not args.no_rmb_look,
+        media_hub=media_hub,
     )
     server = FreecamServer(
         controller=controller,
         discovery_port=args.discovery_port,
         control_port=args.control_port,
+        media_hub=media_hub,
     )
+    bt_server = BluetoothServer(controller=controller)
     server.start()
+    bt_active = bt_server.start()
+    atexit.register(bt_server.stop)
     atexit.register(server.stop)
     local_ip = get_local_ip_for()
 
@@ -273,11 +305,12 @@ def main(argv: list[str] | None = None) -> int:
             _run_headless(server, local_ip)
         else:
             try:
-                _run_gui(server, local_ip, fw_ok)
+                _run_gui(server, local_ip, fw_ok, bt_active)
             except Exception as err:
                 print(f"GUI tidak tersedia ({err}), beralih ke mode headless.")
                 _run_headless(server, local_ip)
     finally:
+        bt_server.stop()
         server.stop()
     return 0
 

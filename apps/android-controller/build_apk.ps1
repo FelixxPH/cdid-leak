@@ -80,8 +80,8 @@ $EscapedSdk = $AndroidHome -replace "\\", "\\\\"
 Set-Content -Path (Join-Path $ScriptDir "local.properties") -Value "sdk.dir=$EscapedSdk" -Encoding ASCII
 
 $KeystoreDir = Join-Path $env:LOCALAPPDATA "CDIDFreecam"
-$KeystorePath = Join-Path $KeystoreDir "release.keystore"
-$KeyAlias = "cdidfreecam"
+$KeystorePath = Join-Path $KeystoreDir "lixlabs-release.keystore"
+$KeyAlias = "lixlabs-freecam"
 $KeyPass = "cdidfreecam-local"
 
 if ($Variant -eq "release" -and -not (Test-Path $KeystorePath)) {
@@ -91,7 +91,7 @@ if ($Variant -eq "release" -and -not (Test-Path $KeystorePath)) {
         -alias $KeyAlias `
         -keyalg RSA -keysize 2048 -validity 10000 `
         -storepass $KeyPass -keypass $KeyPass `
-        -dname "CN=CDID Freecam, O=LixLabs, C=ID"
+        -dname "CN=LixLabs, OU=CDID Freecam, O=LixLabs, L=Jakarta, C=ID"
     if ($LASTEXITCODE -ne 0) {
         throw "Gagal membuat keystore rilis lokal."
     }

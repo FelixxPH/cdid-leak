@@ -1,5 +1,6 @@
 import { Download, Monitor, RefreshCw, Smartphone } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
+import lixlabsIcon from '../assets/lixlabs-icon.svg';
 
 interface ReleaseArtifact {
   filename: string;
@@ -51,12 +52,14 @@ export function FreecamPage() {
   const renderDownload = (
     kind: 'pc' | 'android',
     label: string,
-    meta: string,
+    platformMeta: string,
     actionText: string,
     item: ReleaseArtifact | undefined,
   ) => {
     const Icon = kind === 'pc' ? Monitor : Smartphone;
     const sizeText = item?.available ? formatBytes(item.sizeBytes) : '';
+    const versionText = manifest?.version ? `v${manifest.version}` : '';
+    const metaParts = [platformMeta, sizeText, versionText].filter(Boolean);
 
     return (
       <div className="fc-item">
@@ -64,10 +67,7 @@ export function FreecamPage() {
           <Icon className="fc-ico" strokeWidth={1.75} aria-hidden="true" />
           <div className="fc-item-copy">
             <h2 className="fc-item-title">{label}</h2>
-            <span className="fc-item-meta tabular">
-              {meta}
-              {sizeText ? ` · ${sizeText}` : ''}
-            </span>
+            <span className="fc-item-meta tabular">{metaParts.join(' · ')}</span>
           </div>
         </div>
 
@@ -92,25 +92,16 @@ export function FreecamPage() {
     <main id="main" className="wrap fc-main page-enter">
       <div className="fc-stage">
         <header className="fc-head">
-          <h1 className="hero-title">Freecam Controller</h1>
-          <p className="fc-sub">Kontrol kamera CDID pakai gerak HP lewat Wi-Fi lokal.</p>
+          <div className="fc-title-row">
+            <img className="fc-brand-mark" src={lixlabsIcon} alt="" width={24} height={38} aria-hidden="true" />
+            <h1 className="hero-title">Freecam Controller</h1>
+          </div>
+          <p className="fc-sub">Kontrol kamera CDID pakai gerak HP lewat Wi-Fi, USB, atau Bluetooth.</p>
         </header>
 
         <section className="fc-grid" aria-label="Unduhan">
-          {renderDownload(
-            'pc',
-            'Windows PC',
-            'cdid-freecam-pc.exe',
-            'Unduh .exe',
-            manifest?.pc,
-          )}
-          {renderDownload(
-            'android',
-            'Android',
-            'cdid-freecam-android.apk',
-            'Unduh .apk',
-            manifest?.android,
-          )}
+          {renderDownload('pc', 'Windows PC', 'Windows 64-bit', 'Unduh .exe', manifest?.pc)}
+          {renderDownload('android', 'Android', 'Android 7.0+', 'Unduh .apk', manifest?.android)}
         </section>
 
         {loadState === 'error' && (
@@ -130,7 +121,7 @@ export function FreecamPage() {
           </li>
           <li className="fc-step">
             <span className="fc-step-n tabular">2</span>
-            <span>Satu Wi-Fi</span>
+            <span>Wi-Fi / USB / BT</span>
           </li>
           <li className="fc-step">
             <span className="fc-step-n tabular">3</span>

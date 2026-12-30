@@ -1,12 +1,17 @@
 package id.lixlabs.cdidfreecam.network
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.wifi.WifiManager
 import android.os.SystemClock
 import id.lixlabs.cdidfreecam.protocol.Protocol
 import java.net.DatagramPacket
 import java.net.DatagramSocket
+import java.net.Inet4Address
 import java.net.InetAddress
+import java.net.NetworkInterface
 import java.net.SocketTimeoutException
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
@@ -14,13 +19,15 @@ import java.util.concurrent.atomic.AtomicLong
 
 data class ConnectionState(
     val connected: Boolean = false,
+    val transport: String = "Wi-Fi",
     val pcName: String = "",
     val pcIp: String = "",
     val pcPort: Int = Protocol.CONTROL_PORT,
     val latencyMs: Long = -1L,
     val robloxFocused: Boolean = false,
     val recording: Boolean = false,
-    val message: String = "Mencari PC di Wi-Fi lokal...",
+    val lastMedia: Protocol.RemoteMedia? = null,
+    val message: String = "Mencari PC...",
 )
 
 class UdpClient(
@@ -71,8 +78,10 @@ class UdpClient(
         val ctrl = DatagramSocket().apply { soTimeout = 250 }
         val disc = DatagramSocket().apply {
             broadcast = true
-            soTimeout = 400
+            soTimeout = 350
         }
+        bindSocketToWifi(ctrl)
+        bindSocketToWifi(disc)
         controlSocket = ctrl
         discoverySocket = disc
 
@@ -169,32 +178,48 @@ class UdpClient(
         val sock = discoverySocket ?: return
         val discoverPayload = Protocol.encodeDiscover()
         val buf = ByteArray(Protocol.MAX_PACKET_BYTES + 64)
+        var attempt = 0
 
         while (running.get()) {
             if (!manualPinned && targetIp == null) {
-                runCatching {
-                    val broadcast = InetAddress.getByName("255.255.255.255")
-                    sock.send(
-                        DatagramPacket(
-                            discoverPayload,
-                            discoverPayload.size,
-                            broadcast,
-                            Protocol.DISCOVERY_PORT,
-                        ),
-                    )
-                }
-                getSubnetBroadcast()?.let { subnetAddr ->
+                attempt += 1
+                val targets = linkedSetOf<InetAddress>()
+                runCatching { targets.add(InetAddress.getByName("255.255.255.255")) }
+                targets.addAll(getInterfaceBroadcasts())
+                for (addr in targets) {
                     runCatching {
                         sock.send(
                             DatagramPacket(
                                 discoverPayload,
                                 discoverPayload.size,
-                                subnetAddr,
+                                addr,
                                 Protocol.DISCOVERY_PORT,
                             ),
                         )
                     }
                 }
+
+                // Fallback unicast /24 sweep when Wi-Fi router or hotspot blocks broadcast packets.
+                if (attempt >= 2) {
+                    getLocalIpv4Prefixes().forEach { prefix ->
+                        for (host in 1..254) {
+                            if (!running.get() || manualPinned || targetIp != null) break
+                            runCatching {
+                                val target = InetAddress.getByName("$prefix.$host")
+                                sock.send(
+                                    DatagramPacket(
+                                        discoverPayload,
+                                        discoverPayload.size,
+                                        target,
+                                        Protocol.DISCOVERY_PORT,
+                                    ),
+                                )
+                            }
+                        }
+                    }
+                }
+            } else {
+                attempt = 0
             }
 
             val deadline = SystemClock.elapsedRealtime() + 1200L
@@ -209,6 +234,7 @@ class UdpClient(
                         targetPort = ack.port
                         pcName = ack.name
                         lastServerPacketAt = SystemClock.elapsedRealtime()
+                        attempt = 0
                         emit(
                             state.copy(
                                 connected = true,
@@ -250,6 +276,7 @@ class UdpClient(
                         latencyMs = rtt,
                         robloxFocused = status.robloxFocused,
                         recording = status.recording,
+                        lastMedia = status.lastMedia ?: state.lastMedia,
                         message = status.message.ifEmpty {
                             if (status.robloxFocused) "Terhubung" else "Roblox tidak fokus"
                         },
@@ -318,16 +345,69 @@ class UdpClient(
         }
     }
 
+    @Volatile
+    private var lastTransport: String = "Wi-Fi"
+
+    private fun bindSocketToWifi(socket: DatagramSocket) {
+        runCatching {
+            val cm = context.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            val pair = findLocalNetwork(cm) ?: return
+            lastTransport = pair.second
+            pair.first.bindSocket(socket)
+        }
+    }
+
     @Suppress("DEPRECATION")
-    private fun getSubnetBroadcast(): InetAddress? {
-        return runCatching {
-            val wifi = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
-            val dhcp = wifi.dhcpInfo ?: return null
-            if (dhcp.ipAddress == 0 || dhcp.netmask == 0) return null
-            val broadcast = (dhcp.ipAddress and dhcp.netmask) or dhcp.netmask.inv()
-            val quads = ByteArray(4) { i -> ((broadcast shr (i * 8)) and 0xFF).toByte() }
-            InetAddress.getByAddress(quads)
-        }.getOrNull()
+    private fun findLocalNetwork(cm: ConnectivityManager): Pair<Network, String>? {
+        val nets = cm.allNetworks
+        val eth = nets.firstOrNull { net ->
+            cm.getNetworkCapabilities(net)?.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) == true
+        }
+        if (eth != null) return Pair(eth, "USB")
+        val wifi = nets.firstOrNull { net ->
+            cm.getNetworkCapabilities(net)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+        }
+        if (wifi != null) return Pair(wifi, "Wi-Fi")
+        return null
+    }
+
+    private fun getInterfaceBroadcasts(): List<InetAddress> {
+        val out = mutableListOf<InetAddress>()
+        runCatching {
+            val interfaces = NetworkInterface.getNetworkInterfaces() ?: return@runCatching
+            while (interfaces.hasMoreElements()) {
+                val iface = interfaces.nextElement()
+                if (!iface.isUp || iface.isLoopback) continue
+                for (ia in iface.interfaceAddresses) {
+                    val bcast = ia.broadcast
+                    if (bcast is Inet4Address) {
+                        out.add(bcast)
+                    }
+                }
+            }
+        }
+        return out
+    }
+
+    private fun getLocalIpv4Prefixes(): List<String> {
+        val prefixes = linkedSetOf<String>()
+        runCatching {
+            val interfaces = NetworkInterface.getNetworkInterfaces() ?: return@runCatching
+            while (interfaces.hasMoreElements()) {
+                val iface = interfaces.nextElement()
+                if (!iface.isUp || iface.isLoopback) continue
+                for (ia in iface.interfaceAddresses) {
+                    val addr = ia.address
+                    if (addr is Inet4Address && !addr.isLoopbackAddress && addr.isSiteLocalAddress) {
+                        val parts = addr.hostAddress?.split(".") ?: continue
+                        if (parts.size == 4) {
+                            prefixes.add("${parts[0]}.${parts[1]}.${parts[2]}")
+                        }
+                    }
+                }
+            }
+        }
+        return prefixes.toList()
     }
 
     private fun acquireMulticastLock() {
@@ -348,7 +428,8 @@ class UdpClient(
     }
 
     private fun emit(next: ConnectionState) {
-        state = next
-        onState(next)
+        val tagged = next.copy(transport = lastTransport)
+        state = tagged
+        onState(tagged)
     }
 }

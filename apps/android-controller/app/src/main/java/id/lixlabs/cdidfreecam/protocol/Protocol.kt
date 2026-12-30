@@ -20,6 +20,13 @@ object Protocol {
         val robloxFocused: Boolean,
     )
 
+    data class RemoteMedia(
+        val id: String,
+        val kind: String,
+        val name: String,
+        val url: String,
+    )
+
     data class StatusPacket(
         val robloxFocused: Boolean,
         val connected: Boolean,
@@ -27,6 +34,7 @@ object Protocol {
         val recording: Boolean,
         val pingTs: Long?,
         val message: String,
+        val lastMedia: RemoteMedia?,
     )
 
     fun encodeDiscover(): ByteArray =
@@ -147,6 +155,23 @@ object Protocol {
             if (obj.optInt("v") != VERSION) return null
             if (obj.optString("type") != "status") return null
             val pingTs = if (obj.has("ping_ts")) obj.optLong("ping_ts") else null
+            val mediaObj = obj.optJSONObject("last_media")
+            val remoteMedia = if (mediaObj != null) {
+                val id = mediaObj.optString("id")
+                val url = mediaObj.optString("url")
+                if (id.isNotEmpty() && url.isNotEmpty()) {
+                    RemoteMedia(
+                        id = id,
+                        kind = mediaObj.optString("kind", "photo"),
+                        name = mediaObj.optString("name", id),
+                        url = url,
+                    )
+                } else {
+                    null
+                }
+            } else {
+                null
+            }
             StatusPacket(
                 robloxFocused = obj.optBoolean("roblox_focused", false),
                 connected = obj.optBoolean("connected", false),
@@ -154,6 +179,7 @@ object Protocol {
                 recording = obj.optBoolean("recording", false),
                 pingTs = pingTs,
                 message = obj.optString("message", ""),
+                lastMedia = remoteMedia,
             )
         } catch (_: Exception) {
             null

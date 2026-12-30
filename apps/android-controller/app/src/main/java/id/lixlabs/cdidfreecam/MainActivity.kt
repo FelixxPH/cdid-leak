@@ -2,15 +2,22 @@ package id.lixlabs.cdidfreecam
 
 import android.Manifest
 import android.content.Context
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.hardware.SensorManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.view.HapticFeedbackConstants
+import android.view.OrientationEventListener
 import android.view.View
 import android.view.WindowManager
+import android.widget.MediaController
+import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
@@ -20,8 +27,10 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import id.lixlabs.cdidfreecam.databinding.ActivityMainBinding
 import id.lixlabs.cdidfreecam.databinding.DialogManualIpBinding
+import id.lixlabs.cdidfreecam.media.MediaSyncManager
+import id.lixlabs.cdidfreecam.media.SavedMedia
 import id.lixlabs.cdidfreecam.network.ConnectionState
-import id.lixlabs.cdidfreecam.network.UdpClient
+import id.lixlabs.cdidfreecam.network.TransportManager
 import id.lixlabs.cdidfreecam.protocol.Protocol
 import id.lixlabs.cdidfreecam.sensor.GyroTracker
 import java.util.Collections
@@ -35,7 +44,8 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityMainBinding
     private lateinit var gyro: GyroTracker
-    private lateinit var udp: UdpClient
+    private lateinit var transport: TransportManager
+    private lateinit var mediaSync: MediaSyncManager
 
     private val prefs by lazy { getSharedPreferences("cdid_freecam", Context.MODE_PRIVATE) }
     private val joystickKeys = Collections.synchronizedSet(mutableSetOf<String>())
@@ -49,15 +59,24 @@ class MainActivity : AppCompatActivity() {
 
     private var zoomTickDivider = 0
     private var aspectIndex = 0
+    private var aspectManuallyChosen = false
     private var isVideoMode = false
     private var isRecording = false
     private var recStartedAtMs = 0L
+
+    private var orientationListener: OrientationEventListener? = null
+    private var pendingOrientation: Int = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+    private var pendingOrientationSinceMs: Long = 0L
+
+    private var latestMediaUri: Uri? = null
+    private var latestMediaKind: String = ""
+    private var latestMediaName: String = ""
 
     private val viewfinderTick = object : Runnable {
         override fun run() {
             binding.viewfinderView.setRollDegrees(gyro.currentRollDegrees)
             if (gyro.consumeRollReset()) {
-                udp.sendAction("reset_roll_r")
+                transport.sendAction("reset_roll_r")
             }
             if (isRecording) {
                 val sec = ((SystemClock.elapsedRealtime() - recStartedAtMs) / 1000L).coerceAtLeast(0L)
@@ -75,13 +94,35 @@ class MainActivity : AppCompatActivity() {
         enterImmersiveMode()
         requestNearbyPermissionIfNeeded()
 
+        savedInstanceState?.let { st ->
+            aspectIndex = st.getInt("aspect_idx", 0)
+            aspectManuallyChosen = st.getBoolean("aspect_manual", false)
+            isVideoMode = st.getBoolean("video_mode", false)
+            targetZoomStep = st.getFloat("zoom_step", 0f)
+            binding.viewfinderView.showGrid = st.getBoolean("show_grid", true)
+            st.getString("media_uri")?.let { latestMediaUri = Uri.parse(it) }
+            latestMediaKind = st.getString("media_kind", "")
+            latestMediaName = st.getString("media_name", "")
+        }
+
+        if (!aspectManuallyChosen) {
+            val isPortrait = resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT
+            aspectIndex = if (isPortrait) ASPECT_RATIOS.indexOf("9:16") else ASPECT_RATIOS.indexOf("16:9")
+        }
+
+        setupOrientationListener()
+
         gyro = GyroTracker(this) {
             @Suppress("DEPRECATION")
             display?.rotation ?: windowManager.defaultDisplay.rotation
         }
         gyro.enabled = true
 
-        udp = UdpClient(
+        mediaSync = MediaSyncManager(this) { saved ->
+            runOnUiThread { onMediaSaved(saved) }
+        }
+
+        transport = TransportManager(
             context = this,
             gyroDeltaProvider = { gyro.consumeDelta() },
             zoomDeltaProvider = { consumeZoomDelta() },
@@ -98,24 +139,114 @@ class MainActivity : AppCompatActivity() {
         renderAspectUi()
         renderModeUi()
         binding.btnGrid.isSelected = binding.viewfinderView.showGrid
+        if (latestMediaUri != null && latestMediaKind == "photo") {
+            binding.ivGalleryThumb.setImageURI(latestMediaUri)
+            binding.tvGalleryKind.text = "FOTO"
+            binding.tvGalleryKind.visibility = View.VISIBLE
+        } else if (latestMediaUri != null && latestMediaKind == "video") {
+            binding.tvGalleryKind.text = "VID"
+            binding.tvGalleryKind.visibility = View.VISIBLE
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putInt("aspect_idx", aspectIndex)
+        outState.putBoolean("aspect_manual", aspectManuallyChosen)
+        outState.putBoolean("video_mode", isVideoMode)
+        outState.putFloat("zoom_step", targetZoomStep)
+        outState.putBoolean("show_grid", binding.viewfinderView.showGrid)
+        outState.putString("media_uri", latestMediaUri?.toString())
+        outState.putString("media_kind", latestMediaKind)
+        outState.putString("media_name", latestMediaName)
     }
 
     override fun onResume() {
         super.onResume()
         enterImmersiveMode()
+        orientationListener?.enable()
         gyro.start()
-        udp.start()
+        transport.start()
         uiHandler.post(viewfinderTick)
     }
 
     override fun onPause() {
+        orientationListener?.disable()
         uiHandler.removeCallbacks(viewfinderTick)
+        binding.vvPreview.stopPlayback()
         binding.joystickView.reset()
         synchronized(joystickKeys) { joystickKeys.clear() }
-        udp.sendAction("release_all")
+        transport.sendAction("release_all")
         gyro.stop()
-        udp.stop()
+        transport.stop()
         super.onPause()
+    }
+
+    private fun onMediaSaved(saved: SavedMedia) {
+        latestMediaUri = saved.uri
+        latestMediaKind = saved.kind
+        latestMediaName = saved.name
+        if (saved.thumbnail != null) {
+            binding.ivGalleryThumb.setImageBitmap(saved.thumbnail)
+        } else if (saved.kind == "photo") {
+            binding.ivGalleryThumb.setImageURI(saved.uri)
+        }
+        binding.tvGalleryKind.text = if (saved.kind == "video") "VID" else "FOTO"
+        binding.tvGalleryKind.visibility = View.VISIBLE
+        val msg = if (saved.kind == "video") "Video disimpan ke Galeri" else "Foto disimpan ke Galeri"
+        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+    }
+
+    private fun openPreview() {
+        val uri = latestMediaUri ?: return
+        binding.tvPreviewName.text = latestMediaName
+        binding.previewOverlay.visibility = View.VISIBLE
+        if (latestMediaKind == "video") {
+            binding.ivPreview.visibility = View.GONE
+            binding.vvPreview.visibility = View.VISIBLE
+            binding.vvPreview.setMediaController(MediaController(this))
+            binding.vvPreview.setVideoURI(uri)
+            binding.vvPreview.start()
+        } else {
+            binding.vvPreview.stopPlayback()
+            binding.vvPreview.visibility = View.GONE
+            binding.ivPreview.visibility = View.VISIBLE
+            binding.ivPreview.setImageURI(uri)
+        }
+    }
+
+    private fun closePreview() {
+        binding.vvPreview.stopPlayback()
+        binding.previewOverlay.visibility = View.GONE
+    }
+
+    private fun setupOrientationListener() {
+        // Drive orientation from raw sensor angles so Portrait/Landscape flips even if system Auto-Rotate is off.
+        orientationListener = object : OrientationEventListener(this, SensorManager.SENSOR_DELAY_NORMAL) {
+            override fun onOrientationChanged(angle: Int) {
+                if (angle == ORIENTATION_UNKNOWN) return
+                val target = when {
+                    angle >= 330 || angle <= 30 -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                    angle in 60..120 -> ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE
+                    angle in 240..300 -> ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+                    angle in 150..210 -> ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT
+                    else -> return
+                }
+                if (target == requestedOrientation) {
+                    pendingOrientation = target
+                    return
+                }
+                val now = SystemClock.elapsedRealtime()
+                if (target != pendingOrientation) {
+                    pendingOrientation = target
+                    pendingOrientationSinceMs = now
+                    return
+                }
+                if (now - pendingOrientationSinceMs >= 350L) {
+                    requestedOrientation = target
+                }
+            }
+        }
     }
 
     private fun enterImmersiveMode() {
@@ -127,18 +258,19 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun requestNearbyPermissionIfNeeded() {
+        val needed = mutableListOf<String>()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            val granted = ContextCompat.checkSelfPermission(
-                this,
-                Manifest.permission.NEARBY_WIFI_DEVICES,
-            ) == PackageManager.PERMISSION_GRANTED
-            if (!granted) {
-                ActivityCompat.requestPermissions(
-                    this,
-                    arrayOf(Manifest.permission.NEARBY_WIFI_DEVICES),
-                    REQ_NEARBY_WIFI,
-                )
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.NEARBY_WIFI_DEVICES) != PackageManager.PERMISSION_GRANTED) {
+                needed.add(Manifest.permission.NEARBY_WIFI_DEVICES)
             }
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
+                needed.add(Manifest.permission.BLUETOOTH_CONNECT)
+            }
+        }
+        if (needed.isNotEmpty()) {
+            ActivityCompat.requestPermissions(this, needed.toTypedArray(), REQ_NEARBY_WIFI)
         }
     }
 
@@ -216,6 +348,7 @@ class MainActivity : AppCompatActivity() {
         binding.btnZoom3.setOnClickListener { setZoomTarget(STEP_3X) }
 
         binding.btnAspect.setOnClickListener {
+            aspectManuallyChosen = true
             aspectIndex = (aspectIndex + 1) % ASPECT_RATIOS.size
             renderAspectUi()
         }
@@ -245,7 +378,7 @@ class MainActivity : AppCompatActivity() {
             val aspect = ASPECT_RATIOS[aspectIndex]
             if (!isVideoMode) {
                 binding.viewfinderView.triggerShutterFlash()
-                udp.sendAction("capture_photo", aspect)
+                transport.sendAction("capture_photo", aspect)
             } else {
                 isRecording = !isRecording
                 if (isRecording) {
@@ -253,33 +386,36 @@ class MainActivity : AppCompatActivity() {
                     binding.tvRecTimer.text = "REC 00:00"
                 }
                 renderModeUi()
-                udp.sendAction("toggle_video", aspect)
+                transport.sendAction("toggle_video", aspect)
             }
         }
 
         binding.btnFreecam.setOnClickListener {
-            udp.sendAction("toggle_freecam")
+            transport.sendAction("toggle_freecam")
         }
 
         binding.btnRecenter.setOnClickListener {
             gyro.recenter()
             setZoomTarget(STEP_1X)
-            udp.sendAction("reset_roll_r")
+            transport.sendAction("reset_roll_r")
         }
 
         binding.btnManualIp.setOnClickListener { showManualIpDialog() }
+        binding.flGallery.setOnClickListener { openPreview() }
+        binding.btnClosePreview.setOnClickListener { closePreview() }
     }
 
     private fun renderState(st: ConnectionState) {
         if (st.connected) {
             val rtt = if (st.latencyMs >= 0) " · ${st.latencyMs}ms" else ""
-            binding.tvStatus.text = "${st.pcIp}$rtt"
+            binding.tvStatus.text = "${st.transport} · ${st.pcIp}$rtt"
             binding.viewStatusDot.setBackgroundResource(R.drawable.dot_ok)
             if (st.recording != isRecording) {
                 isRecording = st.recording
                 if (isRecording) recStartedAtMs = SystemClock.elapsedRealtime()
                 renderModeUi()
             }
+            st.lastMedia?.let { mediaSync.fetchIfNew(it) }
         } else {
             binding.tvStatus.text = getString(R.string.status_searching)
             binding.viewStatusDot.setBackgroundResource(R.drawable.dot_warn)
@@ -317,11 +453,11 @@ class MainActivity : AppCompatActivity() {
                         .putString("manual_ip", ip)
                         .putInt("manual_port", port)
                         .apply()
-                    udp.connectManual(ip, port)
+                    transport.connectManual(ip, port)
                 }
             }
             .setNeutralButton("Auto") { _, _ ->
-                udp.resumeAutoDiscovery()
+                transport.resumeAutoDiscovery()
             }
             .setNegativeButton("Batal", null)
             .show()

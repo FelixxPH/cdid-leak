@@ -10,6 +10,7 @@ PROTOCOL_VERSION = 1
 APP_ID = "cdid-freecam"
 DISCOVERY_PORT = 5005
 CONTROL_PORT = 5006
+MEDIA_PORT = 5007
 MAX_PACKET_BYTES = 1024
 HEARTBEAT_TIMEOUT_SEC = 1.0
 MAX_GYRO_DELTA = 120.0
@@ -198,6 +199,7 @@ def encode_status(
     ping_ts: int | None = None,
     message: str = "",
     recording: bool = False,
+    last_media: dict[str, Any] | None = None,
 ) -> bytes:
     payload: dict[str, Any] = {
         "v": PROTOCOL_VERSION,
@@ -212,4 +214,6 @@ def encode_status(
         payload["ping_ts"] = int(ping_ts)
     if message:
         payload["message"] = message[:120]
+    if last_media is not None:
+        payload["last_media"] = last_media
     return json.dumps(payload, separators=(",", ":")).encode("utf-8")
