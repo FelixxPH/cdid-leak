@@ -171,7 +171,7 @@ def simpan_state_atomik(state: dict) -> None:
     sementara.replace(STATE_FILE)
 
 
-def normalisasi_nilai_diff(v):
+def normalisasi_nilai_diff(v, is_color: bool = False):
     if v is None or isinstance(v, bool):
         return v
     if isinstance(v, int):
@@ -179,14 +179,39 @@ def normalisasi_nilai_diff(v):
     if isinstance(v, float):
         if v != v or v in (float("inf"), float("-inf")):
             return None
-        return int(v) if v.is_integer() else round(v, 4)
+        if is_color:
+            return round(round(min(1.0, max(0.0, v)) * 255) / 255, 4)
+        r = round(round(v, 4), 2)
+        return int(r) if r.is_integer() else r
     if isinstance(v, str):
         return re.sub(r"\s+", " ", v).strip()
     if isinstance(v, dict):
-        return {str(k): normalisasi_nilai_diff(v[k]) for k in sorted(v.keys(), key=str)}
+        is_rgb = set(v.keys()) == {"r", "g", "b"}
+        return {str(k): normalisasi_nilai_diff(v[k], is_color=is_rgb) for k in sorted(v.keys(), key=str)}
     if isinstance(v, list):
         return [normalisasi_nilai_diff(item) for item in v]
     return str(v)
+
+
+def nilai_sama_diff(a, b, is_color: bool = False) -> bool:
+    if a == b:
+        return True
+    if (
+        not is_color
+        and isinstance(a, (int, float))
+        and not isinstance(a, bool)
+        and isinstance(b, (int, float))
+        and not isinstance(b, bool)
+    ):
+        return abs(float(a) - float(b)) <= 0.015
+    if isinstance(a, dict) and isinstance(b, dict):
+        if set(a.keys()) != set(b.keys()):
+            return False
+        rgb = is_color or set(a.keys()) == {"r", "g", "b"}
+        return all(nilai_sama_diff(a[k], b[k], is_color=rgb) for k in a)
+    if isinstance(a, list) and isinstance(b, list):
+        return len(a) == len(b) and all(nilai_sama_diff(x, y, is_color=is_color) for x, y in zip(a, b))
+    return False
 
 
 def hash_props(norm_props: dict) -> str:
@@ -200,7 +225,7 @@ def hitung_perubahan(lama: dict, baru: dict) -> list[dict]:
     for k in semua_key:
         old_v = lama.get(k)
         new_v = baru.get(k)
-        if old_v != new_v:
+        if not nilai_sama_diff(old_v, new_v, is_color=(k == "Color")):
             perubahan.append({"field": k, "old": old_v, "new": new_v})
     return perubahan
 
@@ -229,7 +254,7 @@ def muat_dan_perbarui_state(data_mobil: dict, sekarang: int) -> tuple[dict[str, 
                 "snap": norm_snap,
                 "changes": [],
             }
-        simpan_state_atomik({"version": 1, "cars": cars_state})
+        simpan_state_atomik({"version": 3, "cars": cars_state})
         return cars_state, 0, 0, True
 
     raw_state = json.loads(STATE_FILE.read_text(encoding="utf-8"))
@@ -237,6 +262,36 @@ def muat_dan_perbarui_state(data_mobil: dict, sekarang: int) -> tuple[dict[str, 
         raise ValueError(f"format {STATE_FILE.name} rusak, harus berisi object 'cars'")
 
     cars_state = raw_state["cars"]
+    state_version = int(raw_state.get("version") or 1)
+    dimigrasi = False
+
+    if state_version < 3:
+        dimigrasi = True
+        for key, entri in cars_state.items():
+            if not isinstance(entri, dict):
+                continue
+            raw_snap = data_mobil[key] if key in data_mobil and isinstance(data_mobil[key], dict) else (
+                entri.get("snap") if isinstance(entri.get("snap"), dict) else {}
+            )
+            norm_snap = normalisasi_nilai_diff(raw_snap)
+            entri["snap"] = norm_snap
+            entri["hash"] = hash_props(norm_snap)
+
+            perubahan_baru: list[dict] = []
+            for c in entri.get("changes") or []:
+                if not isinstance(c, dict):
+                    continue
+                field = c.get("field")
+                is_col = field == "Color"
+                old_norm = normalisasi_nilai_diff(c.get("old"), is_color=is_col)
+                new_norm = normalisasi_nilai_diff(c.get("new"), is_color=is_col)
+                if not nilai_sama_diff(old_norm, new_norm, is_color=is_col):
+                    perubahan_baru.append({"field": field, "old": old_norm, "new": new_norm})
+
+            entri["changes"] = perubahan_baru
+            if entri.get("updatedAt", 0) > 0 and not perubahan_baru:
+                entri["updatedAt"] = 0
+
     jumlah_baru = 0
     jumlah_diubah = 0
     fs_diubah = fs_baru_dibuat
@@ -264,16 +319,19 @@ def muat_dan_perbarui_state(data_mobil: dict, sekarang: int) -> tuple[dict[str, 
             if entri.get("hash") != h:
                 lama_snap = entri.get("snap") if isinstance(entri.get("snap"), dict) else {}
                 perubahan = hitung_perubahan(lama_snap, norm_snap)
-                entri["updatedAt"] = sekarang
                 entri["hash"] = h
                 entri["snap"] = norm_snap
-                entri["changes"] = perubahan
-                jumlah_diubah += 1
+                if perubahan:
+                    entri["updatedAt"] = sekarang
+                    entri["changes"] = perubahan
+                    jumlah_diubah += 1
+                else:
+                    dimigrasi = True
 
     if fs_diubah:
         simpan_riwayat_atomik(first_seen)
-    if jumlah_baru or jumlah_diubah:
-        simpan_state_atomik({"version": 1, "cars": cars_state})
+    if dimigrasi or jumlah_baru or jumlah_diubah:
+        simpan_state_atomik({"version": 3, "cars": cars_state})
 
     return cars_state, jumlah_baru, jumlah_diubah, False
 

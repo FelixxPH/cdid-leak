@@ -124,14 +124,14 @@ export function getHomeUpdateNotice(params: {
 
     if (ageDays <= FRESH_DAYS) {
       const desc = upcomingSpecial
-        ? `${prefix} dalam 3 hari terakhir. Bentar lagi kemungkinan ada update untuk ${upcomingSpecial.name}.`
-        : `${prefix} dalam 3 hari terakhir. Bentar lagi kemungkinan ada update CDID.`;
+        ? `${prefix} dalam 3 hari terakhir, kemungkinan ada update untuk ${upcomingSpecial.name}.`
+        : `${prefix} dalam 3 hari terakhir, kemungkinan akan ada update CDID dalam waktu dekat.`;
       return { title: 'Info update CDID', desc };
     }
 
     const desc = upcomingSpecial
-      ? `${prefix} minggu ini. Kemungkinan ada update untuk ${upcomingSpecial.name} atau update baru rilis.`
-      : `${prefix} minggu ini. Kemungkinan CDID baru rilis update atau segera rilis update.`;
+      ? `${prefix} minggu ini, kemungkinan ada update untuk ${upcomingSpecial.name} atau update baru saja rilis.`
+      : `${prefix} minggu ini, kemungkinan CDID baru saja rilis update atau akan update dalam waktu dekat.`;
     return { title: 'Info update CDID', desc };
   }
 
@@ -145,7 +145,7 @@ export function getHomeUpdateNotice(params: {
   if (latestActivitySec > 0 && ageDays > WEEK_DAYS) {
     return {
       title: 'Info update CDID',
-      desc: 'Belum ada mobil baru lebih dari seminggu. Kemungkinan ada update rilis dalam waktu dekat.',
+      desc: 'Belum ada mobil baru lebih dari seminggu, kemungkinan akan ada update dalam waktu dekat.',
     };
   }
 
@@ -177,11 +177,11 @@ export function getCarUpdateNote(params: {
 
   if (ageDays <= FRESH_DAYS) {
     return upcomingSpecial
-      ? `${prefix} dalam 3 hari terakhir. Bentar lagi kemungkinan ada update untuk ${upcomingSpecial.name}.`
-      : `${prefix} dalam 3 hari terakhir. Bentar lagi kemungkinan ada update CDID.`;
+      ? `${prefix} dalam 3 hari terakhir, kemungkinan ada update untuk ${upcomingSpecial.name}.`
+      : `${prefix} dalam 3 hari terakhir, kemungkinan akan ada update CDID dalam waktu dekat.`;
   }
 
   return upcomingSpecial
-    ? `${prefix} minggu ini. Kemungkinan terkait update untuk ${upcomingSpecial.name}.`
-    : `${prefix} minggu ini. Kemungkinan terkait update CDID terbaru.`;
+    ? `${prefix} minggu ini, kemungkinan terkait update untuk ${upcomingSpecial.name}.`
+    : `${prefix} minggu ini, kemungkinan terkait update CDID terbaru.`;
 }

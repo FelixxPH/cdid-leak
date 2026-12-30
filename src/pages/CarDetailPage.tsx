@@ -295,7 +295,12 @@ export function CarDetailPage() {
     addedSec: car.added,
     updatedSec: car.updated,
   });
-  const recentChanges = isUpdated && detail.changes ? detail.changes : [];
+  const recentChanges =
+    isUpdated && detail.changes
+      ? detail.changes.filter(
+          (c) => formatSpecValue(c.field, c.old) !== formatSpecValue(c.field, c.new),
+        )
+      : [];
   const mediaItems: { label: string; id: string; filename: string; priority?: boolean }[] = [];
   if (car.imgId) {
     mediaItems.push({
