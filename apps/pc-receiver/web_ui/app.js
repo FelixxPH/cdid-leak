@@ -82,6 +82,7 @@
   let gyroSmooth = Number(localStorage.getItem('cdid_gyro_smooth') || '0.30');
   if (!Number.isFinite(gyroSmooth) || gyroSmooth < 0.1 || gyroSmooth > 0.6) gyroSmooth = 0.30;
   let lastRollSwitchAt = 0;
+  let lastRollReleaseAt = 0;
   let lastRollDir = null;
   let rollFlatSince = 0;
   let basePxPerRad = Number(localStorage.getItem('cdid_px_per_rad') || '360');
@@ -192,6 +193,7 @@
     virtualRollDeg = 0;
     activeRollKey = null;
     lastRollDir = null;
+    lastRollReleaseAt = 0;
     rollFlatSince = 0;
     wasTilted = false;
   }
@@ -338,7 +340,10 @@
     const nowMs = performance.now();
     // Level reset only after holding phone flat (< 8 deg) for 450ms.
     if (Math.abs(targetRollDeg) < 8.0) {
-      activeRollKey = null;
+      if (activeRollKey !== null) {
+        activeRollKey = null;
+        lastRollReleaseAt = nowMs;
+      }
       if (wasTilted) {
         if (!rollFlatSince) rollFlatSince = nowMs;
         if (nowMs - rollFlatSince >= 450) {
@@ -356,7 +361,10 @@
     rollFlatSince = 0;
     // Wide 15 deg deadzone prevents slight hand sway from triggering Z or C.
     if (Math.abs(targetRollDeg) < 15.0) {
-      activeRollKey = null;
+      if (activeRollKey !== null) {
+        activeRollKey = null;
+        lastRollReleaseAt = nowMs;
+      }
       return;
     }
 
@@ -365,13 +373,24 @@
     const desiredDir = err > 10.0 ? 'C' : (err < -10.0 ? 'Z' : null);
 
     if (desiredDir === null) {
-      activeRollKey = null;
+      if (activeRollKey !== null) {
+        activeRollKey = null;
+        lastRollReleaseAt = nowMs;
+      }
+      return;
+    }
+
+    // Prevent double-tap (which resets roll in CDID): enforce 750ms pause after any release.
+    if (activeRollKey === null && lastRollReleaseAt > 0 && (nowMs - lastRollReleaseAt) < 750) {
       return;
     }
 
     // Never flip rapidly between Z and C (600ms cooldown prevents Z-C-Z spam).
     if (lastRollDir !== null && desiredDir !== lastRollDir && (nowMs - lastRollSwitchAt) < 600) {
-      activeRollKey = null;
+      if (activeRollKey !== null) {
+        activeRollKey = null;
+        lastRollReleaseAt = nowMs;
+      }
       return;
     }
 
