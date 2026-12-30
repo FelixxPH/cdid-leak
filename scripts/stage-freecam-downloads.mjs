@@ -53,7 +53,7 @@ function loadManifest() {
   };
 }
 
-function inspectArtifact(entry, overrideUrl, label) {
+function inspectArtifact(entry, overrideUrl, label, version) {
   const filePath = path.join(DOWNLOADS_DIR, entry.filename);
   const exists = fs.existsSync(filePath) && fs.statSync(filePath).isFile();
 
@@ -68,9 +68,12 @@ function inspectArtifact(entry, overrideUrl, label) {
         `       Upload it to Cloudflare R2 or GitHub Releases and rerun with --${label}-url <https-url>.`,
       );
     }
+    const bust = `v=${encodeURIComponent(version)}&h=${sha256.slice(0, 8)}`;
+    const baseUrl = overrideUrl || `/downloads/${entry.filename}`;
+    const sep = baseUrl.includes('?') ? '&' : '?';
     return {
       ...entry,
-      url: overrideUrl || `/downloads/${entry.filename}`,
+      url: overrideUrl ? overrideUrl : `${baseUrl}${sep}${bust}`,
       available: true,
       sizeBytes,
       sha256,
@@ -98,13 +101,14 @@ function main() {
   fs.mkdirSync(DOWNLOADS_DIR, { recursive: true });
   const opts = parseArgs(process.argv.slice(2));
   const current = loadManifest();
+  const version = opts.version || current.version || '2.0.0';
 
   const next = {
-    version: opts.version || current.version || '2.0.0',
+    version,
     updatedAt: new Date().toISOString(),
     webController: true,
-    pc: inspectArtifact(current.pc, opts.pcUrl, 'pc'),
-    android: inspectArtifact(current.android, opts.androidUrl, 'android'),
+    pc: inspectArtifact(current.pc, opts.pcUrl, 'pc', version),
+    android: inspectArtifact(current.android, opts.androidUrl, 'android', version),
   };
 
   const tmpPath = `${MANIFEST_PATH}.tmp`;

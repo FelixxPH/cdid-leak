@@ -33,7 +33,7 @@ export function FreecamPage() {
   const loadManifest = useCallback(async () => {
     setLoadState('loading');
     try {
-      const res = await fetch('/downloads/release.json', { cache: 'no-store' });
+      const res = await fetch(`/downloads/release.json?t=${Date.now()}`, { cache: 'no-store' });
       if (!res.ok) throw new Error('HTTP error');
       const data = (await res.json()) as ReleaseManifest;
       if (!data?.pc) throw new Error('Invalid manifest');
@@ -50,6 +50,15 @@ export function FreecamPage() {
   }, [loadManifest]);
 
   const pc = manifest?.pc;
+  const pcHref = pc?.available
+    ? (() => {
+        if (/[?&]h=/.test(pc.url)) return pc.url;
+        const sep = pc.url.includes('?') ? '&' : '?';
+        const parts = [`v=${encodeURIComponent(manifest?.version || 'latest')}`];
+        if (pc.sha256) parts.push(`h=${pc.sha256.slice(0, 8)}`);
+        return `${pc.url}${sep}${parts.join('&')}`;
+      })()
+    : '';
   const sizeText = pc?.available ? formatBytes(pc.sizeBytes) : '';
   const versionText = manifest?.version ? `v${manifest.version}` : '';
   const pcMeta = ['Installer Custom UI · Auto-Update', sizeText, versionText].filter(Boolean).join(' · ');
@@ -79,7 +88,7 @@ export function FreecamPage() {
               {loadState === 'loading' && <span className="fc-state">Memuat...</span>}
               {loadState === 'error' && <span className="fc-state is-error">Gagal memuat</span>}
               {loadState === 'ready' && pc?.available && (
-                <a className="btn btn-primary fc-dl-btn" href={pc.url} download={pc.filename}>
+                <a className="btn btn-primary fc-dl-btn" href={pcHref} download={pc.filename}>
                   <Download className="ico-sm" strokeWidth={1.75} aria-hidden="true" />
                   <span>Unduh Installer</span>
                 </a>

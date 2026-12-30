@@ -243,10 +243,11 @@ def run_installer_ui(
     root.configure(bg=bg)
     root.resizable(False, False)
 
-    w, h = 520, 440
-    sx = (root.winfo_screenwidth() - w) // 2
-    sy = max(40, (root.winfo_screenheight() - h) // 2)
+    w, h = 580, 500
+    sx = max(0, (root.winfo_screenwidth() - w) // 2)
+    sy = max(32, (root.winfo_screenheight() - h) // 2)
     root.geometry(f"{w}x{h}+{sx}+{sy}")
+    root.minsize(540, 470)
     _apply_dark_titlebar(root)
 
     state = {
@@ -284,8 +285,7 @@ def run_installer_ui(
     tk.Frame(root, bg=border, height=1).pack(fill="x", padx=26)
 
     # Info panel
-    body = tk.Frame(root, bg=bg, padx=26, pady=18)
-    body.pack(fill="both", expand=True)
+    body = tk.Frame(root, bg=bg, padx=26, pady=16)
 
     loc_box = tk.Frame(body, bg=surface, highlightbackground=border, highlightthickness=1, padx=14, pady=10)
     loc_box.pack(fill="x")
@@ -293,10 +293,13 @@ def run_installer_ui(
     tk.Label(
         loc_box,
         text=str(get_install_dir()),
-        font=("Consolas", 9),
+        font=("Consolas", 8),
         fg=text_primary,
         bg=surface,
-    ).pack(anchor="w", pady=(2, 0))
+        anchor="w",
+        justify="left",
+        wraplength=490,
+    ).pack(fill="x", anchor="w", pady=(3, 0))
 
     desktop_var = tk.BooleanVar(value=True)
     start_var = tk.BooleanVar(value=True)
@@ -323,16 +326,18 @@ def run_installer_ui(
             cursor="hand2",
         ).pack(anchor="w", pady=2)
 
-    status_lbl = tk.Label(body, text=state["status"], font=("Segoe UI", 9, "bold"), fg=text_sub, bg=bg)
-    status_lbl.pack(anchor="w", pady=(6, 6))
+    status_lbl = tk.Label(body, text=state["status"], font=("Segoe UI", 9, "bold"), fg=text_sub, bg=bg, anchor="w")
+    status_lbl.pack(fill="x", anchor="w", pady=(6, 6))
 
-    bar_canvas = tk.Canvas(body, width=468, height=10, bg=surface, highlightthickness=1, highlightbackground=border)
+    bar_canvas = tk.Canvas(body, height=10, bg=surface, highlightthickness=1, highlightbackground=border)
     bar_canvas.pack(fill="x")
     bar_fill = bar_canvas.create_rectangle(0, 0, 0, 10, fill=cta, outline="")
 
-    # Footer actions
-    foot = tk.Frame(root, bg=bg, padx=26, pady=18)
+    # Pack footer BEFORE expanding body so buttons are never clipped at high DPI.
+    tk.Frame(root, bg=border, height=1).pack(fill="x", side="bottom")
+    foot = tk.Frame(root, bg=surface, padx=26, pady=14)
     foot.pack(fill="x", side="bottom")
+    body.pack(fill="both", expand=True)
 
     def on_progress(pct: int, msg: str) -> None:
         state["pct"] = max(0, min(100, pct))
@@ -417,9 +422,9 @@ def run_installer_ui(
         foot,
         text="Tutup",
         command=on_close,
-        bg=surface,
+        bg=raised,
         fg=text_sub,
-        activebackground=raised,
+        activebackground=border,
         activeforeground=text_primary,
         relief="flat",
         bd=0,

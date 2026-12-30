@@ -9,6 +9,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
@@ -53,9 +54,15 @@ def check_for_update(
     timeout: float = 5.0,
 ) -> UpdateInfo | None:
     """Fetch release.json and return UpdateInfo if a newer PC installer is available."""
+    sep = "&" if "?" in manifest_url else "?"
+    fetch_url = f"{manifest_url}{sep}t={int(time.time())}"
     req = urllib.request.Request(
-        manifest_url,
-        headers={"User-Agent": f"CDID-Freecam-Studio/{current_version}", "Cache-Control": "no-cache"},
+        fetch_url,
+        headers={
+            "User-Agent": f"CDID-Freecam-Studio/{current_version}",
+            "Cache-Control": "no-cache",
+            "Pragma": "no-cache",
+        },
     )
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
@@ -98,7 +105,14 @@ def download_update(
     dest = target_dir / f"cdid-freecam-setup-{info.version}.exe"
     tmp = dest.with_suffix(".exe.part")
 
-    req = urllib.request.Request(info.url, headers={"User-Agent": "CDID-Freecam-Studio-Updater"})
+    req = urllib.request.Request(
+        info.url,
+        headers={
+            "User-Agent": "CDID-Freecam-Studio-Updater",
+            "Cache-Control": "no-cache",
+            "Pragma": "no-cache",
+        },
+    )
     hasher = hashlib.sha256()
     received = 0
 
