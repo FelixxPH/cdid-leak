@@ -24,13 +24,9 @@
     <div class="menu-section">
       <div class="menu-row-head">
         <span class="menu-label">Kecepatan Joystick</span>
-        <span id="speedReadout" class="menu-value">Normal</span>
+        <span id="speedReadout" class="menu-value">1.0x</span>
       </div>
-      <div class="speed-tabs" role="group" aria-label="Preset kecepatan">
-        <button class="speed-btn" type="button" data-speed="slow">Slow</button>
-        <button class="speed-btn is-active" type="button" data-speed="normal">Normal</button>
-        <button class="speed-btn" type="button" data-speed="fast">Fast</button>
-      </div>
+      <input id="speedSlider" class="zoom-slider" type="range" min="0.2" max="2.0" step="0.1" value="1.0" aria-label="Kecepatan joystick" />
     </div>
     <div class="menu-section">
       <div class="menu-row-head">
@@ -45,6 +41,13 @@
         <span id="gyroSensReadout" class="menu-value">1.0x</span>
       </div>
       <input id="gyroSensSlider" class="zoom-slider" type="range" min="0.4" max="2.5" step="0.1" value="1.0" aria-label="Sensitivitas gyro" />
+    </div>
+    <div class="menu-section">
+      <div class="menu-row-head">
+        <span class="menu-label">Kehalusan Gyro</span>
+        <span id="gyroSmoothReadout" class="menu-value">0.30</span>
+      </div>
+      <input id="gyroSmoothSlider" class="zoom-slider" type="range" min="0.10" max="0.60" step="0.05" value="0.30" aria-label="Kehalusan gyro" />
     </div>
     <div class="menu-grid">
       <button id="btnAspect" class="chip" type="button">16:9</button>

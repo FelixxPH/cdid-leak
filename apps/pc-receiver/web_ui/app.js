@@ -18,11 +18,13 @@
   const btnMenu = document.getElementById('btnMenu');
   const menuPanel = document.getElementById('menuPanel');
   const speedReadout = document.getElementById('speedReadout');
-  const speedBtns = Array.from(document.querySelectorAll('.speed-btn'));
+  const speedSlider = document.getElementById('speedSlider');
   const joySensSlider = document.getElementById('joySensSlider');
   const joySensReadout = document.getElementById('joySensReadout');
   const gyroSensSlider = document.getElementById('gyroSensSlider');
   const gyroSensReadout = document.getElementById('gyroSensReadout');
+  const gyroSmoothSlider = document.getElementById('gyroSmoothSlider');
+  const gyroSmoothReadout = document.getElementById('gyroSmoothReadout');
   const btnAspect = document.getElementById('btnAspect');
   const btnGrid = document.getElementById('btnGrid');
   const btnFlipY = document.getElementById('btnFlipY');
@@ -71,12 +73,16 @@
 
   let gyroReady = false;
   let invertY = localStorage.getItem('cdid_invert_y') === '1';
-  let moveSpeed = localStorage.getItem('cdid_move_speed') || 'normal';
-  if (!['slow', 'normal', 'fast'].includes(moveSpeed)) moveSpeed = 'normal';
+  let joySpeed = Number(localStorage.getItem('cdid_joy_speed') || '1.0');
+  if (!Number.isFinite(joySpeed) || joySpeed < 0.2 || joySpeed > 2.0) joySpeed = 1.0;
   let joySens = Number(localStorage.getItem('cdid_joy_sens') || '75');
   if (!Number.isFinite(joySens) || joySens < 30 || joySens > 100) joySens = 75;
   let gyroSens = Number(localStorage.getItem('cdid_gyro_sens') || '1.0');
   if (!Number.isFinite(gyroSens) || gyroSens < 0.4 || gyroSens > 2.5) gyroSens = 1.0;
+  let gyroSmooth = Number(localStorage.getItem('cdid_gyro_smooth') || '0.30');
+  if (!Number.isFinite(gyroSmooth) || gyroSmooth < 0.1 || gyroSmooth > 0.6) gyroSmooth = 0.30;
+  let lastRollPulseAt = 0;
+  let rollFlatSince = 0;
   let basePxPerRad = Number(localStorage.getItem('cdid_px_per_rad') || '360');
   if (!Number.isFinite(basePxPerRad) || basePxPerRad < 140 || basePxPerRad > 900) {
     basePxPerRad = 360;
@@ -295,8 +301,8 @@
     if (calStage === 1) return;
     // Ultra-low deadzone so subtle micro-rotations register cleanly without jitter.
     const dz = 0.006;
-    filteredYaw += 0.30 * (applyDeadzone(yawRate, dz) - filteredYaw);
-    filteredPitch += 0.30 * (applyDeadzone(pitchRate, dz) - filteredPitch);
+    filteredYaw += gyroSmooth * (applyDeadzone(yawRate, dz) - filteredYaw);
+    filteredPitch += gyroSmooth * (applyDeadzone(pitchRate, dz) - filteredPitch);
     const gain = basePxPerRad * gyroSens;
     const stepDy = filteredPitch * dt * gain;
     if (measurePitch) {
@@ -320,28 +326,47 @@
     latestRollDeg = rollDeg;
     if (!cineStarted || calStage === 1 || document.hidden) return;
     if (neutralRollDeg === null) neutralRollDeg = rollDeg;
-    const rel = Math.max(-42, Math.min(42, rollDeg - neutralRollDeg));
-    targetRollDeg += 0.25 * (rel - targetRollDeg);
+    // Clamp roll gently (+-28 deg) and rate-limit Z/C pulses so CDID never resets roll to 0.
+    const rel = Math.max(-28, Math.min(28, rollDeg - neutralRollDeg));
+    targetRollDeg += 0.18 * (rel - targetRollDeg);
 
-    if (Math.abs(targetRollDeg) < 9.0) {
+    const nowMs = performance.now();
+    if (Math.abs(targetRollDeg) < 7.0) {
+      activeRollKey = null;
       if (wasTilted) {
-        wasTilted = false;
-        virtualRollDeg = 0;
-        activeRollKey = null;
-        sendAction('reset_roll_r');
+        if (!rollFlatSince) rollFlatSince = nowMs;
+        if (nowMs - rollFlatSince >= 250) {
+          wasTilted = false;
+          rollFlatSince = 0;
+          virtualRollDeg = 0;
+          sendAction('reset_roll_r');
+        }
       }
+      return;
+    }
+
+    rollFlatSince = 0;
+    if (Math.abs(targetRollDeg) < 12.0) {
+      activeRollKey = null;
       return;
     }
 
     wasTilted = true;
     const err = targetRollDeg - virtualRollDeg;
-    if (err > 3.0) {
-      activeRollKey = 'C';
-      virtualRollDeg = Math.min(targetRollDeg, virtualRollDeg + 1.2);
-    } else if (err < -3.0) {
-      activeRollKey = 'Z';
-      virtualRollDeg = Math.max(targetRollDeg, virtualRollDeg - 1.2);
-    } else {
+    if (nowMs - lastRollPulseAt >= 180) {
+      if (err > 4.0) {
+        activeRollKey = 'C';
+        virtualRollDeg = Math.min(targetRollDeg, virtualRollDeg + 2.0);
+        lastRollPulseAt = nowMs;
+      } else if (err < -4.0) {
+        activeRollKey = 'Z';
+        virtualRollDeg = Math.max(targetRollDeg, virtualRollDeg - 2.0);
+        lastRollPulseAt = nowMs;
+      } else {
+        activeRollKey = null;
+      }
+    } else if (nowMs - lastRollPulseAt >= 70) {
+      // Short pulse release avoids spamming Z/C every frame.
       activeRollKey = null;
     }
   }, { passive: true });
@@ -371,15 +396,14 @@
   }
 
   function renderSettingsUi() {
-    const labels = { slow: 'Slow', normal: 'Normal', fast: 'Fast' };
-    speedReadout.textContent = labels[moveSpeed] || 'Normal';
-    speedBtns.forEach((btn) => {
-      btn.classList.toggle('is-active', btn.dataset.speed === moveSpeed);
-    });
+    speedSlider.value = String(joySpeed);
+    speedReadout.textContent = `${joySpeed.toFixed(1)}x`;
     joySensSlider.value = String(joySens);
     joySensReadout.textContent = `${joySens}%`;
     gyroSensSlider.value = String(gyroSens);
     gyroSensReadout.textContent = `${gyroSens.toFixed(1)}x`;
+    gyroSmoothSlider.value = String(gyroSmooth);
+    gyroSmoothReadout.textContent = gyroSmooth.toFixed(2);
   }
 
   function renderModeUi() {
@@ -436,12 +460,10 @@
     setMenuOpen(menuPanel.classList.contains('is-closed'));
   });
 
-  speedBtns.forEach((btn) => {
-    btn.addEventListener('click', () => {
-      moveSpeed = btn.dataset.speed || 'normal';
-      localStorage.setItem('cdid_move_speed', moveSpeed);
-      renderSettingsUi();
-    });
+  speedSlider.addEventListener('input', () => {
+    joySpeed = Number(speedSlider.value);
+    localStorage.setItem('cdid_joy_speed', String(joySpeed));
+    speedReadout.textContent = `${joySpeed.toFixed(1)}x`;
   });
 
   joySensSlider.addEventListener('input', () => {
@@ -454,6 +476,12 @@
     gyroSens = Number(gyroSensSlider.value);
     localStorage.setItem('cdid_gyro_sens', String(gyroSens));
     gyroSensReadout.textContent = `${gyroSens.toFixed(1)}x`;
+  });
+
+  gyroSmoothSlider.addEventListener('input', () => {
+    gyroSmooth = Number(gyroSmoothSlider.value);
+    localStorage.setItem('cdid_gyro_smooth', String(gyroSmooth));
+    gyroSmoothReadout.textContent = gyroSmooth.toFixed(2);
   });
 
   // Controls
@@ -715,8 +743,12 @@
     accDx = 0;
     accDy = 0;
     seq += 1;
+    // Map continuous joystick speed slider to LSHIFT slow/normal/fast + smooth duty cycle below 0.9x.
+    const speedMode = joySpeed < 0.7 ? 'slow' : (joySpeed > 1.35 ? 'fast' : 'normal');
+    const allowJoy = joySpeed >= 0.95 || ((performance.now() % 120) < Math.max(24, (joySpeed / 0.95) * 120));
+    const activeJoy = allowJoy ? [...joyKeys] : [];
     const keys = cineStarted && calStage !== 1 && !document.hidden
-      ? Array.from(new Set(activeRollKey ? [...joyKeys, activeRollKey] : [...joyKeys]))
+      ? Array.from(new Set(activeRollKey ? [...activeJoy, activeRollKey] : activeJoy))
       : [];
     sendJson({
       v: 1,
@@ -728,7 +760,7 @@
       gyro_dy: Number(dy.toFixed(2)),
       // Keep RMB steadily held while cine mode is active so camera never flickers/snaps.
       gyro_on: cineStarted && calStage !== 1 && !document.hidden,
-      speed: moveSpeed,
+      speed: speedMode,
       look_hold_rmb: true,
       zoom_delta: zoomDelta,
     });
