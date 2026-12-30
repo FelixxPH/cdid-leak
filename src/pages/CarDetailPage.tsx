@@ -340,6 +340,9 @@ export function CarDetailPage() {
             <h1 className="car-h1">{car.name}</h1>
             {isNew && <span className="badge-new badge-inline">NEW</span>}
             {isUpdated && <span className="badge-updated badge-inline">UPDATED</span>}
+            <span className={car.unob ? 'badge-unob badge-inline' : 'badge-ob badge-inline'}>
+              {car.unob ? 'UNOBTAINABLE' : 'OBTAINABLE'}
+            </span>
           </div>
           <p className="car-id">
             {car.dealer} · update {formatWibDateTime(catalog?.meta.updatedMs ?? 0, false)}

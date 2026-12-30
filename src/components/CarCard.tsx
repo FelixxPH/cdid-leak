@@ -34,12 +34,13 @@ export function CarCard({ car, index = 0 }: CarCardProps) {
         onFocus={handlePrefetch}
       >
         <div className="card-media">
-          {(isNew || isUpdated) && (
-            <div className="badge-stack">
-              {isNew && <span className="badge-new">NEW</span>}
-              {isUpdated && <span className="badge-updated">UPDATED</span>}
-            </div>
-          )}
+          <div className="badge-stack">
+            {isNew && <span className="badge-new">NEW</span>}
+            {isUpdated && <span className="badge-updated">UPDATED</span>}
+            <span className={car.unob ? 'badge-unob' : 'badge-ob'}>
+              {car.unob ? 'UNOBTAINABLE' : 'OBTAINABLE'}
+            </span>
+          </div>
           {(!car.imgId || !loaded || failed) && (
             <span className="ph-wrap" aria-hidden="true">
               <ImageIcon size={22} strokeWidth={1.4} />
@@ -60,7 +61,7 @@ export function CarCard({ car, index = 0 }: CarCardProps) {
           )}
         </div>
         <div className="card-body">
-          <span className="dealer">{car.dealer}{car.unob && ' · Unobtainable'}</span>
+          <span className="dealer">{car.dealer}</span>
           <span className="card-name" title={car.name}>
             {car.name}
           </span>

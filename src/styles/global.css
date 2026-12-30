@@ -1253,7 +1253,9 @@ time,
 }
 
 .badge-new,
-.badge-updated {
+.badge-updated,
+.badge-ob,
+.badge-unob {
   padding: 2px 6px;
   border-radius: 3px;
   color: #ffffff;
@@ -1269,6 +1271,14 @@ time,
 
 .badge-updated {
   background: var(--badge-updated);
+}
+
+.badge-ob {
+  background: var(--badge-ob);
+}
+
+.badge-unob {
+  background: var(--badge-unob);
 }
 
 .badge-inline {

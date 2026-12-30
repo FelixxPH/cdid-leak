@@ -60,7 +60,7 @@ function getWibTodayParts(nowMs: number): { year: number; dayNum: number } {
 
 export function getNearbySpecialDate(
   nowMs = Date.now(),
-  lookaheadDays = 14,
+  lookaheadDays = 3,
   lookbehindDays = 2,
 ): { name: string; daysUntil: number } | null {
   const { year, dayNum: todayNum } = getWibTodayParts(nowMs);
@@ -111,7 +111,7 @@ export function getHomeUpdateNotice(params: {
   const hasRecent = newCount > 0 || updatedCount > 0;
   const ageDays =
     latestActivitySec > 0 ? Math.max(0, (nowMs - latestActivitySec * 1000) / DAY_MS) : Infinity;
-  const special = getNearbySpecialDate(nowMs, 14, 2);
+  const special = getNearbySpecialDate(nowMs, 3, 2);
   const upcomingSpecial = special && special.daysUntil >= 0 ? special : null;
 
   if (hasRecent) {
@@ -124,13 +124,13 @@ export function getHomeUpdateNotice(params: {
 
     if (ageDays <= FRESH_DAYS) {
       const desc = upcomingSpecial
-        ? `${prefix} dalam 3 hari terakhir. Bentar lagi kemungkinan ada update, bisa jadi saat ${upcomingSpecial.name}.`
+        ? `${prefix} dalam 3 hari terakhir. Bentar lagi kemungkinan ada update untuk ${upcomingSpecial.name}.`
         : `${prefix} dalam 3 hari terakhir. Bentar lagi kemungkinan ada update CDID.`;
       return { title: 'Info update CDID', desc };
     }
 
     const desc = upcomingSpecial
-      ? `${prefix} minggu ini. Kemungkinan update baru rilis atau segera rilis saat ${upcomingSpecial.name}.`
+      ? `${prefix} minggu ini. Kemungkinan ada update untuk ${upcomingSpecial.name} atau update baru rilis.`
       : `${prefix} minggu ini. Kemungkinan CDID baru rilis update atau segera rilis update.`;
     return { title: 'Info update CDID', desc };
   }
@@ -138,7 +138,7 @@ export function getHomeUpdateNotice(params: {
   if (upcomingSpecial) {
     return {
       title: 'Info update CDID',
-      desc: `Belum ada mobil baru minggu ini. Menjelang ${upcomingSpecial.name}, kemungkinan ada update rilis dalam waktu dekat.`,
+      desc: `Kemungkinan ada update untuk ${upcomingSpecial.name} dalam waktu dekat.`,
     };
   }
 
@@ -165,7 +165,7 @@ export function getCarUpdateNote(params: {
   const latestCarSec = Math.max(isNew ? addedSec : 0, isUpdated ? updatedSec : 0);
   const ageDays =
     latestCarSec > 0 ? Math.max(0, (nowMs - latestCarSec * 1000) / DAY_MS) : WEEK_DAYS;
-  const special = getNearbySpecialDate(nowMs, 14, 2);
+  const special = getNearbySpecialDate(nowMs, 3, 2);
   const upcomingSpecial = special && special.daysUntil >= 0 ? special : null;
 
   const prefix =
@@ -177,11 +177,11 @@ export function getCarUpdateNote(params: {
 
   if (ageDays <= FRESH_DAYS) {
     return upcomingSpecial
-      ? `${prefix} dalam 3 hari terakhir. Bentar lagi kemungkinan ada update, bisa jadi saat ${upcomingSpecial.name}.`
+      ? `${prefix} dalam 3 hari terakhir. Bentar lagi kemungkinan ada update untuk ${upcomingSpecial.name}.`
       : `${prefix} dalam 3 hari terakhir. Bentar lagi kemungkinan ada update CDID.`;
   }
 
   return upcomingSpecial
-    ? `${prefix} minggu ini. Kemungkinan terkait update terbaru atau update ${upcomingSpecial.name}.`
+    ? `${prefix} minggu ini. Kemungkinan terkait update untuk ${upcomingSpecial.name}.`
     : `${prefix} minggu ini. Kemungkinan terkait update CDID terbaru.`;
 }
