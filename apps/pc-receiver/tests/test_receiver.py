@@ -466,6 +466,32 @@ class CaptureTests(unittest.TestCase):
         self.assertEqual(lock_held_in_focus, [False])
         self.assertTrue(ctrl.snapshot().connected)
 
+    def test_calibrate_pitch_sweeps_up_down_center(self) -> None:
+        driver = FakeDriver()
+        focused = {"value": True}
+        ctrl = FreecamController(
+            driver=driver,
+            focus_checker=lambda: FocusInfo(focused["value"], "Roblox", "RobloxPlayerBeta.exe"),
+            auto_freecam_enabled=False,
+            sleep_fn=lambda _s: None,
+        )
+        addr = ("127.0.0.1", 5006)
+        st = ctrl.handle_action({"action": "calibrate_pitch"}, addr)
+        self.assertEqual(st["message"], "Kalibrasi 90° selesai")
+        self.assertEqual(driver.events[0], ("rmb_down",))
+        self.assertEqual(driver.events[-1], ("rmb_up",))
+        moves = [ev for ev in driver.events if ev[0] == "move"]
+        self.assertEqual(len(moves), 120)
+        self.assertEqual(sum(ev[2] for ev in moves[:30]), 30 * -35)
+        self.assertEqual(sum(ev[2] for ev in moves[30:90]), 60 * 35)
+        self.assertEqual(sum(ev[2] for ev in moves[90:]), 30 * -35)
+        self.assertFalse(driver.rmb_held)
+
+        driver.events.clear()
+        focused["value"] = False
+        ctrl.handle_action({"action": "calibrate_pitch"}, addr)
+        self.assertEqual(driver.events, [])
+
 
 class MediaHubTests(unittest.TestCase):
     def test_serves_registered_photo_and_rejects_traversal(self) -> None:

@@ -9,4 +9,4 @@ console.log('[freecam] Building Android controller (.apk)...');
 run('powershell -NoProfile -ExecutionPolicy Bypass -File apps/android-controller/build_apk.ps1 -Variant release');
 
 console.log('[freecam] Staging downloads manifest...');
-run('node scripts/stage-freecam-downloads.mjs --version 1.0.6');
+run('node scripts/stage-freecam-downloads.mjs --version 1.0.7');

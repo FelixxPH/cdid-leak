@@ -132,6 +132,26 @@ class FreecamController:
         self._sleep(CHORD_HOLD_SEC)
         self._driver.key_up(key)
 
+    def _run_pitch_calibration_locked(self) -> None:
+        # Sweep to the +-90 degree vertical stops and return to level center.
+        if not self._rmb_held:
+            self._driver.mouse_right_down()
+            self._rmb_held = True
+        for _ in range(30):
+            self._driver.mouse_move_relative(0, -35)
+            self._sleep(0.01)
+        self._sleep(0.12)
+        for _ in range(60):
+            self._driver.mouse_move_relative(0, 35)
+            self._sleep(0.01)
+        self._sleep(0.12)
+        for _ in range(30):
+            self._driver.mouse_move_relative(0, -35)
+            self._sleep(0.01)
+        self._driver.mouse_right_up()
+        self._rmb_held = False
+        self._last_packet_at = self._clock()
+
     def _apply_focus_locked(self, info: FocusInfo) -> bool:
         self._last_focus = info
         if not info.is_roblox:
@@ -279,6 +299,9 @@ class FreecamController:
                 self._sleep(0.18)
                 self._trigger_cine_chord_locked()
                 self._cine_active = True
+            elif action == "calibrate_pitch":
+                self._run_pitch_calibration_locked()
+                self._last_message = "Kalibrasi 90° selesai"
             elif action == "toggle_freecam":
                 self._trigger_freecam_chord_locked()
                 self._session_auto_triggered = True

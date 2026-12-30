@@ -333,6 +333,72 @@
         </LinearLayout>
     </FrameLayout>
 
+    <!-- Calibration guide card (landscape) -->
+    <LinearLayout
+        android:id="@+id/calibrationOverlay"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|center_horizontal"
+        android:layout_marginTop="52dp"
+        android:background="@drawable/btn_surface_selector"
+        android:maxWidth="440dp"
+        android:orientation="vertical"
+        android:padding="12dp"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/tvCalTitle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/cal_title"
+            android:textColor="@color/fc_accent"
+            android:textSize="12.5sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tvCalDesc"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:maxWidth="400dp"
+            android:text="@string/cal_sweep"
+            android:textColor="@color/fc_text"
+            android:textSize="12sp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:gravity="end"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/btnCalSkip"
+                style="@style/FcKeyButton"
+                android:layout_width="wrap_content"
+                android:layout_height="34dp"
+                android:minHeight="34dp"
+                android:paddingStart="12dp"
+                android:paddingEnd="12dp"
+                android:text="@string/cal_skip" />
+
+            <Button
+                android:id="@+id/btnCalNext"
+                android:layout_width="wrap_content"
+                android:layout_height="34dp"
+                android:layout_marginStart="8dp"
+                android:backgroundTint="@color/fc_cta"
+                android:minHeight="34dp"
+                android:paddingStart="14dp"
+                android:paddingEnd="14dp"
+                android:text="@string/cal_next"
+                android:textAllCaps="false"
+                android:textColor="@color/fc_text"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+    </LinearLayout>
+
     <!-- Start Cine gate overlay (shown before entering live camera) -->
     <LinearLayout
         android:id="@+id/cineGateOverlay"

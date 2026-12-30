@@ -33,8 +33,15 @@ class GyroTracker(
     var smoothingAlpha: Float = 0.22f
 
     @Volatile
+    var basePxPerRad: Float = 360f
+
+    @Volatile
     var currentRollDegrees: Float = 0f
         private set
+
+    private var measuringPitch = false
+    private var measurePitchRad = 0f
+    private var measureDyPx = 0f
 
     private val lock = Any()
     private val rotMatrix = FloatArray(9)
@@ -104,6 +111,30 @@ class GyroTracker(
             calSamples = 0
             calSumYaw = 0f
             calSumPitch = 0f
+        }
+    }
+
+    fun startPitchMeasure() {
+        synchronized(lock) {
+            measuringPitch = true
+            measurePitchRad = 0f
+            measureDyPx = 0f
+        }
+    }
+
+    fun finishPitchMeasure(): Float? {
+        synchronized(lock) {
+            measuringPitch = false
+            val rad = abs(measurePitchRad)
+            val dy = abs(measureDyPx)
+            measurePitchRad = 0f
+            measureDyPx = 0f
+            if (rad >= 0.6f && dy >= 80f) {
+                val computed = (dy / rad).coerceIn(140f, 900f)
+                basePxPerRad = computed
+                return computed
+            }
+            return null
         }
     }
 
@@ -189,9 +220,14 @@ class GyroTracker(
             filteredYaw += alpha * (adjYaw - filteredYaw)
             filteredPitch += alpha * (adjPitch - filteredPitch)
 
-            val gain = BASE_PX_PER_RAD * sensitivity.coerceIn(0.2f, 3.0f)
+            val gain = basePxPerRad * sensitivity.coerceIn(0.2f, 3.0f)
+            val stepDy = filteredPitch * dt * gain
+            if (measuringPitch) {
+                measurePitchRad += filteredPitch * dt
+                measureDyPx += stepDy
+            }
             accDx = (accDx + (filteredYaw * dt * gain)).coerceIn(-120f, 120f)
-            accDy = (accDy + (filteredPitch * dt * gain)).coerceIn(-120f, 120f)
+            accDy = (accDy + stepDy).coerceIn(-120f, 120f)
         }
     }
 
@@ -274,7 +310,6 @@ class GyroTracker(
 
     companion object {
         private const val CALIBRATION_SAMPLES = 16
-        private const val BASE_PX_PER_RAD = 360f
         private const val MAX_ROLL_DEG = 42f
         private const val FLAT_THRESHOLD_DEG = 8.0f
         private const val ROLL_DEADBAND_DEG = 2.5f

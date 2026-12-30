@@ -13,6 +13,13 @@
     <string name="btn_close">Tutup</string>
     <string name="btn_start_cine">Start Cine</string>
     <string name="cine_warning">Pastikan mode freecam / cinematic di CDID sedang MATI sebelum menekan Start Cine.</string>
+    <string name="cal_title">Kalibrasi 90°</string>
+    <string name="cal_sweep">Menyapu kamera naik &amp; turun...</string>
+    <string name="cal_up">Arahkan HP ke ATAS sampai mentok (+90°), lalu tekan Lanjut.</string>
+    <string name="cal_down">Arahkan HP ke BAWAH sampai mentok (-90°), lalu tekan Selesai.</string>
+    <string name="cal_next">Lanjut</string>
+    <string name="cal_done">Selesai</string>
+    <string name="cal_skip">Lewati</string>
     <string name="mode_photo">FOTO</string>
     <string name="mode_video">VIDEO</string>
     <string name="zoom_05">0.5x</string>

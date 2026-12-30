@@ -66,6 +66,16 @@ class MainActivity : AppCompatActivity() {
     private var isRecording = false
     private var recStartedAtMs = 0L
     private var cineStarted = false
+    // 0=none, 1=auto-sweep, 2=tilt UP (+90°), 3=tilt DOWN (-90°)
+    private var calStage = 0
+
+    private val calSweepRunnable = Runnable {
+        transport.sendAction("calibrate_pitch")
+    }
+    private val calPromptUpRunnable = Runnable {
+        calStage = 2
+        renderCalUi()
+    }
 
     private var orientationListener: OrientationEventListener? = null
     private var pendingOrientation: Int = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
@@ -121,6 +131,10 @@ class MainActivity : AppCompatActivity() {
             display?.rotation ?: windowManager.defaultDisplay.rotation
         }
         gyro.enabled = true
+        val savedPxPerRad = prefs.getFloat("cal_px_per_rad", 0f)
+        if (savedPxPerRad in 140f..900f) {
+            gyro.basePxPerRad = savedPxPerRad
+        }
 
         mediaSync = MediaSyncManager(this) { saved ->
             runOnUiThread { onMediaSaved(saved) }
@@ -135,7 +149,7 @@ class MainActivity : AppCompatActivity() {
             zoomDeltaProvider = { consumeZoomDelta() },
             keysProvider = { currentKeysSnapshot() },
             speedProvider = { "normal" },
-            gyroOnProvider = { cineStarted && gyro.enabled },
+            gyroOnProvider = { cineStarted && gyro.enabled && calStage != 1 },
             autoFreecamProvider = { false },
             lookHoldRmbProvider = { true },
             onState = { st -> runOnUiThread { renderState(st) } },
@@ -146,6 +160,7 @@ class MainActivity : AppCompatActivity() {
         renderAspectUi()
         renderModeUi()
         renderGateUi()
+        renderCalUi()
         binding.btnGrid.isSelected = binding.viewfinderView.showGrid
         if (latestMediaUri != null && latestMediaKind == "photo") {
             binding.ivGalleryThumb.setImageURI(latestMediaUri)
@@ -184,6 +199,8 @@ class MainActivity : AppCompatActivity() {
         previewStream.stop()
         orientationListener?.disable()
         uiHandler.removeCallbacks(viewfinderTick)
+        uiHandler.removeCallbacks(calSweepRunnable)
+        uiHandler.removeCallbacks(calPromptUpRunnable)
         binding.vvPreview.stopPlayback()
         binding.joystickView.reset()
         synchronized(joystickKeys) { joystickKeys.clear() }
@@ -295,6 +312,41 @@ class MainActivity : AppCompatActivity() {
 
     private fun renderGateUi() {
         binding.cineGateOverlay.visibility = if (cineStarted) View.GONE else View.VISIBLE
+    }
+
+    private fun renderCalUi() {
+        when (calStage) {
+            1 -> {
+                binding.calibrationOverlay.visibility = View.VISIBLE
+                binding.tvCalTitle.text = getString(R.string.cal_title)
+                binding.tvCalDesc.text = getString(R.string.cal_sweep)
+                binding.btnCalNext.visibility = View.GONE
+            }
+            2 -> {
+                binding.calibrationOverlay.visibility = View.VISIBLE
+                binding.tvCalTitle.text = getString(R.string.cal_title)
+                binding.tvCalDesc.text = getString(R.string.cal_up)
+                binding.btnCalNext.text = getString(R.string.cal_next)
+                binding.btnCalNext.visibility = View.VISIBLE
+            }
+            3 -> {
+                binding.calibrationOverlay.visibility = View.VISIBLE
+                binding.tvCalTitle.text = getString(R.string.cal_title)
+                binding.tvCalDesc.text = getString(R.string.cal_down)
+                binding.btnCalNext.text = getString(R.string.cal_done)
+                binding.btnCalNext.visibility = View.VISIBLE
+            }
+            else -> {
+                binding.calibrationOverlay.visibility = View.GONE
+            }
+        }
+    }
+
+    private fun cancelCalibration() {
+        uiHandler.removeCallbacks(calSweepRunnable)
+        uiHandler.removeCallbacks(calPromptUpRunnable)
+        calStage = 0
+        renderCalUi()
     }
 
     // Step wheel notches at ~30 Hz so lens preset jumps zoom smoothly instead of snapping.
@@ -413,11 +465,43 @@ class MainActivity : AppCompatActivity() {
             renderGateUi()
             previewStream.start()
             transport.sendAction("start_cine")
+            calStage = 1
+            renderCalUi()
+            uiHandler.removeCallbacks(calSweepRunnable)
+            uiHandler.removeCallbacks(calPromptUpRunnable)
+            uiHandler.postDelayed(calSweepRunnable, 400L)
+            uiHandler.postDelayed(calPromptUpRunnable, 2100L)
+        }
+
+        binding.btnCalNext.setOnClickListener {
+            when (calStage) {
+                2 -> {
+                    gyro.startPitchMeasure()
+                    calStage = 3
+                    renderCalUi()
+                }
+                3 -> {
+                    val computed = gyro.finishPitchMeasure()
+                    if (computed != null) {
+                        prefs.edit().putFloat("cal_px_per_rad", computed).apply()
+                    }
+                    calStage = 0
+                    gyro.recenter()
+                    renderCalUi()
+                    Toast.makeText(this, "Kalibrasi 90° disimpan", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+
+        binding.btnCalSkip.setOnClickListener {
+            cancelCalibration()
+            gyro.recenter()
         }
 
         binding.btnGateIp.setOnClickListener { showManualIpDialog() }
 
         binding.btnFreecam.setOnClickListener {
+            cancelCalibration()
             cineStarted = false
             previewStream.stop()
             renderGateUi()

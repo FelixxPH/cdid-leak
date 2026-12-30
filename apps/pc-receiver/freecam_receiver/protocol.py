@@ -32,6 +32,7 @@ ALLOWED_ACTIONS = frozenset(
         "start_cine",
         "reset_cine",
         "stop_cine",
+        "calibrate_pitch",
     }
 )
 ALLOWED_ASPECTS = frozenset({"16:9", "9:16", "4:3", "1:1", "21:9"})
