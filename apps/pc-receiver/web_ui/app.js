@@ -58,6 +58,9 @@
   const btnRollToggle = document.getElementById('btnRollToggle');
   const btnOrbit = document.getElementById('btnOrbit');
   const btnAutoSync = document.getElementById('btnAutoSync');
+  const btnShake = document.getElementById('btnShake');
+  const btnNoOis = document.getElementById('btnNoOis');
+  const btnCrashZoom = document.getElementById('btnCrashZoom');
   const btnSound = document.getElementById('btnSound');
   const btnFlipY = document.getElementById('btnFlipY');
   const btnCal = document.getElementById('btnCal');
@@ -134,6 +137,12 @@
   let showHorizon = readBoolParam('horizon', localStorage.getItem('cdid_horizon') !== '0');
   let rollEnabled = readBoolParam('roll', localStorage.getItem('cdid_roll_on') !== '0');
   let autoSync = readBoolParam('sync', localStorage.getItem('cdid_auto_sync') !== '0');
+  let shakeEnabled = readBoolParam('shake', false);
+  let noOisEnabled = readBoolParam('ois', false);
+  let crashZoom = false;
+  let zoomFast = false;
+  let zoomSpringPos = 0;
+  let zoomSpringVel = 0;
   let soundEnabled = readBoolParam('sound', localStorage.getItem('cdid_sound_on') !== '0');
   let cleanHud = readBoolParam('clean', false);
   const initialMenuOpen = readBoolParam('menu', false);
@@ -189,6 +198,8 @@
       setOrDel('horizon', showHorizon ? '1' : '0', showHorizon === true);
       setOrDel('roll', rollEnabled ? '1' : '0', rollEnabled === true);
       setOrDel('sync', autoSync ? '1' : '0', autoSync === true);
+      setOrDel('shake', '1', !shakeEnabled);
+      setOrDel('ois', '1', !noOisEnabled);
       setOrDel('sound', soundEnabled ? '1' : '0', soundEnabled === true);
       setOrDel('invertY', '1', !invertY);
       setOrDel('clean', '1', !cleanHud);
@@ -217,7 +228,30 @@
   let frameRect = null;
   let accDx = 0;
   let accDy = 0;
+  let glideX = 0;
+  let glideY = 0;
   let lastMotionTs = 0;
+  let lastLoopTs = performance.now();
+  let lastNoOisFlush = 0;
+  let shakeX = 0;
+  let shakeY = 0;
+  let shakeStep = 0;
+  let shakeWalking = 0;
+  let shakeNoiseX = 0;
+  let shakeNoiseY = 0;
+  let oisClock = 0;
+  let oisNextJump = 0;
+  let oisJitterX = 0;
+  let oisJitterY = 0;
+  let oisThud = 0;
+  let oisThudX = 0;
+  let oisStride = 0;
+  let upGravity = null;
+  let gotGenericMotion = false;
+  let usingOldMotion = false;
+  let stopGenericSensors = () => {};
+  const IS_APPLE = /iPhone|iPad|iPod|Macintosh/.test(navigator.userAgent || '') &&
+    ('ontouchend' in document || (typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function'));
   let calStage = 0;
   let calTimers = [];
   let measurePitch = false;
@@ -617,6 +651,11 @@
     pitchFilter.reset();
     accDx = 0;
     accDy = 0;
+    glideX = 0;
+    glideY = 0;
+    shakeX = 0;
+    shakeY = 0;
+    shakeWalking = 0;
     lastMotionTs = 0;
     neutralYawDeg = latestYawDeg;
     neutralPitchDeg = latestPitchDeg;
@@ -894,58 +933,115 @@
     return val > 0 ? m - dz : -(m - dz);
   }
 
-  window.addEventListener('devicemotion', (ev) => {
-    if (!cineStarted || document.hidden || !ev.rotationRate) return;
-    if (isClutchActive() || calStage === 1) {
-      lastMotionTs = performance.now();
-      return;
-    }
-    const now = performance.now();
-    if (!lastMotionTs) {
-      lastMotionTs = now;
-      return;
-    }
-    const dt = Math.min(0.05, Math.max(0.001, (now - lastMotionTs) / 1000));
-    lastMotionTs = now;
-
-    // Both iOS Safari (WebKit) and Android Chrome report rotationRate as alpha=X, beta=Y, gamma=Z (deg/s).
-    const degToRad = Math.PI / 180;
-    const rAlpha = (ev.rotationRate.alpha || 0) * degToRad;
-    const rBeta = (ev.rotationRate.beta || 0) * degToRad;
+  function mapAxesToCanonical(v) {
     const angle = ((screenAngle() % 360) + 360) % 360;
-    let yawRate = 0;
-    let pitchRate = 0;
-    if (angle === 0) {
-      yawRate = -rBeta;
-      pitchRate = -rAlpha;
-    } else if (angle === 180) {
-      yawRate = rBeta;
-      pitchRate = rAlpha;
-    } else if (angle === 270) {
-      yawRate = -rAlpha;
-      pitchRate = rBeta;
-    } else {
-      yawRate = rAlpha;
-      pitchRate = -rBeta;
+    if (angle === 0) return [v.y, -v.x, v.z];
+    if (angle === 180) return [-v.y, v.x, v.z];
+    if (angle === 270) return [-v.x, -v.y, v.z];
+    return [v.x, v.y, v.z];
+  }
+
+  function handleGravityMotion(gRaw, aRaw, nowMs) {
+    if (!cineStarted || document.hidden) return;
+    if (isClutchActive() || calStage === 1) {
+      lastMotionTs = nowMs;
+      return;
     }
-    if (invertY) pitchRate = -pitchRate;
+    if (!lastMotionTs) {
+      lastMotionTs = nowMs;
+      return;
+    }
+    const dt = Math.min(0.08, Math.max(0.001, (nowMs - lastMotionTs) / 1000));
+    lastMotionTs = nowMs;
+
+    const [ax, ay, az] = mapAxesToCanonical(aRaw);
+    const n = Math.hypot(ax, ay, az) || 1.0;
+    const ux = ax / n;
+    const uy = ay / n;
+    const uz = az / n;
+
+    // Gravity-projected yaw & pitch stay decoupled from phone tilt/roll (no crosstalk).
+    const [gx, gy, gz] = mapAxesToCanonical(gRaw);
+    const rawYaw = gx * ux + gy * uy + gz * uz;
+    const rn = Math.hypot(ux, uy);
+    let rawPitch = rn > 0.2 ? (gx * uy - gy * ux) / rn : 0.0;
+    if (invertY) rawPitch = -rawPitch;
 
     const profile = RIG_PROFILES[rigMode] || RIG_PROFILES.handheld;
     const smoothFactor = Math.max(0.35, Math.min(2.0, gyroSmooth / 0.30));
     const minCutoff = profile.minCutoff * smoothFactor;
     const beta = profile.beta * smoothFactor;
 
-    const fYaw = yawFilter.filter(applyDeadzone(yawRate, profile.dz), dt, minCutoff, beta);
-    const fPitch = pitchFilter.filter(applyDeadzone(pitchRate, profile.dz), dt, minCutoff, beta);
+    const fYaw = yawFilter.filter(applyDeadzone(rawYaw, profile.dz), dt, minCutoff, beta);
+    const fPitch = pitchFilter.filter(applyDeadzone(rawPitch, profile.dz), dt, minCutoff, beta);
     const gain = basePxPerRad * gyroSens;
-    const stepDy = fPitch * dt * gain;
+    const stepDy = -fPitch * dt * gain;
     if (measurePitch) {
       measureRad += fPitch * dt;
       measureDy += stepDy;
     }
-    accDx = Math.max(-120, Math.min(120, accDx + fYaw * dt * gain));
-    accDy = Math.max(-120, Math.min(120, accDy + stepDy));
-  }, { passive: true });
+    glideX -= fYaw * dt * gain;
+    glideY += stepDy;
+  }
+
+  function onLegacyDeviceMotion(ev) {
+    const r = ev.rotationRate;
+    const all = ev.accelerationIncludingGravity;
+    if (!r || r.alpha == null || !all || all.x == null) return;
+    const now = performance.now();
+    const sign = IS_APPLE ? -1 : 1;
+    const d2r = Math.PI / 180;
+    const nowA = { x: sign * (all.x || 0), y: sign * (all.y || 0), z: sign * (all.z || 0) };
+    const own = ev.acceleration;
+    if (own && own.x != null) {
+      upGravity = {
+        x: nowA.x - sign * (own.x || 0),
+        y: nowA.y - sign * (own.y || 0),
+        z: nowA.z - sign * (own.z || 0),
+      };
+    } else {
+      upGravity = upGravity || nowA;
+      upGravity.x += (nowA.x - upGravity.x) * 0.1;
+      upGravity.y += (nowA.y - upGravity.y) * 0.1;
+      upGravity.z += (nowA.z - upGravity.z) * 0.1;
+    }
+    gotGenericMotion = true;
+    handleGravityMotion({ x: (r.alpha || 0) * d2r, y: (r.beta || 0) * d2r, z: (r.gamma || 0) * d2r }, upGravity, now);
+  }
+
+  function enableLegacyMotionFallback() {
+    if (usingOldMotion || gotGenericMotion) return;
+    usingOldMotion = true;
+    try { stopGenericSensors(); } catch (_err) {}
+    window.addEventListener('devicemotion', onLegacyDeviceMotion, { passive: true });
+  }
+
+  if (!IS_APPLE && typeof window.Gyroscope === 'function' && typeof window.GravitySensor === 'function') {
+    try {
+      const gSens = new window.Gyroscope({ frequency: 60 });
+      const aSens = new window.GravitySensor({ frequency: 60 });
+      stopGenericSensors = () => {
+        gSens.onreading = null;
+        gSens.stop();
+        aSens.stop();
+      };
+      gSens.onreading = () => {
+        if (aSens.x != null) {
+          gotGenericMotion = true;
+          handleGravityMotion(gSens, aSens, performance.now());
+        }
+      };
+      gSens.onerror = enableLegacyMotionFallback;
+      aSens.onerror = enableLegacyMotionFallback;
+      gSens.start();
+      aSens.start();
+      setTimeout(enableLegacyMotionFallback, 2000);
+    } catch (_err) {
+      enableLegacyMotionFallback();
+    }
+  } else {
+    enableLegacyMotionFallback();
+  }
 
   // Gimbal-lock-free 3x3 W3C Z-X'-Y'' rotation matrix gravity vector for roll & pitch.
   window.addEventListener('deviceorientation', (ev) => {
@@ -1160,6 +1256,9 @@
       btnAutoSync.classList.toggle('is-active', autoSync);
       btnAutoSync.textContent = autoSync ? 'Sync ON' : 'Sync OFF';
     }
+    if (btnShake) btnShake.classList.toggle('is-active', shakeEnabled);
+    if (btnNoOis) btnNoOis.classList.toggle('is-active', noOisEnabled);
+    if (btnCrashZoom) btnCrashZoom.classList.toggle('is-active', crashZoom);
     btnSound.classList.toggle('is-active', soundEnabled);
     btnSound.textContent = soundEnabled ? 'Suara' : 'Bisu';
   }
@@ -1414,6 +1513,33 @@
     if (soundEnabled) ensureAudio();
     syncUrlParams();
   });
+
+  if (btnShake) {
+    btnShake.addEventListener('click', () => {
+      shakeEnabled = !shakeEnabled;
+      btnShake.classList.toggle('is-active', shakeEnabled);
+      haptic(8);
+      syncUrlParams();
+    });
+  }
+
+  if (btnNoOis) {
+    btnNoOis.addEventListener('click', () => {
+      noOisEnabled = !noOisEnabled;
+      btnNoOis.classList.toggle('is-active', noOisEnabled);
+      haptic(8);
+      syncUrlParams();
+    });
+  }
+
+  if (btnCrashZoom) {
+    btnCrashZoom.addEventListener('click', () => {
+      crashZoom = !crashZoom;
+      zoomFast = true;
+      btnCrashZoom.classList.toggle('is-active', crashZoom);
+      haptic(12);
+    });
+  }
 
   speedSlider.addEventListener('input', () => {
     joySpeed = Number(speedSlider.value);
@@ -1847,19 +1973,95 @@
   // 60Hz input loop + 1Hz ping RTT
   setInterval(() => {
     if (!ws || ws.readyState !== WebSocket.OPEN) return;
-    let zoomDelta = 0;
-    zoomDiv = (zoomDiv + 1) & 1;
-    if (zoomDiv === 0) {
-      const t = Math.round(targetZoom);
-      if (t !== sentZoom) {
-        zoomDelta = t > sentZoom ? 1 : -1;
-        sentZoom += zoomDelta;
-      }
+    const nowLoop = performance.now();
+    const dt = Math.min(0.12, Math.max(0.004, (nowLoop - lastLoopTs) / 1000));
+    lastLoopTs = nowLoop;
+
+    // Critically-damped spring zoom + Crash Zoom punch.
+    const desiredZoom = crashZoom ? Math.max(targetZoom, Math.min(targetZoom + 12, 20)) : targetZoom;
+    const zoomDur = zoomFast ? 0.10 : 0.35;
+    const w = 6 / zoomDur;
+    const zOff = zoomSpringPos - desiredZoom;
+    const zDecay = Math.exp(-w * dt);
+    const zPush = (zoomSpringVel + w * zOff) * dt;
+    zoomSpringVel = (zoomSpringVel - w * zPush) * zDecay;
+    zoomSpringPos = desiredZoom + (zOff + zPush) * zDecay;
+    if (!crashZoom && Math.abs(zoomSpringPos - targetZoom) < 0.08 && Math.round(zoomSpringPos) === sentZoom) {
+      zoomFast = false;
     }
-    let dx = accDx;
-    let dy = accDy;
+    let zoomDelta = 0;
+    const roundedZoom = Math.round(zoomSpringPos);
+    if (roundedZoom !== sentZoom) {
+      zoomDelta = Math.max(-6, Math.min(6, roundedZoom - sentZoom));
+      sentZoom += zoomDelta;
+    }
+
+    // Zero-loss glide buffer playout smoothed by gyroSmooth.
+    const tau = Math.max(0, (gyroSmooth - 0.10) * 0.14);
+    const part = tau > 0 ? 1 - Math.exp(-dt / tau) : 1.0;
+    const gmx = Math.abs(glideX) < 0.5 ? glideX : glideX * part;
+    const gmy = Math.abs(glideY) < 0.5 ? glideY : glideY * part;
+    glideX -= gmx;
+    glideY -= gmy;
+
+    let dx = accDx + gmx;
+    let dy = accDy + gmy;
     accDx = 0;
     accDy = 0;
+
+    // Offset-based handheld shake & No-OIS micro-tremor (zero long-term camera drift).
+    if (cineStarted && !document.hidden && (shakeEnabled || noOisEnabled)) {
+      const moving = joyKeys.size > 0 || cruiseActive || orbitMode !== 'off';
+      let sx = 0;
+      let sy = 0;
+      if (shakeEnabled) {
+        shakeWalking += ((moving ? 1.0 : 0.15) - shakeWalking) * Math.min(1.0, dt * 4);
+        shakeStep += dt * 2 * Math.PI * 2;
+        shakeNoiseX = 0.85 * shakeNoiseX + (Math.random() - 0.5);
+        shakeNoiseY = 0.85 * shakeNoiseY + (Math.random() - 0.5);
+        sx += 7 * shakeWalking * Math.sin(shakeStep / 2) + 2 * Math.sin(shakeStep * 0.31) + shakeNoiseX;
+        sy += 10 * shakeWalking * Math.sin(shakeStep) + 2 * Math.sin(shakeStep * 0.23) + shakeNoiseY;
+      }
+      if (noOisEnabled) {
+        oisClock += dt;
+        if (oisClock >= oisNextJump) {
+          oisNextJump = oisClock + 1 / 18;
+          oisJitterX = (oisJitterX >= 0 ? -1 : 1) * (0.5 + Math.random() * 0.5) * 3.5;
+          if (Math.random() < 0.7) {
+            oisJitterY = (oisJitterY >= 0 ? -1 : 1) * (0.5 + Math.random() * 0.5) * 3.5;
+          }
+        }
+        oisThud *= Math.exp(-12 * dt);
+        if (moving) {
+          oisStride += dt * 2;
+          if (oisStride >= 1) {
+            oisStride -= 1;
+            oisThud = 1.0;
+            oisThudX = (Math.random() * 4) - 2;
+          }
+        }
+        sx += oisJitterX + oisThudX * oisThud;
+        sy += oisJitterY + 4.5 * oisThud;
+      }
+      dx += sx - shakeX;
+      dy += sy - shakeY;
+      shakeX = sx;
+      shakeY = sy;
+    } else if (shakeX !== 0 || shakeY !== 0) {
+      dx -= shakeX;
+      dy -= shakeY;
+      shakeX = 0;
+      shakeY = 0;
+    }
+
+    if (noOisEnabled && (nowLoop - lastNoOisFlush) < 33) {
+      accDx += dx;
+      accDy += dy;
+      dx = 0;
+      dy = 0;
+    } else if (noOisEnabled) {
+      lastNoOisFlush = nowLoop;
+    }
     if (
       autoSync &&
       cineStarted &&
@@ -1888,7 +2090,6 @@
     }
     seq += 1;
 
-    const nowLoop = performance.now();
     const orbitActive = orbitMode !== 'off' && cineStarted && !isClutchActive() && calStage === 0 && !document.hidden;
     let runJoyKeys = joyKeys;
     let runJoyMag = joyMag;

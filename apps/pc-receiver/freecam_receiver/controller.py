@@ -74,6 +74,7 @@ class FreecamController:
         ui_state_detector: Callable[[], str] | None = None,
         topmost_setter: Callable[[bool], bool] | None = None,
         frame_capturer: Callable[[], tuple[int, int, bytes] | None] | None = None,
+        cursor_centerer: Callable[[], bool] | None = None,
     ) -> None:
         self._driver = driver
         self._focus_checker = focus_checker
@@ -86,6 +87,7 @@ class FreecamController:
         self._ui_state_detector = ui_state_detector
         self._topmost_setter = topmost_setter
         self._frame_capturer = frame_capturer
+        self._cursor_centerer = cursor_centerer
         self._topmost_applied = False
         self._rot_tracker = CameraRotationTracker()
         self._target_tracker = VisualTargetTracker()
@@ -399,6 +401,8 @@ class FreecamController:
             if gyro_on:
                 # Hold RMB continuously while gyro is active to prevent choppy camera release flicker.
                 if use_rmb and not self._rmb_held:
+                    if self._cursor_centerer is not None:
+                        self._cursor_centerer()
                     self._driver.mouse_right_down()
                     self._rmb_held = True
                 # Keep 1:1 wrist rotation decoupled from movement speed mode.
@@ -700,6 +704,8 @@ class FreecamController:
                     err_x, err_y, conf, active_lock = self._target_tracker.update_rgb(fw, fh, frgb)
                     if active_lock and conf >= 0.30 and (abs(err_x) > 0.018 or abs(err_y) > 0.018):
                         if self._look_hold_rmb and not self._rmb_held:
+                            if self._cursor_centerer is not None:
+                                self._cursor_centerer()
                             self._driver.mouse_right_down()
                             self._rmb_held = True
                         ix = int(max(-14.0, min(14.0, err_x * 110.0)))

@@ -89,7 +89,22 @@ def install_to_local_appdata() -> Path | None:
     install_dir = Path(local_app) / "CDIDFreecam"
     install_dir.mkdir(parents=True, exist_ok=True)
     target = install_dir / "cdid-freecam-pc.exe"
-    src = Path(os.environ.get("NUITKA_ONEFILE_BINARY") or sys.executable).resolve()
+    src = Path(sys.executable).resolve()
+    candidates: list[Path] = []
+    onefile = os.environ.get("NUITKA_ONEFILE_BINARY")
+    if onefile:
+        candidates.append(Path(onefile))
+    if sys.argv and sys.argv[0] and Path(sys.argv[0]).suffix.lower() == ".exe":
+        candidates.append(Path(sys.argv[0]))
+    candidates.append(Path(sys.executable))
+    for cand in candidates:
+        try:
+            resolved = cand.resolve()
+            if resolved.is_file():
+                src = resolved
+                break
+        except OSError:
+            continue
     if src.resolve() != target.resolve():
         shutil.copy2(src, target)
 

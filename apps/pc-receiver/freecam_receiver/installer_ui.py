@@ -34,8 +34,33 @@ def is_frozen_binary() -> bool:
     return bool(getattr(sys, "frozen", False) or "__compiled__" in globals())
 
 
+def _powershell_exe() -> str:
+    return shutil.which("powershell") or r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
+
+
 def get_current_exe_path() -> Path:
-    return Path(os.environ.get("NUITKA_ONEFILE_BINARY") or sys.executable).resolve()
+    candidates: list[Path] = []
+    onefile = os.environ.get("NUITKA_ONEFILE_BINARY")
+    if onefile:
+        candidates.append(Path(onefile))
+    if sys.argv and sys.argv[0]:
+        arg0 = Path(sys.argv[0])
+        if arg0.suffix.lower() == ".exe":
+            candidates.append(arg0)
+        compiled = globals().get("__compiled__")
+        containing = getattr(compiled, "containing_dir", None) if compiled is not None else None
+        if containing:
+            candidates.append(Path(containing) / arg0.name)
+    candidates.append(Path(sys.executable))
+
+    for cand in candidates:
+        try:
+            resolved = cand.resolve()
+            if resolved.is_file():
+                return resolved
+        except OSError:
+            continue
+    return Path(sys.executable).resolve()
 
 
 def is_installed_location() -> bool:
@@ -88,7 +113,7 @@ def _create_shortcut(lnk_path: Path, target: Path, work_dir: Path, icon_path: Pa
         f"{icon_line}$sc.Save()"
     )
     subprocess.run(
-        ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps_cmd],
+        [_powershell_exe(), "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps_cmd],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         creationflags=CREATE_NO_WINDOW if sys.platform == "win32" else 0,
@@ -128,7 +153,7 @@ def _stop_running_installed_exe(wait_pid: int | None = None) -> None:
             "if ($p) { $p.WaitForExit(4000) | Out-Null }"
         )
         subprocess.run(
-            ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps_wait],
+            [_powershell_exe(), "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps_wait],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             creationflags=CREATE_NO_WINDOW,
@@ -140,7 +165,7 @@ def _stop_running_installed_exe(wait_pid: int | None = None) -> None:
         f"Where-Object {{ $_.Id -ne {my_pid} }} | Stop-Process -Force -ErrorAction SilentlyContinue"
     )
     subprocess.run(
-        ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps_kill],
+        [_powershell_exe(), "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps_kill],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         creationflags=CREATE_NO_WINDOW,

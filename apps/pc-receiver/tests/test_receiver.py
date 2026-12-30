@@ -1466,6 +1466,41 @@ class V2StudioTests(unittest.TestCase):
             self.assertIn("cdid-freecam-linux/freecam_receiver/_core.bin", names)
             self.assertNotIn("cdid-freecam-linux/freecam_receiver/controller.py", names)
 
+    def test_cursor_centered_before_rmb_hold(self) -> None:
+        driver = FakeDriver()
+        events: list[str] = []
+
+        orig_rmb_down = driver.mouse_right_down
+
+        def _tracked_rmb_down() -> None:
+            events.append("rmb_down")
+            orig_rmb_down()
+
+        driver.mouse_right_down = _tracked_rmb_down  # type: ignore[method-assign]
+        ctrl = FreecamController(
+            driver=driver,
+            focus_checker=lambda: FocusInfo(True, "Roblox", "RobloxPlayerBeta.exe"),
+            auto_freecam_enabled=False,
+            sleep_fn=lambda _s: None,
+            cursor_centerer=lambda: (events.append("center") or True),
+        )
+        addr = ("127.0.0.1", 5006)
+        ctrl.handle_input(
+            {
+                "seq": 1,
+                "ts": 1,
+                "keys": frozenset(),
+                "gyro_dx": 1.0,
+                "gyro_dy": 0.0,
+                "gyro_on": True,
+                "speed": "normal",
+                "look_hold_rmb": True,
+                "zoom_delta": 0,
+            },
+            addr,
+        )
+        self.assertEqual(events, ["center", "rmb_down"])
+
 
 if __name__ == "__main__":
     unittest.main()

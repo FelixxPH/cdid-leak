@@ -213,6 +213,28 @@ def set_roblox_topmost(enabled: bool) -> bool:
     return bool(user32.SetWindowPos(hwnd, insert_after, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE))
 
 
+def center_cursor_in_roblox() -> bool:
+    """Move the cursor to the center of the foreground Roblox client area before holding RMB."""
+    if sys.platform != "win32":
+        return False
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    hwnd = user32.GetForegroundWindow()
+    if not hwnd:
+        return False
+    rect = wintypes.RECT()
+    origin = wintypes.POINT(0, 0)
+    if not user32.GetClientRect(hwnd, ctypes.byref(rect)):
+        return False
+    if rect.right < 10 or rect.bottom < 10:
+        return False
+    if not user32.ClientToScreen(hwnd, ctypes.byref(origin)):
+        return False
+    return bool(user32.SetCursorPos(origin.x + rect.right // 2, origin.y + rect.bottom // 2))
+
+
 class WindowFocusChecker:
     def __init__(self) -> None:
         self._is_windows = sys.platform == "win32"

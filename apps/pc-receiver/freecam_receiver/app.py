@@ -28,7 +28,7 @@ from .server import FreecamServer, get_local_ip_for
 from .updater import UpdateInfo, check_for_update, download_update, launch_installer_update
 from .web_server import WEB_HTTP_PORT, WEB_HTTPS_PORT, WebControllerServer
 from .win32_input import create_input_driver
-from .window_focus import WindowFocusChecker, set_roblox_topmost
+from .window_focus import WindowFocusChecker, center_cursor_in_roblox, set_roblox_topmost
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -597,6 +597,7 @@ def main(argv: list[str] | None = None) -> int:
         access_code=access_code,
         ui_state_detector=capture_roblox_ui_state,
         topmost_setter=set_roblox_topmost,
+        cursor_centerer=center_cursor_in_roblox,
         frame_capturer=lambda: capture_roblox_rgb(128),
     )
     server = FreecamServer(
