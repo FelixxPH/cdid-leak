@@ -17,6 +17,12 @@
   const btnStartCine = document.getElementById('btnStartCine');
   const btnMenu = document.getElementById('btnMenu');
   const menuPanel = document.getElementById('menuPanel');
+  const speedReadout = document.getElementById('speedReadout');
+  const speedBtns = Array.from(document.querySelectorAll('.speed-btn'));
+  const joySensSlider = document.getElementById('joySensSlider');
+  const joySensReadout = document.getElementById('joySensReadout');
+  const gyroSensSlider = document.getElementById('gyroSensSlider');
+  const gyroSensReadout = document.getElementById('gyroSensReadout');
   const btnAspect = document.getElementById('btnAspect');
   const btnGrid = document.getElementById('btnGrid');
   const btnFlipY = document.getElementById('btnFlipY');
@@ -65,10 +71,17 @@
 
   let gyroReady = false;
   let invertY = localStorage.getItem('cdid_invert_y') === '1';
+  let moveSpeed = localStorage.getItem('cdid_move_speed') || 'normal';
+  if (!['slow', 'normal', 'fast'].includes(moveSpeed)) moveSpeed = 'normal';
+  let joySens = Number(localStorage.getItem('cdid_joy_sens') || '75');
+  if (!Number.isFinite(joySens) || joySens < 30 || joySens > 100) joySens = 75;
+  let gyroSens = Number(localStorage.getItem('cdid_gyro_sens') || '1.0');
+  if (!Number.isFinite(gyroSens) || gyroSens < 0.4 || gyroSens > 2.5) gyroSens = 1.0;
   let basePxPerRad = Number(localStorage.getItem('cdid_px_per_rad') || '360');
   if (!Number.isFinite(basePxPerRad) || basePxPerRad < 140 || basePxPerRad > 900) {
     basePxPerRad = 360;
   }
+  let frameRect = null;
   let filteredYaw = 0;
   let filteredPitch = 0;
   let accDx = 0;
@@ -280,15 +293,17 @@
     if (invertY) pitchRate = -pitchRate;
 
     if (calStage === 1) return;
-    const dz = 0.025;
-    filteredYaw += 0.22 * (applyDeadzone(yawRate, dz) - filteredYaw);
-    filteredPitch += 0.22 * (applyDeadzone(pitchRate, dz) - filteredPitch);
-    const stepDy = filteredPitch * dt * basePxPerRad;
+    // Ultra-low deadzone so subtle micro-rotations register cleanly without jitter.
+    const dz = 0.006;
+    filteredYaw += 0.30 * (applyDeadzone(yawRate, dz) - filteredYaw);
+    filteredPitch += 0.30 * (applyDeadzone(pitchRate, dz) - filteredPitch);
+    const gain = basePxPerRad * gyroSens;
+    const stepDy = filteredPitch * dt * gain;
     if (measurePitch) {
       measureRad += filteredPitch * dt;
       measureDy += stepDy;
     }
-    accDx = Math.max(-120, Math.min(120, accDx + filteredYaw * dt * basePxPerRad));
+    accDx = Math.max(-120, Math.min(120, accDx + filteredYaw * dt * gain));
     accDy = Math.max(-120, Math.min(120, accDy + stepDy));
   }, { passive: true });
 
@@ -349,9 +364,22 @@
   }
 
   function setMenuOpen(open) {
-    menuPanel.classList.toggle('hidden', !open);
+    menuPanel.classList.toggle('is-closed', !open);
     btnMenu.setAttribute('aria-expanded', open ? 'true' : 'false');
     btnMenu.classList.toggle('is-active', open);
+    menuPanel.setAttribute('aria-hidden', open ? 'false' : 'true');
+  }
+
+  function renderSettingsUi() {
+    const labels = { slow: 'Slow', normal: 'Normal', fast: 'Fast' };
+    speedReadout.textContent = labels[moveSpeed] || 'Normal';
+    speedBtns.forEach((btn) => {
+      btn.classList.toggle('is-active', btn.dataset.speed === moveSpeed);
+    });
+    joySensSlider.value = String(joySens);
+    joySensReadout.textContent = `${joySens}%`;
+    gyroSensSlider.value = String(gyroSens);
+    gyroSensReadout.textContent = `${gyroSens.toFixed(1)}x`;
   }
 
   function renderModeUi() {
@@ -405,7 +433,27 @@
   }
 
   btnMenu.addEventListener('click', () => {
-    setMenuOpen(menuPanel.classList.contains('hidden'));
+    setMenuOpen(menuPanel.classList.contains('is-closed'));
+  });
+
+  speedBtns.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      moveSpeed = btn.dataset.speed || 'normal';
+      localStorage.setItem('cdid_move_speed', moveSpeed);
+      renderSettingsUi();
+    });
+  });
+
+  joySensSlider.addEventListener('input', () => {
+    joySens = Number(joySensSlider.value);
+    localStorage.setItem('cdid_joy_sens', String(joySens));
+    joySensReadout.textContent = `${joySens}%`;
+  });
+
+  gyroSensSlider.addEventListener('input', () => {
+    gyroSens = Number(gyroSensSlider.value);
+    localStorage.setItem('cdid_gyro_sens', String(gyroSens));
+    gyroSensReadout.textContent = `${gyroSens.toFixed(1)}x`;
   });
 
   // Controls
@@ -413,7 +461,7 @@
     await requestMotionPermission();
     cineStarted = true;
     resetMotionState();
-    gateOverlay.classList.add('hidden');
+    gateOverlay.classList.add('is-hidden');
     targetZoom = 0;
     renderZoomUi();
     sendAction('start_cine');
@@ -473,7 +521,7 @@
     calStage = 0;
     renderCalUi();
     cineStarted = false;
-    gateOverlay.classList.remove('hidden');
+    gateOverlay.classList.remove('is-hidden');
     sendAction('stop_cine');
   });
 
@@ -580,7 +628,9 @@
     }
     joyKnob.style.transform = `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px)`;
     const keys = new Set();
-    const th = maxR * 0.28;
+    // Higher sensitivity lowers deadzone threshold so small thumb nudges respond immediately.
+    const thRatio = 0.42 - ((joySens - 30) / 70) * 0.30;
+    const th = maxR * thRatio;
     if (dy < -th) keys.add('W');
     if (dy > th) keys.add('S');
     if (dx < -th) keys.add('A');
@@ -590,12 +640,14 @@
 
   function resetJoystick() {
     joyPid = null;
+    joystick.classList.remove('is-dragging');
     joyKnob.style.transform = 'translate(0px, 0px)';
     joyKeys = new Set();
   }
 
   joystick.addEventListener('pointerdown', (e) => {
     joyPid = e.pointerId;
+    joystick.classList.add('is-dragging');
     joystick.setPointerCapture(e.pointerId);
     updateJoystick(e.clientX, e.clientY);
   });
@@ -676,7 +728,7 @@
       gyro_dy: Number(dy.toFixed(2)),
       // Keep RMB steadily held while cine mode is active so camera never flickers/snaps.
       gyro_on: cineStarted && calStage !== 1 && !document.hidden,
-      speed: 'normal',
+      speed: moveSpeed,
       look_hold_rmb: true,
       zoom_delta: zoomDelta,
     });
@@ -729,14 +781,27 @@
     ctx.fillRect(0, 0, w, h);
 
     const ratio = parseAspect(ASPECTS[aspectIdx]);
-    let fw = w;
-    let fh = fw / ratio;
-    if (fh > h) {
-      fh = h;
-      fw = fh * ratio;
+    let tfw = w;
+    let tfh = tfw / ratio;
+    if (tfh > h) {
+      tfh = h;
+      tfw = tfh * ratio;
     }
-    const fx = (w - fw) / 2;
-    const fy = (h - fh) / 2;
+    const tfx = (w - tfw) / 2;
+    const tfy = (h - tfh) / 2;
+    if (!frameRect) {
+      frameRect = { x: tfx, y: tfy, w: tfw, h: tfh };
+    } else {
+      const k = 0.2;
+      frameRect.x += (tfx - frameRect.x) * k;
+      frameRect.y += (tfy - frameRect.y) * k;
+      frameRect.w += (tfw - frameRect.w) * k;
+      frameRect.h += (tfh - frameRect.h) * k;
+    }
+    const fx = frameRect.x;
+    const fy = frameRect.y;
+    const fw = frameRect.w;
+    const fh = frameRect.h;
 
     if (previewImgBmp && previewImgBmp.naturalWidth > 0) {
       const iw = previewImgBmp.naturalWidth;
@@ -803,6 +868,7 @@
   }
 
   btnAspect.textContent = ASPECTS[aspectIdx];
+  renderSettingsUi();
   renderZoomUi();
   renderModeUi();
   checkServerInfo();
