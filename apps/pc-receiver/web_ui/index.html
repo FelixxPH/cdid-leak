@@ -32,18 +32,6 @@
   <aside id="menuPanel" class="menu-panel is-closed" aria-label="Menu kamera" aria-hidden="true">
     <div class="menu-section">
       <div class="menu-row-head">
-        <span class="menu-label">Stabilisasi</span>
-        <span id="rigReadout" class="menu-value">Handheld</span>
-      </div>
-      <div class="rig-tabs" role="group" aria-label="Pilih profil kamera">
-        <button class="speed-btn is-active" type="button" data-rig="handheld">Handheld</button>
-        <button class="speed-btn" type="button" data-rig="gimbal">Gimbal</button>
-        <button class="speed-btn" type="button" data-rig="tripod">Tripod</button>
-      </div>
-    </div>
-
-    <div class="menu-section">
-      <div class="menu-row-head">
         <span class="menu-label">Zoom</span>
         <span id="zoomMenuReadout" class="menu-value">1.0x</span>
       </div>
@@ -52,22 +40,19 @@
 
     <div class="menu-grid">
       <button id="btnAspect" class="chip" type="button">16:9</button>
+      <button id="btnGrid" class="chip is-active" type="button">Grid 3×3</button>
       <button id="btnLevel" class="chip" type="button">Level 0°</button>
-      <button id="btnCal" class="chip" type="button">Kalibrasi</button>
-      <button id="btnGrid" class="chip is-active" type="button">Grid</button>
-      <button id="btnHorizon" class="chip is-active" type="button">Horizon</button>
-      <button id="btnCleanHud" class="chip" type="button" aria-pressed="false">Bersih</button>
       <button id="btnRollToggle" class="chip is-active" type="button">Roll ON</button>
       <button id="btnOrbit" class="chip" type="button">Orbit OFF</button>
-      <button id="btnAutoSync" class="chip is-active" type="button">Sync ON</button>
-      <button id="btnShake" class="chip" type="button">Shake</button>
-      <button id="btnNoOis" class="chip" type="button">No OIS</button>
-      <button id="btnCrashZoom" class="chip" type="button">Crash</button>
-      <button id="btnSound" class="chip is-active" type="button">Suara</button>
+      <button id="btnAutoSync" class="chip" type="button">Sync OFF</button>
+      <button id="btnHandheld" class="chip" type="button">Handheld</button>
       <button id="btnFlipY" class="chip" type="button">Invert Y</button>
+      <button id="btnSound" class="chip is-active" type="button">Suara</button>
+      <button id="btnCal" class="chip" type="button">Kalibrasi</button>
+      <button id="btnCleanHud" class="chip" type="button" aria-pressed="false">Bersih</button>
       <button id="btnFull" class="chip" type="button">Full</button>
       <button id="btnReset" class="chip" type="button">Reset</button>
-      <button id="btnStop" class="chip chip-danger menu-span-2" type="button">Stop Cine</button>
+      <button id="btnStop" class="chip chip-danger menu-span-2-col" type="button">Stop Cine</button>
     </div>
 
     <details class="menu-details">
@@ -159,7 +144,7 @@
         <button id="btnShutter" class="shutter-btn" type="button" aria-label="Ambil foto atau rekam video"></button>
       </div>
 
-      <button id="btnRigMode" class="chip rig-quick-btn" type="button" aria-label="Ganti profil stabilisasi">Handheld</button>
+      <button id="btnLevelQuick" class="chip rig-quick-btn" type="button" aria-label="Luruskan roll ke 0 derajat">Level 0°</button>
     </div>
   </div>
 

@@ -467,6 +467,10 @@ body.is-clean-hud .menu-panel {
   grid-column: 1 / -1;
 }
 
+.menu-span-2-col {
+  grid-column: span 2;
+}
+
 .menu-details {
   border-top: 1px solid rgba(42, 46, 53, 0.85);
   padding-top: 8px;

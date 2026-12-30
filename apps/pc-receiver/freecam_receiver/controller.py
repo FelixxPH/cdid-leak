@@ -442,6 +442,12 @@ class FreecamController:
             focus_roblox_window()
             self._sleep(0.18)
         info = self._focus_checker() if action != "release_all" else None
+        if action == "stop_cine" and self._cine_active and self._ui_state_detector is not None and (info is None or not info.is_roblox):
+            from .window_focus import focus_roblox_window
+
+            focus_roblox_window()
+            self._sleep(0.12)
+            info = self._focus_checker()
         with self._lock:
             now = self._clock()
             self._connected = True
@@ -454,17 +460,24 @@ class FreecamController:
 
             if action == "stop_cine":
                 self._release_all_locked("Cine dihentikan")
-                self._set_topmost_locked(False)
                 self._target_tracker.unlock()
                 self._pending_lock_pos = None
-                if self._cine_active and info is not None and info.is_roblox:
-                    should_toggle = True
+                if info is not None and info.is_roblox:
                     if self._ui_state_detector is not None:
-                        st_now = self._ui_state_detector()
-                        self._ui_state = st_now
-                        should_toggle = st_now != "freecam_off"
-                    if should_toggle:
+                        for _attempt in range(3):
+                            st_now = self._ui_state_detector()
+                            self._ui_state = st_now
+                            if st_now == "freecam_off":
+                                break
+                            if st_now == "menu_open":
+                                self._tap_key_locked("ESC")
+                                self._sleep(0.18)
+                                continue
+                            self._trigger_cine_chord_locked()
+                            self._sleep(0.24)
+                    elif self._cine_active:
                         self._trigger_cine_chord_locked()
+                self._set_topmost_locked(False)
                 self._cine_active = False
                 self._ui_state = "freecam_off"
                 return self._status_dict_locked()

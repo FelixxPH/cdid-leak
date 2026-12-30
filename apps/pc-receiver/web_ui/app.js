@@ -2,12 +2,9 @@
   'use strict';
 
   const ASPECTS = ['16:9', '9:16', '4:3', '1:1', '21:9'];
-  const RIG_PROFILES = {
-    handheld: { minCutoff: 2.4, beta: 0.42, dz: 0.004, label: 'Handheld' },
-    gimbal: { minCutoff: 0.75, beta: 0.14, dz: 0.007, label: 'Gimbal' },
-    tripod: { minCutoff: 0.40, beta: 0.05, dz: 0.014, label: 'Tripod' },
-  };
-  const RIG_ORDER = ['handheld', 'gimbal', 'tripod'];
+  const BASE_MIN_CUTOFF = 1.6;
+  const BASE_BETA = 0.28;
+  const BASE_DZ = 0.010;
   const clientId = 'web-' + Math.random().toString(36).slice(2, 10);
 
   const canvas = document.getElementById('viewfinder');
@@ -29,7 +26,7 @@
   const busyNotice = document.getElementById('busyNotice');
   const btnRetrySession = document.getElementById('btnRetrySession');
   const btnStartCine = document.getElementById('btnStartCine');
-  const btnRigMode = document.getElementById('btnRigMode');
+  const btnLevelQuick = document.getElementById('btnLevelQuick');
   const btnTrackLock = document.getElementById('btnTrackLock');
   const btnCruise = document.getElementById('btnCruise');
   const btnClutch = document.getElementById('btnClutch');
@@ -37,8 +34,6 @@
   const cleanRestoreBtn = document.getElementById('cleanRestoreBtn');
   const btnMenu = document.getElementById('btnMenu');
   const menuPanel = document.getElementById('menuPanel');
-  const rigReadout = document.getElementById('rigReadout');
-  const rigBtns = Array.from(document.querySelectorAll('.rig-tabs .speed-btn'));
   const speedReadout = document.getElementById('speedReadout');
   const speedSlider = document.getElementById('speedSlider');
   const joySensSlider = document.getElementById('joySensSlider');
@@ -53,14 +48,11 @@
   const gyroSmoothReadout = document.getElementById('gyroSmoothReadout');
   const btnAspect = document.getElementById('btnAspect');
   const btnGrid = document.getElementById('btnGrid');
-  const btnHorizon = document.getElementById('btnHorizon');
   const btnLevel = document.getElementById('btnLevel');
   const btnRollToggle = document.getElementById('btnRollToggle');
   const btnOrbit = document.getElementById('btnOrbit');
   const btnAutoSync = document.getElementById('btnAutoSync');
-  const btnShake = document.getElementById('btnShake');
-  const btnNoOis = document.getElementById('btnNoOis');
-  const btnCrashZoom = document.getElementById('btnCrashZoom');
+  const btnHandheld = document.getElementById('btnHandheld');
   const btnSound = document.getElementById('btnSound');
   const btnFlipY = document.getElementById('btnFlipY');
   const btnCal = document.getElementById('btnCal');
@@ -134,13 +126,9 @@
   const rawOrbitParam = (urlParams.get('orbit') || '').toLowerCase();
   let orbitMode = (rawOrbitParam === 'left' || rawOrbitParam === 'right') ? rawOrbitParam : 'off';
 
-  let showHorizon = readBoolParam('horizon', localStorage.getItem('cdid_horizon') !== '0');
   let rollEnabled = readBoolParam('roll', localStorage.getItem('cdid_roll_on') !== '0');
-  let autoSync = readBoolParam('sync', localStorage.getItem('cdid_auto_sync') !== '0');
-  let shakeEnabled = readBoolParam('shake', false);
-  let noOisEnabled = readBoolParam('ois', false);
-  let crashZoom = false;
-  let zoomFast = false;
+  let autoSync = readBoolParam('sync', false);
+  let handheldSway = readBoolParam('handheld', false);
   let zoomSpringPos = 0;
   let zoomSpringVel = 0;
   let soundEnabled = readBoolParam('sound', localStorage.getItem('cdid_sound_on') !== '0');
@@ -160,9 +148,6 @@
 
   let gyroReady = false;
   let invertY = readBoolParam('invertY', localStorage.getItem('cdid_invert_y') === '1');
-  const rigParam = (urlParams.get('rig') || '').toLowerCase();
-  let rigMode = RIG_PROFILES[rigParam] ? rigParam : (localStorage.getItem('cdid_rig_mode') || 'handheld');
-  if (!RIG_PROFILES[rigMode]) rigMode = 'handheld';
   let joySpeed = readNumParam('joySpeed', Number(localStorage.getItem('cdid_joy_speed') || '1.0'), 0.2, 2.0);
   if (!Number.isFinite(joySpeed) || joySpeed < 0.2 || joySpeed > 2.0) joySpeed = 1.0;
   let joySens = readNumParam('joySens', Number(localStorage.getItem('cdid_joy_sens') || '75'), 30, 100);
@@ -189,17 +174,14 @@
         else url.searchParams.set(k, v);
       };
       setOrDel('mode', 'video', !isVideoMode);
-      setOrDel('rig', rigMode, rigMode === 'handheld');
       setOrDel('aspect', ASPECTS[aspectIdx], !userPickedAspect);
       const zoomRounded = Math.round(targetZoom * 2) / 2;
       setOrDel('zoom', String(zoomRounded), zoomRounded === 0);
       setOrDel('grid', gridMode, gridMode === '3x3');
       setOrDel('orbit', orbitMode, orbitMode === 'off');
-      setOrDel('horizon', showHorizon ? '1' : '0', showHorizon === true);
       setOrDel('roll', rollEnabled ? '1' : '0', rollEnabled === true);
-      setOrDel('sync', autoSync ? '1' : '0', autoSync === true);
-      setOrDel('shake', '1', !shakeEnabled);
-      setOrDel('ois', '1', !noOisEnabled);
+      setOrDel('sync', '1', !autoSync);
+      setOrDel('handheld', '1', !handheldSway);
       setOrDel('sound', soundEnabled ? '1' : '0', soundEnabled === true);
       setOrDel('invertY', '1', !invertY);
       setOrDel('clean', '1', !cleanHud);
@@ -232,20 +214,9 @@
   let glideY = 0;
   let lastMotionTs = 0;
   let lastLoopTs = performance.now();
-  let lastNoOisFlush = 0;
-  let shakeX = 0;
-  let shakeY = 0;
-  let shakeStep = 0;
-  let shakeWalking = 0;
-  let shakeNoiseX = 0;
-  let shakeNoiseY = 0;
-  let oisClock = 0;
-  let oisNextJump = 0;
-  let oisJitterX = 0;
-  let oisJitterY = 0;
-  let oisThud = 0;
-  let oisThudX = 0;
-  let oisStride = 0;
+  let swayX = 0;
+  let swayY = 0;
+  let swayT = 0;
   let upGravity = null;
   let gotGenericMotion = false;
   let usingOldMotion = false;
@@ -653,9 +624,8 @@
     accDy = 0;
     glideX = 0;
     glideY = 0;
-    shakeX = 0;
-    shakeY = 0;
-    shakeWalking = 0;
+    swayX = 0;
+    swayY = 0;
     lastMotionTs = 0;
     neutralYawDeg = latestYawDeg;
     neutralPitchDeg = latestPitchDeg;
@@ -958,22 +928,26 @@
     const n = Math.hypot(ax, ay, az) || 1.0;
     const ux = ax / n;
     const uy = ay / n;
-    const uz = az / n;
 
-    // Gravity-projected yaw & pitch stay decoupled from phone tilt/roll (no crosstalk).
-    const [gx, gy, gz] = mapAxesToCanonical(gRaw);
-    const rawYaw = gx * ux + gy * uy + gz * uz;
+    // Strict 2D in-plane gravity projection: excludes Z-axis roll so rolling never pans left/right.
+    const [gx, gy] = mapAxesToCanonical(gRaw);
     const rn = Math.hypot(ux, uy);
-    let rawPitch = rn > 0.2 ? (gx * uy - gy * ux) / rn : 0.0;
+    let rawYaw = 0.0;
+    let rawPitch = 0.0;
+    if (rn > 0.25) {
+      const ux2 = ux / rn;
+      const uy2 = uy / rn;
+      rawYaw = gx * ux2 + gy * uy2;
+      rawPitch = gx * uy2 - gy * ux2;
+    }
     if (invertY) rawPitch = -rawPitch;
 
-    const profile = RIG_PROFILES[rigMode] || RIG_PROFILES.handheld;
     const smoothFactor = Math.max(0.35, Math.min(2.0, gyroSmooth / 0.30));
-    const minCutoff = profile.minCutoff * smoothFactor;
-    const beta = profile.beta * smoothFactor;
+    const minCutoff = BASE_MIN_CUTOFF * smoothFactor;
+    const beta = BASE_BETA * smoothFactor;
 
-    const fYaw = yawFilter.filter(applyDeadzone(rawYaw, profile.dz), dt, minCutoff, beta);
-    const fPitch = pitchFilter.filter(applyDeadzone(rawPitch, profile.dz), dt, minCutoff, beta);
+    const fYaw = yawFilter.filter(applyDeadzone(rawYaw, BASE_DZ), dt, minCutoff, beta);
+    const fPitch = pitchFilter.filter(applyDeadzone(rawPitch, BASE_DZ), dt, minCutoff, beta);
     const gain = basePxPerRad * gyroSens;
     const stepDy = -fPitch * dt * gain;
     if (measurePitch) {
@@ -1214,28 +1188,7 @@
     syncUrlParams();
   }
 
-  function renderRigUi() {
-    const profile = RIG_PROFILES[rigMode] || RIG_PROFILES.handheld;
-    btnRigMode.textContent = profile.label;
-    rigReadout.textContent = profile.label;
-    rigBtns.forEach((btn) => {
-      btn.classList.toggle('is-active', btn.dataset.rig === rigMode);
-    });
-  }
-
-  function setRigMode(next) {
-    if (!RIG_PROFILES[next]) return;
-    rigMode = next;
-    localStorage.setItem('cdid_rig_mode', rigMode);
-    yawFilter.reset();
-    pitchFilter.reset();
-    haptic(8);
-    renderRigUi();
-    syncUrlParams();
-  }
-
   function renderSettingsUi() {
-    renderRigUi();
     renderClutchUi();
     speedSlider.value = String(joySpeed);
     speedReadout.textContent = `${joySpeed.toFixed(1)}x`;
@@ -1249,16 +1202,13 @@
     gyroSensReadout.textContent = `${gyroSens.toFixed(1)}x`;
     gyroSmoothSlider.value = String(gyroSmooth);
     gyroSmoothReadout.textContent = gyroSmooth.toFixed(2);
-    btnHorizon.classList.toggle('is-active', showHorizon);
     btnRollToggle.classList.toggle('is-active', rollEnabled);
     btnRollToggle.textContent = rollEnabled ? 'Roll ON' : 'Roll OFF';
     if (btnAutoSync) {
       btnAutoSync.classList.toggle('is-active', autoSync);
       btnAutoSync.textContent = autoSync ? 'Sync ON' : 'Sync OFF';
     }
-    if (btnShake) btnShake.classList.toggle('is-active', shakeEnabled);
-    if (btnNoOis) btnNoOis.classList.toggle('is-active', noOisEnabled);
-    if (btnCrashZoom) btnCrashZoom.classList.toggle('is-active', crashZoom);
+    if (btnHandheld) btnHandheld.classList.toggle('is-active', handheldSway);
     btnSound.classList.toggle('is-active', soundEnabled);
     btnSound.textContent = soundEnabled ? 'Suara' : 'Bisu';
   }
@@ -1317,17 +1267,6 @@
     setMenuOpen(menuPanel.classList.contains('is-closed'));
   });
 
-  btnRigMode.addEventListener('click', () => {
-    const idx = RIG_ORDER.indexOf(rigMode);
-    setRigMode(RIG_ORDER[(idx + 1) % RIG_ORDER.length]);
-  });
-
-  rigBtns.forEach((btn) => {
-    btn.addEventListener('click', () => {
-      setRigMode(btn.dataset.rig);
-    });
-  });
-
   // Aim clutch: tap toggles lock, hold (>220ms) pauses gyro momentarily.
   btnClutch.addEventListener('pointerdown', (e) => {
     e.preventDefault();
@@ -1372,14 +1311,7 @@
   btnCleanHud.addEventListener('click', () => setCleanHud(!cleanHud));
   cleanRestoreBtn.addEventListener('click', () => setCleanHud(false));
 
-  btnHorizon.addEventListener('click', () => {
-    showHorizon = !showHorizon;
-    localStorage.setItem('cdid_horizon', showHorizon ? '1' : '0');
-    btnHorizon.classList.toggle('is-active', showHorizon);
-    syncUrlParams();
-  });
-
-  btnLevel.addEventListener('click', () => {
+  const triggerLevelReset = () => {
     neutralRollDeg = latestRollDeg;
     targetRollDeg = 0;
     virtualRollDeg = 0;
@@ -1387,7 +1319,9 @@
     wasTilted = false;
     haptic(10);
     sendAction('reset_roll_r');
-  });
+  };
+  btnLevel.addEventListener('click', triggerLevelReset);
+  if (btnLevelQuick) btnLevelQuick.addEventListener('click', triggerLevelReset);
 
   function renderGridUi() {
     btnGrid.textContent = GRID_LABELS[gridMode] || 'Grid';
@@ -1514,30 +1448,12 @@
     syncUrlParams();
   });
 
-  if (btnShake) {
-    btnShake.addEventListener('click', () => {
-      shakeEnabled = !shakeEnabled;
-      btnShake.classList.toggle('is-active', shakeEnabled);
+  if (btnHandheld) {
+    btnHandheld.addEventListener('click', () => {
+      handheldSway = !handheldSway;
+      btnHandheld.classList.toggle('is-active', handheldSway);
       haptic(8);
       syncUrlParams();
-    });
-  }
-
-  if (btnNoOis) {
-    btnNoOis.addEventListener('click', () => {
-      noOisEnabled = !noOisEnabled;
-      btnNoOis.classList.toggle('is-active', noOisEnabled);
-      haptic(8);
-      syncUrlParams();
-    });
-  }
-
-  if (btnCrashZoom) {
-    btnCrashZoom.addEventListener('click', () => {
-      crashZoom = !crashZoom;
-      zoomFast = true;
-      btnCrashZoom.classList.toggle('is-active', crashZoom);
-      haptic(12);
     });
   }
 
@@ -1977,18 +1893,13 @@
     const dt = Math.min(0.12, Math.max(0.004, (nowLoop - lastLoopTs) / 1000));
     lastLoopTs = nowLoop;
 
-    // Critically-damped spring zoom + Crash Zoom punch.
-    const desiredZoom = crashZoom ? Math.max(targetZoom, Math.min(targetZoom + 12, 20)) : targetZoom;
-    const zoomDur = zoomFast ? 0.10 : 0.35;
-    const w = 6 / zoomDur;
-    const zOff = zoomSpringPos - desiredZoom;
+    // Critically-damped smooth spring zoom (0.35s).
+    const zOff = zoomSpringPos - targetZoom;
+    const w = 6 / 0.35;
     const zDecay = Math.exp(-w * dt);
     const zPush = (zoomSpringVel + w * zOff) * dt;
     zoomSpringVel = (zoomSpringVel - w * zPush) * zDecay;
-    zoomSpringPos = desiredZoom + (zOff + zPush) * zDecay;
-    if (!crashZoom && Math.abs(zoomSpringPos - targetZoom) < 0.08 && Math.round(zoomSpringPos) === sentZoom) {
-      zoomFast = false;
-    }
+    zoomSpringPos = targetZoom + (zOff + zPush) * zDecay;
     let zoomDelta = 0;
     const roundedZoom = Math.round(zoomSpringPos);
     if (roundedZoom !== sentZoom) {
@@ -2009,63 +1920,27 @@
     accDx = 0;
     accDy = 0;
 
-    // Offset-based handheld shake & No-OIS micro-tremor (zero long-term camera drift).
-    if (cineStarted && !document.hidden && (shakeEnabled || noOisEnabled)) {
-      const moving = joyKeys.size > 0 || cruiseActive || orbitMode !== 'off';
-      let sx = 0;
-      let sy = 0;
-      if (shakeEnabled) {
-        shakeWalking += ((moving ? 1.0 : 0.15) - shakeWalking) * Math.min(1.0, dt * 4);
-        shakeStep += dt * 2 * Math.PI * 2;
-        shakeNoiseX = 0.85 * shakeNoiseX + (Math.random() - 0.5);
-        shakeNoiseY = 0.85 * shakeNoiseY + (Math.random() - 0.5);
-        sx += 7 * shakeWalking * Math.sin(shakeStep / 2) + 2 * Math.sin(shakeStep * 0.31) + shakeNoiseX;
-        sy += 10 * shakeWalking * Math.sin(shakeStep) + 2 * Math.sin(shakeStep * 0.23) + shakeNoiseY;
-      }
-      if (noOisEnabled) {
-        oisClock += dt;
-        if (oisClock >= oisNextJump) {
-          oisNextJump = oisClock + 1 / 18;
-          oisJitterX = (oisJitterX >= 0 ? -1 : 1) * (0.5 + Math.random() * 0.5) * 3.5;
-          if (Math.random() < 0.7) {
-            oisJitterY = (oisJitterY >= 0 ? -1 : 1) * (0.5 + Math.random() * 0.5) * 3.5;
-          }
-        }
-        oisThud *= Math.exp(-12 * dt);
-        if (moving) {
-          oisStride += dt * 2;
-          if (oisStride >= 1) {
-            oisStride -= 1;
-            oisThud = 1.0;
-            oisThudX = (Math.random() * 4) - 2;
-          }
-        }
-        sx += oisJitterX + oisThudX * oisThud;
-        sy += oisJitterY + 4.5 * oisThud;
-      }
-      dx += sx - shakeX;
-      dy += sy - shakeY;
-      shakeX = sx;
-      shakeY = sy;
-    } else if (shakeX !== 0 || shakeY !== 0) {
-      dx -= shakeX;
-      dy -= shakeY;
-      shakeX = 0;
-      shakeY = 0;
-    }
-
-    if (noOisEnabled && (nowLoop - lastNoOisFlush) < 33) {
-      accDx += dx;
-      accDy += dy;
-      dx = 0;
-      dy = 0;
-    } else if (noOisEnabled) {
-      lastNoOisFlush = nowLoop;
+    // Gentle organic handheld camera breathing/micro-sway (zero footsteps, zero drift).
+    if (cineStarted && !document.hidden && handheldSway) {
+      swayT += dt;
+      const sx = 2.0 * Math.sin(swayT * 0.95) + 0.9 * Math.sin(swayT * 2.13);
+      const sy = 1.6 * Math.sin(swayT * 0.71 + 1.1) + 0.7 * Math.sin(swayT * 1.87);
+      dx += sx - swayX;
+      dy += sy - swayY;
+      swayX = sx;
+      swayY = sy;
+    } else if (swayX !== 0 || swayY !== 0) {
+      dx -= swayX;
+      dy -= swayY;
+      swayX = 0;
+      swayY = 0;
     }
     if (
       autoSync &&
       cineStarted &&
       !isClutchActive() &&
+      activeRollKey === null &&
+      Math.abs(targetRollDeg) <= 4.0 &&
       calStage === 0 &&
       !document.hidden &&
       inGameRot.conf >= 0.30 &&
@@ -2282,39 +2157,6 @@
         ctx.beginPath();
         ctx.arc(fx + fw / 2, fy + fh / 2, 2.2, 0, Math.PI * 2);
         ctx.fill();
-      }
-    }
-
-    // Artificial horizon / spirit level
-    if (showHorizon && cineStarted) {
-      const cx = fx + fw / 2;
-      const cy = fy + fh / 2;
-      const isLevel = Math.abs(targetRollDeg) <= 1.5;
-      ctx.save();
-      ctx.translate(cx, cy);
-      // Fixed reference ticks
-      ctx.strokeStyle = 'rgba(248, 250, 252, 0.45)';
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.moveTo(-64, 0); ctx.lineTo(-42, 0);
-      ctx.moveTo(42, 0); ctx.lineTo(64, 0);
-      ctx.stroke();
-      // Rotating horizon bar
-      ctx.rotate((-targetRollDeg * Math.PI) / 180);
-      ctx.strokeStyle = isLevel ? '#10B981' : '#5C9DFF';
-      ctx.lineWidth = isLevel ? 2 : 1.5;
-      ctx.beginPath();
-      ctx.moveTo(-36, 0); ctx.lineTo(-8, 0);
-      ctx.moveTo(8, 0); ctx.lineTo(36, 0);
-      ctx.stroke();
-      ctx.restore();
-
-      if (Math.abs(targetRollDeg) > 2.5) {
-        const degText = `${targetRollDeg > 0 ? '+' : ''}${Math.round(targetRollDeg)}°`;
-        ctx.font = '600 11px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
-        ctx.textAlign = 'center';
-        ctx.fillStyle = 'rgba(248, 250, 252, 0.85)';
-        ctx.fillText(degText, cx, cy - 14);
       }
     }
 

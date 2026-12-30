@@ -1501,6 +1501,24 @@ class V2StudioTests(unittest.TestCase):
         )
         self.assertEqual(events, ["center", "rmb_down"])
 
+    def test_stop_cine_retries_shift_l_until_freecam_off(self) -> None:
+        driver = FakeDriver()
+        states = iter(["freecam_on", "freecam_on", "freecam_off"])
+        ctrl = FreecamController(
+            driver=driver,
+            focus_checker=lambda: FocusInfo(True, "Roblox", "RobloxPlayerBeta.exe"),
+            auto_freecam_enabled=False,
+            sleep_fn=lambda _s: None,
+            ui_state_detector=lambda: next(states, "freecam_off"),
+        )
+        addr = ("127.0.0.1", 5006)
+        ctrl._cine_active = True
+        ctrl.handle_action({"action": "stop_cine"}, addr)
+        # Must press Shift+L twice until detector reports freecam_off.
+        l_downs = [e for e in driver.events if e == ("down", "L")]
+        self.assertEqual(len(l_downs), 2)
+        self.assertFalse(ctrl.snapshot().cine_active)
+
 
 if __name__ == "__main__":
     unittest.main()
