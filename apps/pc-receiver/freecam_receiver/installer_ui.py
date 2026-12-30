@@ -1,0 +1,509 @@
+"""Custom DESIGN.md installer & uninstaller UI for CDID Freecam Studio."""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+from typing import Callable
+
+from . import __version__
+from .permissions import request_firewall_permission
+from .updater import check_for_update, download_update, launch_installer_update
+
+APP_DISPLAY_NAME = "CDID Freecam Studio"
+INSTALLED_EXE_NAME = "cdid-freecam-pc.exe"
+UNINSTALL_REG_KEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\LixLabsCDIDFreecam"
+CREATE_NO_WINDOW = 0x08000000
+
+
+def get_install_dir() -> Path:
+    local_app = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
+    return Path(local_app) / "Programs" / "CDID Freecam"
+
+
+def get_installed_exe() -> Path:
+    return get_install_dir() / INSTALLED_EXE_NAME
+
+
+def is_installed_location() -> bool:
+    if not getattr(sys, "frozen", False):
+        return False
+    try:
+        return Path(sys.executable).resolve().parent == get_install_dir().resolve()
+    except OSError:
+        return False
+
+
+def _find_bundled_icon() -> Path | None:
+    base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[1]))
+    ico = base / "assets" / "cdid_freecam.ico"
+    return ico if ico.is_file() else None
+
+
+def _apply_dark_titlebar(root) -> None:
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+
+        root.update_idletasks()
+        hwnd = ctypes.windll.user32.GetParent(root.winfo_id()) or root.winfo_id()
+        dark = ctypes.c_int(1)
+        ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 20, ctypes.byref(dark), ctypes.sizeof(dark))
+        caption_bgr = ctypes.c_int(0x00100E0D)
+        ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 35, ctypes.byref(caption_bgr), ctypes.sizeof(caption_bgr))
+    except Exception:
+        pass
+
+
+def _create_shortcut(lnk_path: Path, target: Path, work_dir: Path, icon_path: Path | None) -> None:
+    lnk_path.parent.mkdir(parents=True, exist_ok=True)
+    esc = lambda p: str(p).replace('"', '""')  # noqa: E731
+    icon_line = f'$sc.IconLocation = "{esc(icon_path)}"; ' if icon_path and icon_path.is_file() else ""
+    ps_cmd = (
+        f'$ws = New-Object -ComObject WScript.Shell; '
+        f'$sc = $ws.CreateShortcut("{esc(lnk_path)}"); '
+        f'$sc.TargetPath = "{esc(target)}"; '
+        f'$sc.WorkingDirectory = "{esc(work_dir)}"; '
+        f'$sc.Description = "{APP_DISPLAY_NAME}"; '
+        f"{icon_line}$sc.Save()"
+    )
+    subprocess.run(
+        ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps_cmd],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        creationflags=CREATE_NO_WINDOW if sys.platform == "win32" else 0,
+        timeout=15,
+        check=False,
+    )
+
+
+def _write_uninstall_registry(install_dir: Path, exe_path: Path, icon_path: Path | None) -> None:
+    if sys.platform != "win32":
+        return
+    import winreg
+
+    with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, UNINSTALL_REG_KEY, 0, winreg.KEY_WRITE) as key:
+        winreg.SetValueEx(key, "DisplayName", 0, winreg.REG_SZ, APP_DISPLAY_NAME)
+        winreg.SetValueEx(key, "DisplayVersion", 0, winreg.REG_SZ, __version__)
+        winreg.SetValueEx(key, "Publisher", 0, winreg.REG_SZ, "LixLabs")
+        winreg.SetValueEx(key, "InstallLocation", 0, winreg.REG_SZ, str(install_dir))
+        winreg.SetValueEx(key, "DisplayIcon", 0, winreg.REG_SZ, str(icon_path or exe_path))
+        winreg.SetValueEx(key, "UninstallString", 0, winreg.REG_SZ, f'"{exe_path}" --uninstall')
+        winreg.SetValueEx(key, "NoModify", 0, winreg.REG_DWORD, 1)
+        winreg.SetValueEx(key, "NoRepair", 0, winreg.REG_DWORD, 1)
+        try:
+            size_kb = max(1, exe_path.stat().st_size // 1024)
+            winreg.SetValueEx(key, "EstimatedSize", 0, winreg.REG_DWORD, size_kb)
+        except OSError:
+            pass
+
+
+def _stop_running_installed_exe(wait_pid: int | None = None) -> None:
+    if sys.platform != "win32":
+        return
+    my_pid = os.getpid()
+    if wait_pid and wait_pid != my_pid:
+        ps_wait = (
+            f"$p = Get-Process -Id {wait_pid} -ErrorAction SilentlyContinue; "
+            "if ($p) { $p.WaitForExit(4000) | Out-Null }"
+        )
+        subprocess.run(
+            ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps_wait],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=CREATE_NO_WINDOW,
+            timeout=6,
+            check=False,
+        )
+    ps_kill = (
+        f"Get-Process -Name 'cdid-freecam-pc' -ErrorAction SilentlyContinue | "
+        f"Where-Object {{ $_.Id -ne {my_pid} }} | Stop-Process -Force -ErrorAction SilentlyContinue"
+    )
+    subprocess.run(
+        ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps_kill],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        creationflags=CREATE_NO_WINDOW,
+        timeout=8,
+        check=False,
+    )
+    time.sleep(0.35)
+
+
+def perform_install(
+    desktop_shortcut: bool = True,
+    start_menu: bool = True,
+    firewall: bool = True,
+    on_progress: Callable[[int, str], None] | None = None,
+    wait_pid: int | None = None,
+) -> Path:
+    report = on_progress or (lambda _pct, _msg: None)
+    report(10, "Menutup instance lama...")
+    _stop_running_installed_exe(wait_pid=wait_pid)
+
+    install_dir = get_install_dir()
+    install_dir.mkdir(parents=True, exist_ok=True)
+    target_exe = install_dir / INSTALLED_EXE_NAME
+    target_ico = install_dir / "cdid_freecam.ico"
+
+    report(30, "Menyalin file aplikasi...")
+    src_exe = Path(sys.executable).resolve()
+    if src_exe != target_exe.resolve():
+        for attempt in range(5):
+            try:
+                shutil.copy2(src_exe, target_exe)
+                break
+            except OSError:
+                if attempt == 4:
+                    raise
+                time.sleep(0.5)
+
+    bundled_ico = _find_bundled_icon()
+    if bundled_ico is not None:
+        try:
+            shutil.copy2(bundled_ico, target_ico)
+        except OSError:
+            pass
+    icon_for_lnk = target_ico if target_ico.is_file() else target_exe
+
+    report(55, "Membuat shortcut...")
+    if start_menu and os.environ.get("APPDATA"):
+        sm_lnk = Path(os.environ["APPDATA"]) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / f"{APP_DISPLAY_NAME}.lnk"
+        _create_shortcut(sm_lnk, target_exe, install_dir, icon_for_lnk)
+    if desktop_shortcut:
+        desk = Path(os.environ.get("USERPROFILE") or str(Path.home())) / "Desktop" / f"{APP_DISPLAY_NAME}.lnk"
+        _create_shortcut(desk, target_exe, install_dir, icon_for_lnk)
+
+    report(75, "Mendaftarkan aplikasi di Windows...")
+    _write_uninstall_registry(install_dir, target_exe, icon_for_lnk)
+
+    if firewall:
+        report(88, "Mengonfigurasi Firewall LAN...")
+        request_firewall_permission()
+
+    report(100, "Instalasi selesai.")
+    return target_exe
+
+
+def _launch_installed_app(exe_path: Path) -> None:
+    flags = 0x00000008 | 0x00000200 if sys.platform == "win32" else 0
+    subprocess.Popen(
+        [str(exe_path)],
+        cwd=str(exe_path.parent),
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        creationflags=flags,
+        close_fds=True,
+    )
+
+
+def run_installer_ui(
+    auto_update: bool = False,
+    silent: bool = False,
+    wait_pid: int | None = None,
+) -> int:
+    if silent:
+        perform_install(
+            desktop_shortcut=True,
+            start_menu=True,
+            firewall=False,
+            wait_pid=wait_pid,
+        )
+        return 0
+
+    import tkinter as tk
+
+    bg = "#0D0E10"
+    surface = "#141619"
+    raised = "#1C1F24"
+    border = "#2A2E35"
+    accent = "#5C9DFF"
+    cta = "#2169D9"
+    text_primary = "#F8FAFC"
+    text_sub = "#94A3B8"
+    ok = "#10B981"
+    warn = "#F59E0B"
+    danger = "#EF4444"
+
+    root = tk.Tk()
+    root.title(f"Installer - {APP_DISPLAY_NAME}")
+    ico = _find_bundled_icon()
+    if ico is not None:
+        try:
+            root.iconbitmap(str(ico))
+        except Exception:
+            pass
+    root.configure(bg=bg)
+    root.resizable(False, False)
+
+    w, h = 520, 440
+    sx = (root.winfo_screenwidth() - w) // 2
+    sy = max(40, (root.winfo_screenheight() - h) // 2)
+    root.geometry(f"{w}x{h}+{sx}+{sy}")
+    _apply_dark_titlebar(root)
+
+    state = {
+        "busy": False,
+        "done": False,
+        "pct": 0,
+        "status": "Siap memasang di Windows",
+        "status_color": text_sub,
+        "target_exe": None,
+        "update_info": None,
+        "closing": False,
+    }
+
+    # Header
+    hdr = tk.Frame(root, bg=bg, padx=26, pady=20)
+    hdr.pack(fill="x")
+    mark = tk.Canvas(hdr, width=28, height=40, bg=bg, highlightthickness=0)
+    mark.pack(side="left", padx=(0, 14))
+    mark.create_rectangle(2, 2, 26, 38, fill="#2D7BEF", outline="")
+    mark.create_rectangle(8, 8, 20, 32, fill=bg, outline="")
+    mark.create_rectangle(13, 13, 20, 17, fill="#2D7BEF", outline="")
+    mark.create_rectangle(13, 21, 20, 25, fill="#2D7BEF", outline="")
+
+    tcol = tk.Frame(hdr, bg=bg)
+    tcol.pack(side="left")
+    tk.Label(tcol, text=APP_DISPLAY_NAME, font=("Segoe UI", 16, "bold"), fg=text_primary, bg=bg).pack(anchor="w")
+    tk.Label(
+        tcol,
+        text=f"LixLabs  |  v{__version__}  |  Web Phone Controller",
+        font=("Segoe UI", 9),
+        fg=text_sub,
+        bg=bg,
+    ).pack(anchor="w", pady=(2, 0))
+
+    tk.Frame(root, bg=border, height=1).pack(fill="x", padx=26)
+
+    # Info panel
+    body = tk.Frame(root, bg=bg, padx=26, pady=18)
+    body.pack(fill="both", expand=True)
+
+    loc_box = tk.Frame(body, bg=surface, highlightbackground=border, highlightthickness=1, padx=14, pady=10)
+    loc_box.pack(fill="x")
+    tk.Label(loc_box, text="LOKASI INSTALASI", font=("Segoe UI", 8, "bold"), fg=text_sub, bg=surface).pack(anchor="w")
+    tk.Label(
+        loc_box,
+        text=str(get_install_dir()),
+        font=("Consolas", 9),
+        fg=text_primary,
+        bg=surface,
+    ).pack(anchor="w", pady=(2, 0))
+
+    desktop_var = tk.BooleanVar(value=True)
+    start_var = tk.BooleanVar(value=True)
+    fw_var = tk.BooleanVar(value=True)
+
+    opts = tk.Frame(body, bg=bg, pady=12)
+    opts.pack(fill="x")
+    for text, var in (
+        ("Buat shortcut di Desktop", desktop_var),
+        ("Tambahkan ke Start Menu", start_var),
+        ("Izinkan Firewall LAN (UDP 5005/5006, TCP 5007/5443)", fw_var),
+    ):
+        tk.Checkbutton(
+            opts,
+            text=text,
+            variable=var,
+            fg=text_primary,
+            bg=bg,
+            activebackground=bg,
+            activeforeground=text_primary,
+            selectcolor=surface,
+            font=("Segoe UI", 9),
+            highlightthickness=0,
+            cursor="hand2",
+        ).pack(anchor="w", pady=2)
+
+    status_lbl = tk.Label(body, text=state["status"], font=("Segoe UI", 9, "bold"), fg=text_sub, bg=bg)
+    status_lbl.pack(anchor="w", pady=(6, 6))
+
+    bar_canvas = tk.Canvas(body, width=468, height=10, bg=surface, highlightthickness=1, highlightbackground=border)
+    bar_canvas.pack(fill="x")
+    bar_fill = bar_canvas.create_rectangle(0, 0, 0, 10, fill=cta, outline="")
+
+    # Footer actions
+    foot = tk.Frame(root, bg=bg, padx=26, pady=18)
+    foot.pack(fill="x", side="bottom")
+
+    def on_progress(pct: int, msg: str) -> None:
+        state["pct"] = max(0, min(100, pct))
+        state["status"] = msg
+        state["status_color"] = ok if pct >= 100 else accent
+
+    def start_install() -> None:
+        if state["busy"] or state["done"]:
+            return
+        state["busy"] = True
+        primary_btn.configure(state="disabled", text="Memasang...")
+
+        def _worker() -> None:
+            try:
+                upd = state["update_info"]
+                if upd is not None and not auto_update:
+                    on_progress(5, f"Mengunduh versi terbaru v{upd.version}...")
+                    dl_path = download_update(
+                        upd,
+                        on_progress=lambda got, tot: on_progress(
+                            int(5 + (got / max(1, tot)) * 60) if tot else 30,
+                            f"Mengunduh v{upd.version}...",
+                        ),
+                    )
+                    on_progress(70, f"Menjalankan updater v{upd.version}...")
+                    launch_installer_update(dl_path)
+                    state["closing"] = True
+                    return
+
+                exe = perform_install(
+                    desktop_shortcut=desktop_var.get(),
+                    start_menu=start_var.get(),
+                    firewall=fw_var.get(),
+                    on_progress=on_progress,
+                    wait_pid=wait_pid,
+                )
+                state["target_exe"] = exe
+                state["done"] = True
+                if auto_update:
+                    _launch_installed_app(exe)
+                    state["closing"] = True
+            except Exception as err:
+                state["status"] = f"Gagal: {err}"
+                state["status_color"] = danger
+            finally:
+                state["busy"] = False
+
+        threading.Thread(target=_worker, name="fc-installer", daemon=True).start()
+
+    def on_primary() -> None:
+        if state["done"] and state["target_exe"] is not None:
+            _launch_installed_app(state["target_exe"])
+            root.destroy()
+            return
+        start_install()
+
+    def on_close() -> None:
+        state["closing"] = True
+        root.destroy()
+
+    root.protocol("WM_DELETE_WINDOW", on_close)
+
+    primary_btn = tk.Button(
+        foot,
+        text="Update" if auto_update else "Install Sekarang",
+        command=on_primary,
+        bg=cta,
+        fg="#FFFFFF",
+        activebackground="#2D7BEF",
+        activeforeground="#FFFFFF",
+        disabledforeground="#CBD5E1",
+        relief="flat",
+        bd=0,
+        font=("Segoe UI", 9, "bold"),
+        padx=18,
+        pady=9,
+        cursor="hand2",
+    )
+    primary_btn.pack(side="right")
+
+    cancel_btn = tk.Button(
+        foot,
+        text="Tutup",
+        command=on_close,
+        bg=surface,
+        fg=text_sub,
+        activebackground=raised,
+        activeforeground=text_primary,
+        relief="flat",
+        bd=0,
+        highlightbackground=border,
+        highlightthickness=1,
+        font=("Segoe UI", 9),
+        padx=14,
+        pady=9,
+        cursor="hand2",
+    )
+    cancel_btn.pack(side="right", padx=(0, 8))
+
+    def _check_online_update() -> None:
+        if auto_update:
+            return
+        info = check_for_update(__version__, timeout=4.0)
+        if info is not None and not state["busy"] and not state["done"]:
+            state["update_info"] = info
+            state["status"] = f"Versi baru v{info.version} tersedia (akan diunduh otomatis)"
+            state["status_color"] = warn
+
+    threading.Thread(target=_check_online_update, name="fc-inst-check", daemon=True).start()
+
+    def tick() -> None:
+        if state["closing"]:
+            try:
+                root.destroy()
+            except Exception:
+                pass
+            return
+        status_lbl.configure(text=state["status"], fg=state["status_color"])
+        width = max(1, bar_canvas.winfo_width() or 468)
+        bar_canvas.coords(bar_fill, 0, 0, int(width * state["pct"] / 100), 10)
+        if state["done"]:
+            primary_btn.configure(text="Buka Aplikasi", state="normal", bg=ok)
+            cancel_btn.configure(text="Selesai")
+        elif not state["busy"] and state["update_info"] is not None:
+            primary_btn.configure(text=f"Install v{state['update_info'].version}")
+        root.after(100, tick)
+
+    if auto_update:
+        root.after(200, start_install)
+
+    tick()
+    root.mainloop()
+    return 0
+
+
+def run_uninstaller_ui() -> int:
+    import tkinter as tk
+    from tkinter import messagebox
+
+    root = tk.Tk()
+    root.withdraw()
+    confirm = messagebox.askyesno(
+        f"Uninstall {APP_DISPLAY_NAME}",
+        f"Hapus {APP_DISPLAY_NAME} dari komputer ini?",
+    )
+    if not confirm:
+        root.destroy()
+        return 0
+
+    _stop_running_installed_exe()
+    install_dir = get_install_dir()
+    if os.environ.get("APPDATA"):
+        sm_lnk = Path(os.environ["APPDATA"]) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / f"{APP_DISPLAY_NAME}.lnk"
+        sm_lnk.unlink(missing_ok=True)
+    desk = Path(os.environ.get("USERPROFILE") or str(Path.home())) / "Desktop" / f"{APP_DISPLAY_NAME}.lnk"
+    desk.unlink(missing_ok=True)
+
+    if sys.platform == "win32":
+        import winreg
+
+        try:
+            winreg.DeleteKey(winreg.HKEY_CURRENT_USER, UNINSTALL_REG_KEY)
+        except OSError:
+            pass
+        subprocess.Popen(
+            ["cmd", "/c", f'timeout /t 2 >nul & rmdir /s /q "{install_dir}"'],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=CREATE_NO_WINDOW,
+        )
+
+    root.destroy()
+    return 0

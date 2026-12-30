@@ -100,8 +100,9 @@ function main() {
   const current = loadManifest();
 
   const next = {
-    version: opts.version || current.version || '1.0.0',
+    version: opts.version || current.version || '2.0.0',
     updatedAt: new Date().toISOString(),
+    webController: true,
     pc: inspectArtifact(current.pc, opts.pcUrl, 'pc'),
     android: inspectArtifact(current.android, opts.androidUrl, 'android'),
   };

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import threading
 import time
+from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
@@ -37,6 +38,10 @@ class ControllerSnapshot:
     auto_freecam_triggered: bool
     recording: bool
     last_message: str
+    cine_active: bool = False
+    gyro_sensitivity: float = 1.0
+    transport: str = "Idle"
+    event_log: tuple[str, ...] = ()
 
 
 class FreecamController:
@@ -63,6 +68,9 @@ class FreecamController:
 
         self._auto_freecam_enabled = auto_freecam_enabled
         self._look_hold_rmb = look_hold_rmb
+        self._gyro_sensitivity = 1.0
+        self._last_transport = "Idle"
+        self._event_log: deque[str] = deque(maxlen=8)
 
         self._connected = False
         self._client_id = ""
@@ -82,7 +90,22 @@ class FreecamController:
 
         self._last_focus = FocusInfo(is_roblox=False, title="", process_name="")
         self._last_message = "Menunggu koneksi dari HP"
+        self._record_event_locked("Studio siap")
         self._cached_snapshot = self._build_snapshot_locked()
+
+    def _record_event_locked(self, message: str) -> None:
+        stamp = time.strftime("%H:%M:%S")
+        self._event_log.append(f"{stamp} {message}")
+
+    def set_gyro_sensitivity(self, value: float) -> None:
+        with self._lock:
+            self._gyro_sensitivity = max(0.2, min(3.0, float(value)))
+            self._cached_snapshot = self._build_snapshot_locked()
+
+    def set_transport(self, name: str) -> None:
+        with self._lock:
+            self._last_transport = name
+            self._cached_snapshot = self._build_snapshot_locked()
 
     def set_on_media_ready(self, callback: Callable[[], None] | None) -> None:
         with self._lock:
@@ -201,6 +224,8 @@ class FreecamController:
                 self._last_message = "Terhubung dan siap mengontrol"
             else:
                 self._last_message = "Terhubung, fokuskan window Roblox"
+            if is_new_session:
+                self._record_event_locked(f"HP terhubung ({addr[0]})")
 
             return self._status_dict_locked()
 
@@ -239,7 +264,7 @@ class FreecamController:
                 if use_rmb and not self._rmb_held:
                     self._driver.mouse_right_down()
                     self._rmb_held = True
-                scale = SPEED_GYRO_SCALE.get(speed, 1.0)
+                scale = SPEED_GYRO_SCALE.get(speed, 1.0) * self._gyro_sensitivity
                 dx = pkt["gyro_dx"] * scale
                 dy = pkt["gyro_dy"] * scale
                 if dx != 0.0 or dy != 0.0:
@@ -293,19 +318,23 @@ class FreecamController:
                 self._cine_active = True
                 self._session_auto_triggered = True
                 self._last_message = "Cine aktif (Shift+L)"
+                self._record_event_locked("Cine aktif (Shift+L)")
             elif action == "reset_cine":
                 self._release_all_locked("Reset Cine (Shift+L x2)")
                 self._trigger_cine_chord_locked()
                 self._sleep(0.18)
                 self._trigger_cine_chord_locked()
                 self._cine_active = True
+                self._record_event_locked("Reset Cine (Shift+L x2)")
             elif action == "calibrate_pitch":
                 self._run_pitch_calibration_locked()
                 self._last_message = "Kalibrasi 90° selesai"
+                self._record_event_locked("Kalibrasi 90° selesai")
             elif action == "toggle_freecam":
                 self._trigger_freecam_chord_locked()
                 self._session_auto_triggered = True
                 self._last_message = "Toggle freecam (Shift+P)"
+                self._record_event_locked("Toggle Freecam (Shift+P)")
             elif action == "reset_roll_r":
                 self._tap_key_locked("R")
                 self._last_message = "Reset roll (R)"
@@ -325,16 +354,20 @@ class FreecamController:
                     if self._media_hub is not None:
                         self._media_hub.register("photo", saved)
                     self._last_message = f"Foto: {saved.name}"
+                    self._record_event_locked(f"Foto: {saved.name}")
                 else:
                     self._last_message = "Gagal ambil foto"
+                    self._record_event_locked("Gagal ambil foto")
             elif action == "toggle_video":
                 self._driver.send_win_alt_r()
                 self._recording = not self._recording
                 if self._recording:
                     self._rec_started_at = time.time()
                     self._last_message = "Merekam video"
+                    self._record_event_locked("Mulai rekam video")
                 else:
                     self._last_message = "Video berhenti"
+                    self._record_event_locked("Stop rekam video")
                     hub = self._media_hub
                     cb = self._on_media_ready
                     if hub is not None:
@@ -380,9 +413,11 @@ class FreecamController:
 
             if self._connected and (now - self._last_packet_at) > HEARTBEAT_TIMEOUT_SEC:
                 self._release_all_locked("Timeout > 1 detik, semua tombol dilepas")
+                self._record_event_locked("Timeout, semua tombol dilepas")
                 self._connected = False
                 self._client_id = ""
                 self._client_addr = None
+                self._last_transport = "Idle"
                 self._session_auto_triggered = False
                 self._cached_snapshot = self._build_snapshot_locked()
                 return True
@@ -421,6 +456,10 @@ class FreecamController:
             auto_freecam_triggered=self._session_auto_triggered,
             recording=self._recording,
             last_message=self._last_message,
+            cine_active=self._cine_active,
+            gyro_sensitivity=self._gyro_sensitivity,
+            transport=self._last_transport,
+            event_log=tuple(self._event_log),
         )
 
     def snapshot(self) -> ControllerSnapshot:

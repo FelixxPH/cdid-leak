@@ -9,8 +9,8 @@ import sys
 import time
 from pathlib import Path
 
-RULE_NAME = "CDID Freecam UDP v2"
-MEDIA_RULE_NAME = "CDID Freecam Media v2"
+RULE_NAME = "CDID Freecam UDP v3"
+MEDIA_RULE_NAME = "CDID Freecam Web v3"
 CREATE_NO_WINDOW = 0x08000000
 DETACHED_PROCESS = 0x00000008
 
@@ -35,7 +35,7 @@ def _firewall_add_cmd() -> str:
         f'/c netsh advfirewall firewall add rule name="{RULE_NAME}" '
         "dir=in action=allow protocol=UDP localport=5005,5006 profile=any remoteip=localsubnet "
         f'&& netsh advfirewall firewall add rule name="{MEDIA_RULE_NAME}" '
-        "dir=in action=allow protocol=TCP localport=5007 profile=any remoteip=localsubnet"
+        "dir=in action=allow protocol=TCP localport=5007,5443 profile=any remoteip=localsubnet"
     )
 
 

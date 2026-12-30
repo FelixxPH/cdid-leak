@@ -48,12 +48,14 @@ class FreecamServer:
         discovery_port: int = DISCOVERY_PORT,
         control_port: int = CONTROL_PORT,
         media_hub: MediaHub | None = None,
+        start_media_hub: bool = True,
     ) -> None:
         self.controller = controller
         self.host = host
         self.discovery_port = discovery_port
         self.control_port = control_port
         self.media_hub = media_hub
+        self._start_media_hub = start_media_hub
         self.host_name = socket.gethostname() or "PC"
         self.controller.set_on_media_ready(self._push_latest_status)
 
@@ -88,7 +90,7 @@ class FreecamServer:
         self._control_sock = ctrl
         self.control_port = ctrl.getsockname()[1]
 
-        if self.media_hub is not None:
+        if self.media_hub is not None and self._start_media_hub:
             self.media_hub.start()
 
         self._threads = [
@@ -113,7 +115,7 @@ class FreecamServer:
                     pass
         self._discovery_sock = None
         self._control_sock = None
-        if self.media_hub is not None:
+        if self.media_hub is not None and self._start_media_hub:
             self.media_hub.stop()
         self.controller.release_all("Server dihentikan")
 

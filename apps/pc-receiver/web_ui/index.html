@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#0D0E10" />
+  <title>CDID Freecam Studio</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <canvas id="viewfinder" aria-label="Preview kamera Roblox"></canvas>
+
+  <header class="hud-top">
+    <div class="hud-status">
+      <span id="statusDot" class="dot is-warn" aria-hidden="true"></span>
+      <span id="statusText" class="status-text">Menghubungkan...</span>
+      <span id="recTimer" class="rec-timer hidden">REC 00:00</span>
+      <span id="focusText" class="focus-text">-</span>
+    </div>
+    <div class="hud-actions">
+      <button id="btnAspect" class="chip" type="button">16:9</button>
+      <button id="btnGrid" class="chip is-active" type="button">Grid</button>
+      <button id="btnCal" class="chip" type="button">Kalibrasi</button>
+      <button id="btnReset" class="chip" type="button">Reset</button>
+      <button id="btnStop" class="chip chip-danger" type="button">Stop</button>
+      <button id="btnFull" class="chip" type="button">Full</button>
+    </div>
+  </header>
+
+  <div class="hud-move" aria-label="Kontrol gerak">
+    <div id="joystick" class="joystick" role="application" aria-label="Joystick W A S D">
+      <span class="joy-ring" aria-hidden="true"></span>
+      <span id="joyKnob" class="joy-knob" aria-hidden="true"></span>
+    </div>
+    <div class="alt-btns">
+      <button id="btnUp" class="alt-btn" type="button" aria-label="Naik (E)">E</button>
+      <button id="btnDown" class="alt-btn" type="button" aria-label="Turun (Q)">Q</button>
+    </div>
+  </div>
+
+  <div class="hud-cam" aria-label="Kontrol kamera">
+    <div class="zoom-rail">
+      <span id="zoomReadout" class="zoom-readout">1.0x</span>
+      <button class="lens-btn" type="button" data-step="-6">0.5x</button>
+      <button class="lens-btn is-active" type="button" data-step="0">1x</button>
+      <button class="lens-btn" type="button" data-step="6">2x</button>
+      <button class="lens-btn" type="button" data-step="11">3x</button>
+    </div>
+    <div class="shutter-rail">
+      <button id="btnModePhoto" class="mode-btn is-active" type="button">FOTO</button>
+      <button id="btnShutter" class="shutter-btn" type="button" aria-label="Ambil foto atau rekam video"></button>
+      <button id="btnModeVideo" class="mode-btn" type="button">VIDEO</button>
+      <button id="btnGallery" class="gallery-btn" type="button" aria-label="Buka galeri">
+        <img id="galleryThumb" alt="" class="hidden" />
+        <span id="galleryTag" class="gallery-tag">GAL</span>
+      </button>
+    </div>
+  </div>
+
+  <section id="calOverlay" class="cal-card hidden" aria-live="polite">
+    <h2 id="calTitle" class="cal-title">Kalibrasi 90°</h2>
+    <p id="calDesc" class="cal-desc">Menyapu kamera naik &amp; turun...</p>
+    <div class="cal-actions">
+      <button id="btnCalSkip" class="chip" type="button">Lewati</button>
+      <button id="btnCalNext" class="btn-cta hidden" type="button">Lanjut</button>
+    </div>
+  </section>
+
+  <section id="previewOverlay" class="modal hidden" aria-label="Preview media">
+    <div class="modal-bar">
+      <span id="previewName" class="modal-name">Media</span>
+      <div class="modal-bar-actions">
+        <a id="btnDownload" class="btn-cta btn-sm" href="#" download>Simpan ke HP</a>
+        <button id="btnClosePreview" class="chip" type="button">Tutup</button>
+      </div>
+    </div>
+    <div class="modal-body">
+      <img id="previewImg" alt="Foto hasil tangkapan" class="hidden" />
+      <video id="previewVideo" controls playsinline class="hidden"></video>
+    </div>
+  </section>
+
+  <section id="gateOverlay" class="gate" aria-label="Mulai Freecam">
+    <div class="gate-brand">
+      <svg class="brand-mark" width="28" height="44" viewBox="0 0 28 44" fill="none" aria-hidden="true">
+        <rect x="2" y="2" width="24" height="40" rx="4" fill="#2D7BEF" />
+        <rect x="8" y="9" width="12" height="26" rx="2" fill="#0D0E10" />
+        <rect x="13" y="14" width="7" height="4" fill="#2D7BEF" />
+        <rect x="13" y="22" width="7" height="4" fill="#2D7BEF" />
+      </svg>
+      <div>
+        <h1 class="gate-title">CDID Freecam</h1>
+        <p id="gateStatus" class="gate-status">Menghubungkan...</p>
+      </div>
+    </div>
+
+    <div id="httpsNotice" class="gate-notice hidden">
+      <p>Untuk sensor gyroscope di HP, gunakan alamat HTTPS lokal (terima peringatan sertifikat lokal sekali saja).</p>
+      <a id="httpsJump" class="btn-cta btn-sm" href="#">Buka Mode HTTPS (Gyro)</a>
+    </div>
+
+    <p class="gate-warn">Pastikan mode freecam / cinematic di CDID sedang MATI sebelum menekan Start Cine.</p>
+
+    <div class="gate-actions">
+      <button id="btnStartCine" class="btn-cta btn-lg" type="button">Start Cine</button>
+    </div>
+    <p id="gyroHint" class="gate-hint">Geser layar untuk arah kamera bila browser tidak mengizinkan gyroscope.</p>
+  </section>
+
+  <script src="/app.js"></script>
+</body>
+</html>

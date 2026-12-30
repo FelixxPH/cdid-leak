@@ -601,5 +601,176 @@ class PermissionsTests(unittest.TestCase):
         self.assertIn("-Verb RunAs", calls[0][-1])
 
 
+class V2StudioTests(unittest.TestCase):
+    def test_qr_encoder_generates_valid_matrix(self) -> None:
+        from freecam_receiver.qrcode_mini import encode_qr
+
+        m = encode_qr("https://192.168.110.109:5443")
+        n = len(m)
+        self.assertGreaterEqual(n, 25)
+        self.assertEqual(n, len(m[0]))
+        # Verify top-left finder pattern corners and center are dark modules.
+        self.assertTrue(m[0][0])
+        self.assertTrue(m[0][6])
+        self.assertTrue(m[6][0])
+        self.assertTrue(m[3][3])
+        self.assertFalse(m[1][1])
+
+    def test_updater_version_comparison_and_sha256_verify(self) -> None:
+        import hashlib
+        import tempfile
+        from freecam_receiver import updater
+
+        self.assertTrue(updater.is_newer("2.0.0", "1.0.7"))
+        self.assertTrue(updater.is_newer("2.0.1", "2.0.0"))
+        self.assertFalse(updater.is_newer("2.0.0", "2.0.0"))
+        self.assertFalse(updater.is_newer("1.9.9", "2.0.0"))
+
+        payload = b"fake-installer-bytes"
+        good_sha = hashlib.sha256(payload).hexdigest()
+
+        class _FakeResp:
+            status = 200
+            headers = {"Content-Length": str(len(payload))}
+
+            def __init__(self, data: bytes) -> None:
+                self._data = data
+                self._pos = 0
+
+            def read(self, n: int = -1) -> bytes:
+                if self._pos >= len(self._data):
+                    return b""
+                if n is None or n < 0:
+                    chunk = self._data[self._pos :]
+                else:
+                    chunk = self._data[self._pos : self._pos + n]
+                self._pos += len(chunk)
+                return chunk
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+        manifest = json.dumps(
+            {
+                "version": "2.1.0",
+                "pc": {
+                    "available": True,
+                    "url": "/downloads/cdid-freecam-setup.exe",
+                    "sha256": good_sha,
+                    "sizeBytes": len(payload),
+                },
+            }
+        ).encode("utf-8")
+
+        with patch.object(updater.urllib.request, "urlopen", return_value=_FakeResp(manifest)):
+            info = updater.check_for_update("2.0.0")
+        assert info is not None
+        self.assertEqual(info.version, "2.1.0")
+        self.assertEqual(info.url, "https://cdid-leak.pages.dev/downloads/cdid-freecam-setup.exe")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch.object(updater.urllib.request, "urlopen", return_value=_FakeResp(payload)):
+                out = updater.download_update(info, dest_dir=Path(tmp))
+                self.assertEqual(out.read_bytes(), payload)
+
+            bad = updater.UpdateInfo(version="2.1.0", url=info.url, sha256="0" * 64, size_bytes=len(payload))
+            with patch.object(updater.urllib.request, "urlopen", return_value=_FakeResp(payload)):
+                with self.assertRaises(ValueError):
+                    updater.download_update(bad, dest_dir=Path(tmp))
+
+    def test_tls_cert_generation_for_lan_ip(self) -> None:
+        import tempfile
+        from freecam_receiver.tls_cert import ensure_lan_certificate
+
+        with tempfile.TemporaryDirectory() as tmp:
+            pair = ensure_lan_certificate("192.168.110.109", cert_dir=Path(tmp))
+            assert pair is not None
+            cert_path, key_path = pair
+            self.assertTrue(cert_path.is_file())
+            self.assertTrue(key_path.is_file())
+            self.assertIn(b"BEGIN CERTIFICATE", cert_path.read_bytes())
+            # Second call should reuse cached certificate.
+            pair2 = ensure_lan_certificate("192.168.110.109", cert_dir=Path(tmp))
+            self.assertEqual(pair, pair2)
+
+    def test_web_server_serves_ui_info_and_websocket_roundtrip(self) -> None:
+        import base64
+        import struct
+        import urllib.request
+        from freecam_receiver.web_server import WebControllerServer
+
+        driver = FakeDriver()
+        ctrl = FreecamController(
+            driver=driver,
+            focus_checker=lambda: FocusInfo(True, "Roblox", "RobloxPlayerBeta.exe"),
+            auto_freecam_enabled=False,
+            sleep_fn=lambda _s: None,
+        )
+        hub = MediaHub(host="127.0.0.1", port=0, video_dirs=[])
+        ws_srv = WebControllerServer(
+            controller=ctrl,
+            media_hub=hub,
+            local_ip_provider=lambda: "127.0.0.1",
+            host="127.0.0.1",
+            http_port=0,
+            https_port=0,
+            enable_https=False,
+        )
+        ws_srv.start()
+        try:
+            ctrl.tick_watchdog()
+            with urllib.request.urlopen(f"http://127.0.0.1:{ws_srv.http_port}/", timeout=2) as resp:
+                self.assertEqual(resp.status, 200)
+                html = resp.read().decode("utf-8")
+                self.assertIn("CDID Freecam", html)
+                self.assertNotIn("<style", html.lower())
+
+            with urllib.request.urlopen(f"http://127.0.0.1:{ws_srv.http_port}/api/info", timeout=2) as resp:
+                info = json.loads(resp.read().decode("utf-8"))
+                self.assertEqual(info["ip"], "127.0.0.1")
+                self.assertTrue(info["roblox_focused"])
+
+            # RFC 6455 WebSocket handshake + masked ping frame roundtrip.
+            sock = socket.create_connection(("127.0.0.1", ws_srv.http_port), timeout=2)
+            try:
+                key = base64.b64encode(b"0123456789abcdef").decode("ascii")
+                req = (
+                    f"GET /ws HTTP/1.1\r\n"
+                    f"Host: 127.0.0.1:{ws_srv.http_port}\r\n"
+                    "Upgrade: websocket\r\n"
+                    "Connection: Upgrade\r\n"
+                    f"Sec-WebSocket-Key: {key}\r\n"
+                    "Sec-WebSocket-Version: 13\r\n\r\n"
+                ).encode("ascii")
+                sock.sendall(req)
+                handshake = sock.recv(1024)
+                self.assertIn(b"101 Switching Protocols", handshake)
+
+                msg = json.dumps({"v": 1, "type": "ping", "ts": 987654}).encode("utf-8")
+                mask = b"\x01\x02\x03\x04"
+                masked = bytes(msg[i] ^ mask[i & 3] for i in range(len(msg)))
+                frame = bytes((0x81, 0x80 | len(msg))) + mask + masked
+                sock.sendall(frame)
+
+                hdr = sock.recv(2)
+                self.assertEqual(hdr[0], 0x81)
+                length = hdr[1] & 0x7F
+                if length == 126:
+                    length = struct.unpack("!H", sock.recv(2))[0]
+                body = b""
+                while len(body) < length:
+                    body += sock.recv(length - len(body))
+                pong = json.loads(body.decode("utf-8"))
+                self.assertEqual(pong["type"], "status")
+                self.assertEqual(pong["ping_ts"], 987654)
+            finally:
+                sock.close()
+        finally:
+            ws_srv.stop()
+
+
 if __name__ == "__main__":
     unittest.main()

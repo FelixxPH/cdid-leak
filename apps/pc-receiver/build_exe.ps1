@@ -31,20 +31,6 @@ function Sign-Binary([string]$Path) {
     }
 }
 
-function Find-ISCC {
-    $cmd = Get-Command iscc -ErrorAction SilentlyContinue
-    if ($cmd) { return $cmd.Source }
-    $candidates = @(
-        (Join-Path $env:LOCALAPPDATA "Programs\Inno Setup 6\ISCC.exe"),
-        "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
-        "C:\Program Files\Inno Setup 6\ISCC.exe"
-    )
-    foreach ($c in $candidates) {
-        if (Test-Path $c) { return $c }
-    }
-    return $null
-}
-
 Push-Location $ScriptDir
 try {
     python -m PyInstaller --version | Out-Null
@@ -55,33 +41,23 @@ try {
 
 try {
     python -m PyInstaller --clean --noconfirm cdid_freecam_pc.spec
-    $BuiltExe = Join-Path $ScriptDir "dist\cdid-freecam-pc.exe"
-    if (-not (Test-Path $BuiltExe)) {
-        throw "Build selesai tetapi $BuiltExe tidak ditemukan."
-    }
-    Sign-Binary $BuiltExe
-
-    $ISCC = Find-ISCC
-    if (-not $ISCC) {
-        throw "Inno Setup 6 (ISCC.exe) tidak ditemukan. Pasang dengan: winget install JRSoftware.InnoSetup --scope user"
-    }
-    & $ISCC (Join-Path $ScriptDir "installer.iss")
-    if ($LASTEXITCODE -ne 0) {
-        throw "Kompilasi Inno Setup installer gagal."
-    }
-
     $SetupExe = Join-Path $ScriptDir "dist\cdid-freecam-setup.exe"
     if (-not (Test-Path $SetupExe)) {
-        throw "Installer $SetupExe tidak ditemukan."
+        throw "Build selesai tetapi $SetupExe tidak ditemukan."
     }
     Sign-Binary $SetupExe
 
     New-Item -ItemType Directory -Force -Path $DownloadsDir | Out-Null
     Copy-Item -Force $SetupExe (Join-Path $DownloadsDir "cdid-freecam-setup.exe")
     Remove-Item -Force (Join-Path $DownloadsDir "cdid-freecam-pc.exe") -ErrorAction SilentlyContinue
-    node (Join-Path $RepoRoot "scripts\stage-freecam-downloads.mjs")
-    if ($LASTEXITCODE -ne 0) { throw "Gagal memperbarui downloads/release.json." }
-    Write-Host "[ok] cdid-freecam-setup.exe siap di downloads/cdid-freecam-setup.exe"
+    Remove-Item -Force (Join-Path $DownloadsDir "cdid-freecam-android.apk") -ErrorAction SilentlyContinue
+
+    $SizeBytes = (Get-Item $SetupExe).Length
+    $SizeMb = [Math]::Round($SizeBytes / 1MB, 2)
+    Write-Host "[ok] cdid-freecam-setup.exe siap ($SizeMb MiB)"
+    if ($SizeBytes -gt 25MB) {
+        Write-Warning "[warn] Ukuran $SizeMb MiB melebihi batas 25 MiB Cloudflare Pages."
+    }
 } finally {
     Pop-Location
 }
