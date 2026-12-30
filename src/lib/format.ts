@@ -55,8 +55,12 @@ export function isNewAccessCar(passes: string[]): boolean {
   return passes.includes('NewCar');
 }
 
-export function isRecentlyUpdatedCar(updatedUnixSec: number, passes: string[]): boolean {
-  return isUpdatedCar(updatedUnixSec) || isNewAccessCar(passes);
+export function isRecentlyNewCar(addedUnixSec: number, passes: string[]): boolean {
+  return isNewCar(addedUnixSec) || isNewAccessCar(passes);
+}
+
+export function isRecentlyUpdatedCar(updatedUnixSec: number, _passes?: string[]): boolean {
+  return isUpdatedCar(updatedUnixSec);
 }
 
 export const LABELS: Record<string, string> = {

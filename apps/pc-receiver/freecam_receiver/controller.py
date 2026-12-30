@@ -26,6 +26,8 @@ RMB_IDLE_RELEASE_SEC = 0.18
 CHORD_HOLD_SEC = 0.035
 REC_COOLDOWN_SEC = 1.5
 ROLL_DOUBLE_TAP_GUARD_SEC = 0.85
+AUTO_UI_POLL_SEC = 0.85
+AUTO_UI_FIX_COOLDOWN_SEC = 1.6
 
 
 @dataclass(frozen=True)
@@ -47,6 +49,7 @@ class ControllerSnapshot:
     event_log: tuple[str, ...] = ()
     recording_busy: bool = False
     access_code: str = ""
+    ui_state: str = "unknown"
 
 
 class FreecamController:
@@ -62,6 +65,7 @@ class FreecamController:
         media_hub: MediaHub | None = None,
         on_media_ready: Callable[[], None] | None = None,
         access_code: str | None = None,
+        ui_state_detector: Callable[[], str] | None = None,
     ) -> None:
         self._driver = driver
         self._focus_checker = focus_checker
@@ -71,6 +75,11 @@ class FreecamController:
         self._media_hub = media_hub
         self._on_media_ready = on_media_ready
         self._access_code = (access_code or "").strip().upper()
+        self._ui_state_detector = ui_state_detector
+        self._ui_state = "unknown"
+        self._last_ui_poll_at = -10.0
+        self._last_ui_fix_at = -10.0
+        self._calibrating = False
         self._lock = threading.RLock()
 
         self._auto_freecam_enabled = auto_freecam_enabled
@@ -414,19 +423,47 @@ class FreecamController:
             if action == "stop_cine":
                 self._release_all_locked("Cine dihentikan")
                 if self._cine_active and info is not None and info.is_roblox:
-                    self._trigger_cine_chord_locked()
+                    should_toggle = True
+                    if self._ui_state_detector is not None:
+                        st_now = self._ui_state_detector()
+                        self._ui_state = st_now
+                        should_toggle = st_now != "freecam_off"
+                    if should_toggle:
+                        self._trigger_cine_chord_locked()
                 self._cine_active = False
+                self._ui_state = "freecam_off"
                 return self._status_dict_locked()
 
             if info is not None and not self._apply_focus_locked(info):
                 return self._status_dict_locked()
 
             if action == "start_cine":
-                self._trigger_cine_chord_locked()
-                self._cine_active = True
-                self._session_auto_triggered = True
-                self._last_message = "Cine aktif (Shift+L)"
-                self._record_event_locked("Cine aktif (Shift+L)")
+                if self._ui_state_detector is not None:
+                    st_now = self._ui_state_detector()
+                    self._ui_state = st_now
+                    if st_now == "menu_open":
+                        self._tap_key_locked("ESC")
+                        self._sleep(0.22)
+                        st_now = self._ui_state_detector()
+                        self._ui_state = st_now
+                    if st_now == "freecam_on":
+                        self._cine_active = True
+                        self._session_auto_triggered = True
+                        self._last_message = "Cine aktif"
+                        self._record_event_locked("Cine sudah aktif")
+                    else:
+                        self._trigger_cine_chord_locked()
+                        self._cine_active = True
+                        self._ui_state = "freecam_on"
+                        self._session_auto_triggered = True
+                        self._last_message = "Cine aktif (Shift+L)"
+                        self._record_event_locked("Cine aktif (Shift+L)")
+                else:
+                    self._trigger_cine_chord_locked()
+                    self._cine_active = True
+                    self._session_auto_triggered = True
+                    self._last_message = "Cine aktif (Shift+L)"
+                    self._record_event_locked("Cine aktif (Shift+L)")
             elif action == "reset_cine":
                 self._release_all_locked("Reset Cine (Shift+L x2)")
                 self._trigger_cine_chord_locked()
@@ -435,7 +472,11 @@ class FreecamController:
                 self._cine_active = True
                 self._record_event_locked("Reset Cine (Shift+L x2)")
             elif action == "calibrate_pitch":
-                self._run_pitch_calibration_locked()
+                self._calibrating = True
+                try:
+                    self._run_pitch_calibration_locked()
+                finally:
+                    self._calibrating = False
                 self._last_message = "Kalibrasi 90° selesai"
                 self._record_event_locked("Kalibrasi 90° selesai")
             elif action == "toggle_freecam":
@@ -536,14 +577,29 @@ class FreecamController:
             return self._status_dict_locked()
 
     def tick_watchdog(self) -> bool:
-        """Release all keys on timeout or lost Roblox focus; returns True if state changed."""
-        # Query Win32 foreground process outside _lock so GUI snapshot() never stalls.
+        """Release all keys on timeout or lost Roblox focus; auto-manage CDID menu/freecam state."""
+        # Query Win32 foreground process & UI state outside _lock so GUI snapshot() never stalls.
         info = self._focus_checker()
+        now_pre = self._clock()
+        polled_ui: str | None = None
+        if (
+            self._ui_state_detector is not None
+            and info.is_roblox
+            and not self._calibrating
+            and (now_pre - self._last_ui_poll_at) >= AUTO_UI_POLL_SEC
+        ):
+            self._last_ui_poll_at = now_pre
+            polled_ui = self._ui_state_detector()
+
         with self._lock:
             now = self._clock()
             changed = False
             prev_focused = self._last_focus.is_roblox
             self._last_focus = info
+
+            if polled_ui is not None and polled_ui != self._ui_state:
+                self._ui_state = polled_ui
+                changed = True
 
             if self._connected and (now - self._last_packet_at) > HEARTBEAT_TIMEOUT_SEC:
                 self._release_all_locked("Timeout > 1 detik, semua tombol dilepas")
@@ -562,6 +618,31 @@ class FreecamController:
                     changed = True
             elif prev_focused != info.is_roblox:
                 changed = True
+
+            if (
+                polled_ui is not None
+                and info.is_roblox
+                and self._connected
+                and self._cine_active
+                and not self._calibrating
+                and (now - self._last_ui_fix_at) >= AUTO_UI_FIX_COOLDOWN_SEC
+            ):
+                if polled_ui == "menu_open":
+                    if self._held_keys or self._rmb_held:
+                        self._release_all_locked("Menu terbuka")
+                    self._tap_key_locked("ESC")
+                    self._last_ui_fix_at = now
+                    self._record_event_locked("Menu -> ESC")
+                    changed = True
+                elif polled_ui == "freecam_off":
+                    if self._held_keys or self._rmb_held:
+                        self._release_all_locked("Freecam mati")
+                    self._trigger_cine_chord_locked()
+                    self._last_ui_fix_at = now
+                    self._ui_state = "freecam_on"
+                    self._record_event_locked("Freecam mati -> Shift+L")
+                    changed = True
+
             self._cached_snapshot = self._build_snapshot_locked()
             return changed
 
@@ -575,6 +656,7 @@ class FreecamController:
             "recording_busy": self._recording_busy,
             "keys": sorted(self._held_keys),
             "message": self._last_message,
+            "ui_state": self._ui_state,
         }
 
     def _build_snapshot_locked(self) -> ControllerSnapshot:
@@ -597,6 +679,7 @@ class FreecamController:
             event_log=tuple(self._event_log),
             recording_busy=self._recording_busy,
             access_code=self._access_code,
+            ui_state=self._ui_state,
         )
 
     def snapshot(self) -> ControllerSnapshot:

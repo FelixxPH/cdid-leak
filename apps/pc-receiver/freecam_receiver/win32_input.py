@@ -38,6 +38,7 @@ SCAN_CODES: dict[str, int] = {
     "P": 0x19,
     "L": 0x26,
     "LSHIFT": 0x2A,
+    "ESC": 0x01,
 }
 
 
@@ -236,6 +237,7 @@ MAC_KEYCODES: dict[str, int] = {
     "P": 35,
     "L": 37,
     "LSHIFT": 56,
+    "ESC": 53,
 }
 
 # X11 keysyms for xdotool
@@ -253,6 +255,7 @@ LINUX_X11_KEYSYMS: dict[str, str] = {
     "P": "p",
     "L": "l",
     "LSHIFT": "Shift_L",
+    "ESC": "Escape",
 }
 
 # Linux evdev keycodes for ydotool
@@ -270,6 +273,7 @@ LINUX_EVDEV_CODES: dict[str, int] = {
     "P": 25,
     "L": 38,
     "LSHIFT": 42,
+    "ESC": 1,
 }
 
 

@@ -1,5 +1,5 @@
 import { Gift, RotateCcw, Search, Shuffle } from 'lucide-react';
-import { type CSSProperties, useEffect, useMemo, useState } from 'react';
+import { type CSSProperties, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { getCachedGameData, loadGameData } from '../lib/catalog';
 import { formatNumber, formatRupiah } from '../lib/format';
@@ -93,8 +93,12 @@ export function BoxesPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const [gameData, setGameData] = useState<GameData | null>(() => getCachedGameData());
   const [loading, setLoading] = useState(() => !getCachedGameData());
-  const [itemQuery, setItemQuery] = useState('');
-  const [selectedTierIdx, setSelectedTierIdx] = useState<number>(0);
+  const [itemQuery, setItemQuery] = useState(() => searchParams.get('q') ?? '');
+  const [selectedTierIdx, setSelectedTierIdx] = useState<number>(() => {
+    const raw = Number.parseInt(searchParams.get('tier') ?? '0', 10);
+    return Number.isFinite(raw) && raw >= 0 ? raw : 0;
+  });
+  const prevBoxIdRef = useRef<string | null>(null);
 
   const [pulls, setPulls] = useState<PullResult[]>([]);
   const [lastBatch, setLastBatch] = useState<PullResult[]>([]);
@@ -125,15 +129,38 @@ export function BoxesPage() {
   }, [boxes, requestedBox]);
 
   useEffect(() => {
+    const currId = activeBox?.id ?? null;
+    if (prevBoxIdRef.current !== null && currId !== null && prevBoxIdRef.current !== currId) {
+      setPulls([]);
+      setLastBatch([]);
+    }
+    if (currId !== null) {
+      prevBoxIdRef.current = currId;
+    }
+  }, [activeBox?.id]);
+
+  useEffect(() => {
+    const next = new URLSearchParams(searchParams);
+    if (selectedTierIdx > 0) next.set('tier', String(selectedTierIdx));
+    else next.delete('tier');
+    const q = itemQuery.trim();
+    if (q) next.set('q', q);
+    else next.delete('q');
+    if (next.toString() !== searchParams.toString()) {
+      setSearchParams(next, { replace: true });
+    }
+  }, [selectedTierIdx, itemQuery, searchParams, setSearchParams]);
+
+  const selectBox = (boxId: string) => {
+    if (boxId === activeBox?.id) return;
     setItemQuery('');
     setSelectedTierIdx(0);
     setPulls([]);
     setLastBatch([]);
-  }, [activeBox?.id]);
-
-  const selectBox = (boxId: string) => {
     const next = new URLSearchParams(searchParams);
     next.set('box', boxId);
+    next.delete('tier');
+    next.delete('q');
     setSearchParams(next, { replace: true });
   };
 
@@ -186,7 +213,8 @@ export function BoxesPage() {
 
   const spins50 = topTier ? spinsForProbability(topTier.effChance, 0.5) : null;
   const spins90 = topTier ? spinsForProbability(topTier.effChance, 0.9) : null;
-  const activeTier = activeBox.tiers[selectedTierIdx] ?? activeBox.tiers[0];
+  const safeTierIdx = Math.min(selectedTierIdx, Math.max(0, activeBox.tiers.length - 1));
+  const activeTier = activeBox.tiers[safeTierIdx] ?? activeBox.tiers[0];
   const qNorm = itemQuery.trim().toLowerCase();
 
   const displayedItems = (() => {
@@ -347,7 +375,7 @@ export function BoxesPage() {
           <div className="box-right-head">
             <div className="tier-pill-row" role="tablist" aria-label="Pilih Tier">
               {activeBox.tiers.map((tier, idx) => {
-                const isSel = !qNorm && idx === selectedTierIdx;
+                const isSel = !qNorm && idx === safeTierIdx;
                 return (
                   <button
                     key={`${tier.name}-${idx}`}
@@ -383,7 +411,7 @@ export function BoxesPage() {
           </div>
 
           <div className="panel-scroll box-items-scroll">
-            <div className="tier-grid panel-enter" key={`${activeBox.id}-${qNorm ? 'q' : selectedTierIdx}`}>
+            <div className="tier-grid panel-enter" key={`${activeBox.id}-${qNorm ? 'q' : safeTierIdx}`}>
               {displayedItems.map(({ item, tierName, tierColor }, idx) => {
                 const tierStyle = { '--tier-color': tierColor } as CSSProperties;
                 const content = (

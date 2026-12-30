@@ -12,6 +12,7 @@ import time
 from pathlib import Path
 
 from . import __version__
+from .capture import capture_roblox_ui_state
 from .controller import FreecamController
 from .installer_ui import is_installed_location, run_installer_ui, run_uninstaller_ui
 from .media_hub import MediaHub
@@ -69,7 +70,7 @@ def _run_headless(server: FreecamServer, web_server: WebControllerServer) -> Non
     last_line = ""
     while not stopped:
         snap = server.snapshot()
-        line = f"conn={snap.connected} tx={snap.transport} peer={snap.client_ip or '-'} roblox={snap.roblox_focused}"
+        line = f"conn={snap.connected} ui={snap.ui_state} peer={snap.client_ip or '-'} roblox={snap.roblox_focused}"
         if line != last_line:
             print(line)
             last_line = line
@@ -104,40 +105,12 @@ def _apply_dark_titlebar(root) -> None:
         pass
 
 
-def _open_media_folder() -> None:
-    if sys.platform == "win32":
-        user_profile = os.environ.get("USERPROFILE") or str(Path.home())
-        folder = Path(user_profile) / "Pictures" / "CDID Freecam"
-    else:
-        folder = Path.home() / "Pictures" / "CDID Freecam"
-    folder.mkdir(parents=True, exist_ok=True)
-    if sys.platform == "win32":
-        try:
-            os.startfile(str(folder))  # noqa: S606
-        except OSError:
-            pass
-    elif sys.platform == "darwin":
-        import subprocess
-
-        try:
-            subprocess.Popen(["open", str(folder)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        except OSError:
-            pass
-    else:
-        import subprocess
-
-        try:
-            subprocess.Popen(["xdg-open", str(folder)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        except OSError:
-            pass
-
-
 def _draw_qr(canvas, url: str) -> None:
     canvas.delete("all")
     try:
         matrix = encode_qr(url)
     except Exception:
-        canvas.create_text(78, 78, text="QR unavailable", fill="#64748B", font=("Segoe UI", 9))
+        canvas.create_text(78, 78, text="QR unavailable", fill="#8B95A5", font=("Segoe UI", 9))
         return
     n = len(matrix)
     quiet = 2
@@ -184,7 +157,7 @@ def _run_studio_gui(
         except Exception:
             pass
     root.configure(bg=bg)
-    root.resizable(True, True)
+    root.resizable(False, False)
 
     state: dict = {
         "ready": False,
@@ -196,8 +169,8 @@ def _run_studio_gui(
         "fw_busy": False,
         "closing": False,
         "update_info": None,
-        "update_status": "Memeriksa update...",
         "update_busy": False,
+        "last_connected_ui": None,
     }
 
     def copy_text(val: str, btn: tk.Button, restore_label: str) -> None:
@@ -209,7 +182,7 @@ def _run_studio_gui(
         root.after(1400, lambda: btn.configure(text=restore_label, fg=text_primary))
 
     # Header bar
-    header = tk.Frame(root, bg=surface, padx=20, pady=12)
+    header = tk.Frame(root, bg=surface, padx=18, pady=12)
     header.pack(fill="x")
     tk.Frame(root, bg=border, height=1).pack(fill="x")
 
@@ -218,17 +191,15 @@ def _run_studio_gui(
     logo_path = _find_asset_path("logo_studio.png")
     if logo_path:
         root._logo_img = tk.PhotoImage(file=logo_path)  # type: ignore[attr-defined]
-        tk.Label(brand, image=root._logo_img, bg=surface, bd=0).pack(side="left", padx=(0, 12))  # type: ignore[attr-defined]
+        tk.Label(brand, image=root._logo_img, bg=surface, bd=0).pack(side="left", padx=(0, 10))  # type: ignore[attr-defined]
 
     tcol = tk.Frame(brand, bg=surface)
     tcol.pack(side="left")
-    tk.Label(tcol, text="CDID Freecam Studio", font=("Segoe UI", 13, "bold"), fg=text_primary, bg=surface).pack(anchor="w")
-    tk.Label(tcol, text=f"LixLabs  |  v{__version__}", font=("Segoe UI", 8), fg=muted, bg=surface).pack(anchor="w")
+    tk.Label(tcol, text="CDID Freecam Studio", font=(ui_font, 12, "bold"), fg=text_primary, bg=surface).pack(anchor="w")
+    tk.Label(tcol, text=f"v{__version__}", font=(ui_font, 8), fg=muted, bg=surface).pack(anchor="w")
 
     right_hdr = tk.Frame(header, bg=surface)
     right_hdr.pack(side="right")
-    update_lbl = tk.Label(right_hdr, text=state["update_status"], font=("Segoe UI", 8), fg=muted, bg=surface)
-    update_lbl.pack(side="left", padx=(0, 10))
 
     def start_auto_update() -> None:
         info: UpdateInfo | None = state["update_info"]
@@ -239,17 +210,10 @@ def _run_studio_gui(
 
         def _worker() -> None:
             try:
-                dl = download_update(
-                    info,
-                    on_progress=lambda got, tot: state.update(
-                        update_status=f"Unduh {int(got * 100 / tot)}%" if tot else "Mengunduh..."
-                    ),
-                )
-                state["update_status"] = "Membuka updater..."
+                dl = download_update(info)
                 launch_installer_update(dl)
                 state["closing"] = True
-            except Exception as err:
-                state["update_status"] = f"Update gagal: {err}"
+            except Exception:
                 state["update_busy"] = False
 
         threading.Thread(target=_worker, name="fc-update-dl", daemon=True).start()
@@ -264,52 +228,50 @@ def _run_studio_gui(
         activeforeground="#FFFFFF",
         relief="flat",
         bd=0,
-        font=("Segoe UI", 8, "bold"),
+        font=(ui_font, 8, "bold"),
         padx=10,
         pady=5,
         cursor="hand2",
     )
 
-    # Two-column studio body (auto-sized for high-DPI displays)
-    body = tk.Frame(root, bg=bg, padx=18, pady=14)
+    # Single-column body
+    body = tk.Frame(root, bg=bg, padx=16, pady=14)
     body.pack(fill="both", expand=True)
-    body.grid_columnconfigure(0, weight=0, minsize=340)
-    body.grid_columnconfigure(1, weight=1, minsize=400)
-    body.grid_rowconfigure(0, weight=1)
 
-    left = tk.Frame(body, bg=bg)
-    left.grid(row=0, column=0, sticky="nsew", padx=(0, 14))
+    # Pairing card (hides QR while connected)
+    pair_card = tk.Frame(body, bg=surface, highlightbackground=border, highlightthickness=1, padx=14, pady=12)
+    pair_card.pack(fill="x", pady=(0, 10))
 
-    right = tk.Frame(body, bg=bg)
-    right.grid(row=0, column=1, sticky="nsew")
+    pairing_wrap = tk.Frame(pair_card, bg=surface)
+    pairing_wrap.pack(fill="x")
 
-    def card(parent, title: str, pad_y: int = 10):
-        box = tk.Frame(parent, bg=surface, highlightbackground=border, highlightthickness=1, padx=14, pady=pad_y)
-        box.pack(fill="x", pady=(0, 10))
-        tk.Label(box, text=title, font=("Segoe UI", 8, "bold"), fg=text_sub, bg=surface).pack(anchor="w")
-        return box
+    tk.Label(pairing_wrap, text="AKSES HP", font=(ui_font, 8, "bold"), fg=text_sub, bg=surface).pack(anchor="w")
 
-    # Left: Phone Web Access + QR
-    qr_card = card(left, "AKSES BROWSER HP (TANPA INSTALL)")
+    qr_wrap = tk.Frame(pairing_wrap, bg=surface, pady=8)
+    qr_wrap.pack(fill="x")
+    qr_canvas = tk.Canvas(qr_wrap, width=156, height=156, bg="#FFFFFF", highlightthickness=1, highlightbackground=border)
+    qr_canvas.pack()
+    tk.Label(qr_wrap, text="Scan QR", font=(ui_font, 8), fg=muted, bg=surface).pack(pady=(6, 0))
+
     url_lbl = tk.Label(
-        qr_card,
-        text="https://000.000.000.000:5443",
-        font=("Consolas", 9, "bold"),
+        pairing_wrap,
+        text="Menyiapkan server...",
+        font=(mono_font, 8, "bold"),
         fg=accent,
         bg=bg,
         padx=10,
-        pady=7,
+        pady=6,
         anchor="w",
     )
-    url_lbl.pack(fill="x", pady=(7, 8))
+    url_lbl.pack(fill="x", pady=(2, 6))
 
-    code_row = tk.Frame(qr_card, bg=bg, padx=10, pady=6)
+    code_row = tk.Frame(pairing_wrap, bg=bg, padx=10, pady=6)
     code_row.pack(fill="x", pady=(0, 8))
-    tk.Label(code_row, text="KODE AKSES (MAKS 1 SESI)", font=(ui_font, 7, "bold"), fg=muted, bg=bg).pack(side="left")
+    tk.Label(code_row, text="KODE", font=(ui_font, 7, "bold"), fg=muted, bg=bg).pack(side="left")
     code_lbl = tk.Label(code_row, text=web_server.access_code or "-", font=(mono_font, 10, "bold"), fg=text_primary, bg=bg)
     code_lbl.pack(side="right")
 
-    copy_row = tk.Frame(qr_card, bg=surface)
+    copy_row = tk.Frame(pairing_wrap, bg=surface)
     copy_row.pack(fill="x")
     btn_copy_url = tk.Button(
         copy_row,
@@ -373,20 +335,38 @@ def _run_studio_gui(
     )
     btn_rotate_code.pack(side="left", padx=(6, 0))
 
-    qr_wrap = tk.Frame(qr_card, bg=surface, pady=8)
-    qr_wrap.pack(fill="x")
-    qr_canvas = tk.Canvas(qr_wrap, width=156, height=156, bg="#FFFFFF", highlightthickness=1, highlightbackground=border)
-    qr_canvas.pack()
-    tk.Label(
-        qr_wrap,
-        text="Scan QR dari kamera HP di Wi-Fi yang sama",
-        font=("Segoe UI", 8),
-        fg=muted,
-        bg=surface,
-    ).pack(pady=(6, 0))
+    # Connected compact view (replaces QR while phone is connected)
+    connected_wrap = tk.Frame(pair_card, bg=surface)
+    conn_info_row = tk.Frame(connected_wrap, bg=surface)
+    conn_info_row.pack(fill="x")
+    conn_dot = tk.Canvas(conn_info_row, width=9, height=9, bg=surface, highlightthickness=0)
+    conn_dot.pack(side="left", padx=(0, 8))
+    conn_dot.create_oval(1, 1, 8, 8, fill=ok, outline="")
+    conn_ip_lbl = tk.Label(conn_info_row, text="Terhubung", font=(ui_font, 9, "bold"), fg=ok, bg=surface)
+    conn_ip_lbl.pack(side="left")
 
-    # Left: Server & Firewall status
-    srv_card = card(left, "STATUS SERVER & FIREWALL")
+    kick_btn = tk.Button(
+        conn_info_row,
+        text="Putus",
+        command=lambda: web_server.kick_active_session("Sesi diputus dari PC"),
+        bg=raised,
+        fg="#FCA5A5",
+        activebackground=border,
+        activeforeground="#FFFFFF",
+        relief="flat",
+        bd=0,
+        highlightbackground=border,
+        highlightthickness=1,
+        font=(ui_font, 8, "bold"),
+        padx=10,
+        pady=4,
+        cursor="hand2",
+    )
+    kick_btn.pack(side="right")
+
+    # Compact status card (3 rows only)
+    srv_card = tk.Frame(body, bg=surface, highlightbackground=border, highlightthickness=1, padx=14, pady=8)
+    srv_card.pack(fill="x")
 
     def status_row(parent, label: str, first: bool = False):
         if not first:
@@ -396,16 +376,16 @@ def _run_studio_gui(
         dot = tk.Canvas(r, width=9, height=9, bg=surface, highlightthickness=0)
         dot.pack(side="left", padx=(0, 8))
         oval = dot.create_oval(1, 1, 8, 8, fill=muted, outline="")
-        tk.Label(r, text=label, font=("Segoe UI", 9), fg=text_sub, bg=surface).pack(side="left")
+        tk.Label(r, text=label, font=(ui_font, 9), fg=text_sub, bg=surface).pack(side="left")
         wrap = tk.Frame(r, bg=surface)
         wrap.pack(side="right")
-        val = tk.Label(wrap, text="-", font=("Segoe UI", 9, "bold"), fg=text_primary, bg=surface)
+        val = tk.Label(wrap, text="-", font=(ui_font, 9, "bold"), fg=text_primary, bg=surface)
         val.pack(side="left")
         return dot, oval, val, wrap
 
     perm_label, perm_init_ok, perm_btn_text = get_platform_permission_info()
-    https_dot, https_oval, https_val, _ = status_row(srv_card, "HTTPS Gyro (:5443)", first=True)
-    http_dot, http_oval, http_val, _ = status_row(srv_card, "HTTP Web (:5007)")
+    focus_dot, focus_oval, focus_val, _ = status_row(srv_card, "Roblox", first=True)
+    srv_dot, srv_oval, srv_val, _ = status_row(srv_card, "Server")
     fw_dot, fw_oval, fw_val, fw_right = status_row(srv_card, perm_label)
 
     def request_fw_async() -> None:
@@ -439,75 +419,18 @@ def _run_studio_gui(
         cursor="hand2",
     )
 
-    # Right: Live Telemetry + Key Matrix
-    tel_card = card(right, "TELEMETRI LIVE")
-    conn_dot, conn_oval, conn_val, conn_right = status_row(tel_card, "Koneksi HP", first=True)
-    focus_dot, focus_oval, focus_val, _ = status_row(tel_card, "Window Roblox")
+    def fit_window() -> None:
+        root.update_idletasks()
+        win_w = 396
+        win_h = max(180, root.winfo_reqheight() + 4)
+        scr_w = root.winfo_screenwidth()
+        scr_h = root.winfo_screenheight()
+        sx = max(0, (scr_w - win_w) // 2)
+        sy = max(24, (scr_h - win_h) // 2)
+        root.geometry(f"{win_w}x{win_h}+{sx}+{sy}")
 
-    kick_btn = tk.Button(
-        conn_right,
-        text="Putus",
-        command=lambda: web_server.kick_active_session("Sesi diputus dari PC"),
-        bg=raised,
-        fg="#FCA5A5",
-        activebackground=border,
-        activeforeground="#FFFFFF",
-        relief="flat",
-        bd=0,
-        highlightbackground=border,
-        highlightthickness=1,
-        font=(ui_font, 8, "bold"),
-        padx=8,
-        pady=2,
-        cursor="hand2",
-    )
-
-    key_row = tk.Frame(tel_card, bg=surface, pady=6)
-    key_row.pack(fill="x")
-    key_badges: dict[str, tk.Label] = {}
-    for idx, k in enumerate(("W", "A", "S", "D", "Q", "E", "Z", "C")):
-        key_row.grid_columnconfigure(idx, weight=1, uniform="keys")
-        lbl = tk.Label(
-            key_row,
-            text=k,
-            font=("Consolas", 9, "bold"),
-            fg=muted,
-            bg=bg,
-            highlightbackground=border,
-            highlightthickness=1,
-            pady=3,
-        )
-        lbl.grid(row=0, column=idx, sticky="ew", padx=(0 if idx == 0 else 4, 0))
-        key_badges[k] = lbl
-
-    # Right: Event log
-    log_card = card(right, "LOG AKTIVITAS", pad_y=8)
-    log_lbl = tk.Label(
-        log_card,
-        text="Memulai server...",
-        font=("Consolas", 8),
-        fg=text_sub,
-        bg=bg,
-        justify="left",
-        anchor="nw",
-        padx=8,
-        pady=5,
-        height=4,
-    )
-    log_lbl.pack(fill="x", pady=(6, 0))
-
-    # Size window dynamically from actual rendered DPI dimensions so nothing ever clips.
-    root.update_idletasks()
-    scr_w = root.winfo_screenwidth()
-    scr_h = root.winfo_screenheight()
-    win_w = min(scr_w - 40, max(820, root.winfo_reqwidth() + 12))
-    win_h = min(scr_h - 60, max(520, root.winfo_reqheight() + 12))
-    sx = max(0, (scr_w - win_w) // 2)
-    sy = max(20, (scr_h - win_h) // 2)
-    root.geometry(f"{win_w}x{win_h}+{sx}+{sy}")
-    root.minsize(win_w, win_h)
+    fit_window()
     _apply_dark_titlebar(root)
-    url_lbl.configure(text=state["url"])
 
     def on_close() -> None:
         state["closing"] = True
@@ -536,9 +459,6 @@ def _run_studio_gui(
         info = check_for_update(__version__, timeout=5.0)
         if info is not None:
             state["update_info"] = info
-            state["update_status"] = f"Update tersedia: v{info.version}"
-        else:
-            state["update_status"] = "Versi terbaru"
 
     threading.Thread(target=startup_worker, name="fc-startup", daemon=True).start()
     threading.Thread(target=update_check_worker, name="fc-upd-check", daemon=True).start()
@@ -551,30 +471,42 @@ def _run_studio_gui(
                 pass
             return
 
+        snap = server.snapshot()
         url_lbl.configure(text=state["url"])
         code_lbl.configure(text=web_server.access_code or "-")
+
         if state["ready"] and state["url"] != state["qr_url"]:
             state["qr_url"] = state["url"]
             _draw_qr(qr_canvas, state["url"])
 
-        update_lbl.configure(text=state["update_status"])
+        # Hide QR pairing block while connected; bring it back on disconnect.
+        if snap.connected != state["last_connected_ui"]:
+            state["last_connected_ui"] = snap.connected
+            if snap.connected:
+                pairing_wrap.pack_forget()
+                connected_wrap.pack(fill="x")
+            else:
+                connected_wrap.pack_forget()
+                pairing_wrap.pack(fill="x")
+            fit_window()
+
+        if snap.connected:
+            conn_ip_lbl.configure(text=f"Terhubung · {snap.client_ip}")
+
         if state["update_info"] is not None and not state["update_busy"]:
             update_btn.configure(text=f"Update v{state['update_info'].version}")
             if not update_btn.winfo_ismapped():
                 update_btn.pack(side="left")
 
         if state["https_ok"]:
-            https_val.configure(text="Aktif (Gyro)", fg=ok)
-            https_dot.itemconfig(https_oval, fill=ok)
+            srv_val.configure(text=f"HTTPS :{web_server.https_port}", fg=ok)
+            srv_dot.itemconfig(srv_oval, fill=ok)
         elif state["ready"]:
-            https_val.configure(text="Nonaktif", fg=warn)
-            https_dot.itemconfig(https_oval, fill=warn)
+            srv_val.configure(text=f"HTTP :{web_server.http_port}", fg=warn)
+            srv_dot.itemconfig(srv_oval, fill=warn)
         else:
-            https_val.configure(text="Memulai...", fg=text_sub)
-            https_dot.itemconfig(https_oval, fill=muted)
-
-        http_val.configure(text="Aktif" if state["ready"] else "Memulai...", fg=ok if state["ready"] else text_sub)
-        http_dot.itemconfig(http_oval, fill=ok if state["ready"] else muted)
+            srv_val.configure(text="Memulai...", fg=text_sub)
+            srv_dot.itemconfig(srv_oval, fill=muted)
 
         if state["fw_ok"]:
             fw_val.configure(text="Aktif", fg=ok)
@@ -589,36 +521,25 @@ def _run_studio_gui(
                 if not fw_btn.winfo_ismapped():
                     fw_btn.pack(side="left", padx=(8, 0))
 
-        snap = server.snapshot()
-        if snap.connected:
-            conn_val.configure(text=f"1/1 · {snap.transport} · {snap.client_ip}", fg=ok)
-            conn_dot.itemconfig(conn_oval, fill=ok)
-            if not kick_btn.winfo_ismapped():
-                kick_btn.pack(side="left", padx=(8, 0))
-        else:
-            conn_val.configure(text="0/1 · Menunggu HP", fg=warn)
-            conn_dot.itemconfig(conn_oval, fill=warn)
-            kick_btn.pack_forget()
-
         if snap.roblox_focused:
-            focus_val.configure(text="Fokus", fg=ok)
-            focus_dot.itemconfig(focus_oval, fill=ok)
+            if snap.ui_state == "menu_open":
+                focus_val.configure(text="Menu", fg=warn)
+                focus_dot.itemconfig(focus_oval, fill=warn)
+            elif snap.ui_state == "freecam_off":
+                focus_val.configure(text="Cine OFF", fg=warn)
+                focus_dot.itemconfig(focus_oval, fill=warn)
+            elif snap.ui_state == "freecam_on":
+                focus_val.configure(text="Cine ON", fg=ok)
+                focus_dot.itemconfig(focus_oval, fill=ok)
+            else:
+                focus_val.configure(text="Fokus", fg=ok)
+                focus_dot.itemconfig(focus_oval, fill=ok)
         elif web_server.roblox_running or server._last_roblox_running:
-            focus_val.configure(text="Siap (Start Cine)", fg=accent)
+            focus_val.configure(text="Siap", fg=accent)
             focus_dot.itemconfig(focus_oval, fill=accent)
         else:
             focus_val.configure(text="Buka Roblox", fg=text_sub)
             focus_dot.itemconfig(focus_oval, fill=muted)
-
-        active = set(snap.active_keys)
-        for k, lbl in key_badges.items():
-            if k in active:
-                lbl.configure(bg=cta, fg="#FFFFFF", highlightbackground=accent)
-            else:
-                lbl.configure(bg=bg, fg=muted, highlightbackground=border)
-
-        if snap.event_log:
-            log_lbl.configure(text="\n".join(snap.event_log[-6:]))
 
         root.after(200, refresh)
 
@@ -670,10 +591,11 @@ def main(argv: list[str] | None = None) -> int:
     controller = FreecamController(
         driver=driver,
         focus_checker=focus.check,
-        auto_freecam_enabled=not args.no_auto_freecam if False else False,
+        auto_freecam_enabled=False,
         look_hold_rmb=not args.no_rmb_look,
         media_hub=media_hub,
         access_code=access_code,
+        ui_state_detector=capture_roblox_ui_state,
     )
     server = FreecamServer(
         controller=controller,

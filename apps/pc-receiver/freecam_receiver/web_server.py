@@ -354,6 +354,7 @@ class _WebRequestHandler(socketserver.BaseRequestHandler):
             roblox_running=status["roblox_focused"] or ws.roblox_running,
             recording_busy=status.get("recording_busy", False),
             rejected=status.get("rejected", ""),
+            ui_state=status.get("ui_state", ""),
         )
         return raw.decode("utf-8")
 
@@ -422,6 +423,7 @@ class _WebRequestHandler(socketserver.BaseRequestHandler):
                 "recording_busy": snap.recording_busy,
                 "keys": list(snap.active_keys),
                 "message": snap.last_message,
+                "ui_state": snap.ui_state,
             }
             return send_text(self._build_status_text(ws, st, host_ip))
 

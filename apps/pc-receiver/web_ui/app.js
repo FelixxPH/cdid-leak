@@ -87,6 +87,24 @@
   const btnDownload = document.getElementById('btnDownload');
   const btnClosePreview = document.getElementById('btnClosePreview');
 
+  const urlParams = new URLSearchParams(location.search);
+  const readNumParam = (key, fallback, min, max) => {
+    const raw = urlParams.get(key);
+    if (raw === null) return fallback;
+    const n = Number(raw);
+    if (!Number.isFinite(n)) return fallback;
+    return Math.min(max, Math.max(min, n));
+  };
+  const readBoolParam = (key, fallback) => {
+    const raw = urlParams.get(key);
+    if (raw === '1') return true;
+    if (raw === '0') return false;
+    return fallback;
+  };
+  const defaultAspectIdx = window.innerHeight > window.innerWidth ? 1 : 0;
+  const aspectParam = urlParams.get('aspect');
+  const parsedAspectIdx = aspectParam ? ASPECTS.indexOf(aspectParam) : -1;
+
   let ws = null;
   let streamWs = null;
   let streamRetryTimer = null;
@@ -100,41 +118,85 @@
   let rttMs = -1;
   let seq = 0;
   let cineStarted = false;
-  let showGrid = true;
-  let showHorizon = localStorage.getItem('cdid_horizon') !== '0';
-  let rollEnabled = localStorage.getItem('cdid_roll_on') !== '0';
-  let soundEnabled = localStorage.getItem('cdid_sound_on') !== '0';
-  let cleanHud = false;
-  let userPickedAspect = false;
-  let aspectIdx = window.innerHeight > window.innerWidth ? 1 : 0;
-  let isVideoMode = false;
+  let showGrid = readBoolParam('grid', true);
+  let showHorizon = readBoolParam('horizon', localStorage.getItem('cdid_horizon') !== '0');
+  let rollEnabled = readBoolParam('roll', localStorage.getItem('cdid_roll_on') !== '0');
+  let soundEnabled = readBoolParam('sound', localStorage.getItem('cdid_sound_on') !== '0');
+  let cleanHud = readBoolParam('clean', false);
+  const initialMenuOpen = readBoolParam('menu', false);
+  let menuIsOpen = false;
+  let userPickedAspect = parsedAspectIdx >= 0;
+  let aspectIdx = parsedAspectIdx >= 0 ? parsedAspectIdx : defaultAspectIdx;
+  let isVideoMode = urlParams.get('mode') === 'video';
   let isRecording = false;
   let recPending = false;
   let recPendingTimer = null;
   let recStartedAt = 0;
-  let targetZoom = 0;
+  let targetZoom = readNumParam('zoom', 0, -8, 14);
   let sentZoom = 0;
   let zoomDiv = 0;
 
   let gyroReady = false;
-  let invertY = localStorage.getItem('cdid_invert_y') === '1';
-  let rigMode = localStorage.getItem('cdid_rig_mode') || 'handheld';
+  let invertY = readBoolParam('invertY', localStorage.getItem('cdid_invert_y') === '1');
+  const rigParam = (urlParams.get('rig') || '').toLowerCase();
+  let rigMode = RIG_PROFILES[rigParam] ? rigParam : (localStorage.getItem('cdid_rig_mode') || 'handheld');
   if (!RIG_PROFILES[rigMode]) rigMode = 'handheld';
-  let joySpeed = Number(localStorage.getItem('cdid_joy_speed') || '1.0');
+  let joySpeed = readNumParam('joySpeed', Number(localStorage.getItem('cdid_joy_speed') || '1.0'), 0.2, 2.0);
   if (!Number.isFinite(joySpeed) || joySpeed < 0.2 || joySpeed > 2.0) joySpeed = 1.0;
-  let joySens = Number(localStorage.getItem('cdid_joy_sens') || '75');
+  let joySens = readNumParam('joySens', Number(localStorage.getItem('cdid_joy_sens') || '75'), 30, 100);
   if (!Number.isFinite(joySens) || joySens < 30 || joySens > 100) joySens = 75;
-  let altSpeed = Number(localStorage.getItem('cdid_alt_speed') || '1.0');
+  let altSpeed = readNumParam('altSpeed', Number(localStorage.getItem('cdid_alt_speed') || '1.0'), 0.2, 2.0);
   if (!Number.isFinite(altSpeed) || altSpeed < 0.2 || altSpeed > 2.0) altSpeed = 1.0;
-  let altSens = Number(localStorage.getItem('cdid_alt_sens') || '75');
+  let altSens = readNumParam('altSens', Number(localStorage.getItem('cdid_alt_sens') || '75'), 20, 100);
   if (!Number.isFinite(altSens) || altSens < 20 || altSens > 100) altSens = 75;
-  let gyroSens = Number(localStorage.getItem('cdid_gyro_sens') || '1.0');
+  let gyroSens = readNumParam('gyroSens', Number(localStorage.getItem('cdid_gyro_sens') || '1.0'), 0.4, 2.5);
   if (!Number.isFinite(gyroSens) || gyroSens < 0.4 || gyroSens > 2.5) gyroSens = 1.0;
-  let gyroSmooth = Number(localStorage.getItem('cdid_gyro_smooth') || '0.30');
+  let gyroSmooth = readNumParam('gyroSmooth', Number(localStorage.getItem('cdid_gyro_smooth') || '0.30'), 0.1, 0.6);
   if (!Number.isFinite(gyroSmooth) || gyroSmooth < 0.1 || gyroSmooth > 0.6) gyroSmooth = 0.30;
   let basePxPerRad = Number(localStorage.getItem('cdid_px_per_rad') || '360');
   if (!Number.isFinite(basePxPerRad) || basePxPerRad < 140 || basePxPerRad > 900) {
     basePxPerRad = 360;
+  }
+
+  let urlSyncTimer = null;
+  function writeUrlParamsNow() {
+    try {
+      const url = new URL(location.href);
+      const setOrDel = (k, v, isDefault) => {
+        if (isDefault) url.searchParams.delete(k);
+        else url.searchParams.set(k, v);
+      };
+      setOrDel('mode', 'video', !isVideoMode);
+      setOrDel('rig', rigMode, rigMode === 'handheld');
+      setOrDel('aspect', ASPECTS[aspectIdx], !userPickedAspect);
+      const zoomRounded = Math.round(targetZoom * 2) / 2;
+      setOrDel('zoom', String(zoomRounded), zoomRounded === 0);
+      setOrDel('grid', '0', showGrid);
+      setOrDel('horizon', showHorizon ? '1' : '0', showHorizon === true);
+      setOrDel('roll', rollEnabled ? '1' : '0', rollEnabled === true);
+      setOrDel('sound', soundEnabled ? '1' : '0', soundEnabled === true);
+      setOrDel('invertY', '1', !invertY);
+      setOrDel('clean', '1', !cleanHud);
+      setOrDel('menu', '1', !menuIsOpen);
+      setOrDel('joySpeed', joySpeed.toFixed(1), Math.abs(joySpeed - 1.0) < 0.001);
+      setOrDel('joySens', String(Math.round(joySens)), Math.round(joySens) === 75);
+      setOrDel('altSpeed', altSpeed.toFixed(1), Math.abs(altSpeed - 1.0) < 0.001);
+      setOrDel('altSens', String(Math.round(altSens)), Math.round(altSens) === 75);
+      setOrDel('gyroSens', gyroSens.toFixed(1), Math.abs(gyroSens - 1.0) < 0.001);
+      setOrDel('gyroSmooth', gyroSmooth.toFixed(2), Math.abs(gyroSmooth - 0.30) < 0.001);
+      if (url.toString() !== location.href) {
+        history.replaceState(null, '', url.toString());
+      }
+    } catch (_err) {
+      // Ignore history API errors.
+    }
+  }
+  function syncUrlParams() {
+    if (urlSyncTimer) clearTimeout(urlSyncTimer);
+    urlSyncTimer = setTimeout(() => {
+      urlSyncTimer = null;
+      writeUrlParamsNow();
+    }, 80);
   }
 
   let frameRect = null;
@@ -342,6 +404,7 @@
     btnCleanHud.classList.toggle('is-active', cleanHud);
     btnCleanHud.setAttribute('aria-pressed', cleanHud ? 'true' : 'false');
     if (cleanHud) setMenuOpen(false);
+    syncUrlParams();
   }
 
   const initialCode = (new URLSearchParams(location.search).get('code') || '').trim().toUpperCase();
@@ -397,7 +460,7 @@
     gateOverlay.classList.remove('is-hidden');
     if (reason === 'invalid_code') {
       sessionStorage.removeItem('cdid_access_code');
-      showCodeGate('Kode akses salah atau sudah diperbarui di PC.');
+      showCodeGate('Kode salah.');
     } else if (reason === 'session_full') {
       showBusyGate();
     }
@@ -431,8 +494,19 @@
       focusText.textContent = '-';
       focusText.className = 'focus-text';
     } else if (st.roblox_focused) {
-      focusText.textContent = 'Roblox';
-      focusText.className = 'focus-text is-ok';
+      if (st.ui_state === 'menu_open') {
+        focusText.textContent = 'Menu';
+        focusText.className = 'focus-text is-warn';
+      } else if (st.ui_state === 'freecam_off') {
+        focusText.textContent = 'Cine OFF';
+        focusText.className = 'focus-text is-warn';
+      } else if (st.ui_state === 'freecam_on') {
+        focusText.textContent = 'Cine ON';
+        focusText.className = 'focus-text is-ok';
+      } else {
+        focusText.textContent = 'Roblox';
+        focusText.className = 'focus-text is-ok';
+      }
     } else if (st.roblox_running) {
       focusText.textContent = 'Siap';
       focusText.className = 'focus-text is-ready';
@@ -673,7 +747,7 @@
         httpsNotice.classList.remove('hidden');
       }
       if (info.requires_code && !info.code_valid) {
-        showCodeGate(accessCode ? 'Kode akses tidak cocok. Periksa kode di aplikasi PC.' : '');
+        showCodeGate(accessCode ? 'Kode salah.' : '');
         return false;
       }
       if (accessCode) {
@@ -704,7 +778,7 @@
     const submitCode = () => {
       accessCode = codeInput.value.trim().toUpperCase();
       if (!accessCode) {
-        showCodeGate('Masukkan kode akses terlebih dahulu.');
+        showCodeGate('Masukkan kode.');
         return;
       }
       void tryConnectWithCode();
@@ -836,33 +910,34 @@
     const cG = Math.cos(g);
     const sG = Math.sin(g);
 
-    // Device-frame gravity = R^T * (0, 0, -1) = (-R[2][0], -R[2][1], -R[2][2]).
-    const gxDev = -(-cB * sG);
-    const gyDev = -(sB);
-    const gzDev = -(cB * cG);
+    // Upward world-Z vector in device frame = (upX, upY, upZ).
+    const upX = -cB * sG;
+    const upY = sB;
+    const upZ = cB * cG;
 
     // Unused Z yaw kept explicit for clarity of matrix reference.
     void cA;
     void sA;
 
     const angle = ((screenAngle() % 360) + 360) % 360;
-    let gx = gxDev;
-    let gy = gyDev;
+    let sx = upX;
+    let sy = upY;
     if (angle === 90) {
-      gx = -gyDev;
-      gy = gxDev;
+      sx = -upY;
+      sy = upX;
     } else if (angle === 180) {
-      gx = -gxDev;
-      gy = -gyDev;
+      sx = -upX;
+      sy = -upY;
     } else if (angle === 270) {
-      gx = gyDev;
-      gy = -gxDev;
+      sx = upY;
+      sy = -upX;
     }
 
-    const pitchDeg = Math.asin(Math.max(-1, Math.min(1, -gzDev))) * (180 / Math.PI);
+    const pitchDeg = Math.asin(Math.max(-1, Math.min(1, upZ))) * (180 / Math.PI);
     latestPitchDeg = pitchDeg;
     if (Math.abs(pitchDeg) < 76) {
-      latestRollDeg = Math.atan2(gx, gy) * (180 / Math.PI);
+      // Clockwise tilt (right edge down) -> positive roll -> 'C'; CCW -> negative -> 'Z'; level -> 0 deg.
+      latestRollDeg = Math.atan2(-sx, sy) * (180 / Math.PI);
     }
 
     if (!cineStarted || calStage === 1 || document.hidden) return;
@@ -988,10 +1063,12 @@
   }
 
   function setMenuOpen(open) {
-    menuPanel.classList.toggle('is-closed', !open);
-    btnMenu.setAttribute('aria-expanded', open ? 'true' : 'false');
-    btnMenu.classList.toggle('is-active', open);
-    menuPanel.setAttribute('aria-hidden', open ? 'false' : 'true');
+    menuIsOpen = Boolean(open);
+    menuPanel.classList.toggle('is-closed', !menuIsOpen);
+    btnMenu.setAttribute('aria-expanded', menuIsOpen ? 'true' : 'false');
+    btnMenu.classList.toggle('is-active', menuIsOpen);
+    menuPanel.setAttribute('aria-hidden', menuIsOpen ? 'false' : 'true');
+    syncUrlParams();
   }
 
   function renderRigUi() {
@@ -1011,6 +1088,7 @@
     pitchFilter.reset();
     haptic(8);
     renderRigUi();
+    syncUrlParams();
   }
 
   function renderSettingsUi() {
@@ -1047,18 +1125,18 @@
     if (calStage === 1) {
       calOverlay.classList.remove('hidden');
       calTitle.textContent = 'Kalibrasi 90°';
-      calDesc.textContent = 'Menyapu kamera naik & turun...';
+      calDesc.textContent = 'Menyapu kamera...';
       btnCalNext.classList.add('hidden');
     } else if (calStage === 2) {
       calOverlay.classList.remove('hidden');
       calTitle.textContent = 'Kalibrasi 90° (1/2)';
-      calDesc.textContent = 'Arahkan HP ke ATAS sampai mentok (+90°), lalu tekan Lanjut.';
+      calDesc.textContent = 'Arahkan ke atas (+90°).';
       btnCalNext.textContent = 'Lanjut';
       btnCalNext.classList.remove('hidden');
     } else if (calStage === 3) {
       calOverlay.classList.remove('hidden');
       calTitle.textContent = 'Kalibrasi 90° (2/2)';
-      calDesc.textContent = 'Arahkan HP ke BAWAH sampai mentok (-90°), lalu tekan Selesai.';
+      calDesc.textContent = 'Arahkan ke bawah (-90°).';
       btnCalNext.textContent = 'Selesai';
       btnCalNext.classList.remove('hidden');
     } else {
@@ -1148,6 +1226,7 @@
     showHorizon = !showHorizon;
     localStorage.setItem('cdid_horizon', showHorizon ? '1' : '0');
     btnHorizon.classList.toggle('is-active', showHorizon);
+    syncUrlParams();
   });
 
   btnLevel.addEventListener('click', () => {
@@ -1170,6 +1249,7 @@
     }
     btnRollToggle.classList.toggle('is-active', rollEnabled);
     btnRollToggle.textContent = rollEnabled ? 'Roll ON' : 'Roll OFF';
+    syncUrlParams();
   });
 
   btnSound.addEventListener('click', () => {
@@ -1178,42 +1258,49 @@
     btnSound.classList.toggle('is-active', soundEnabled);
     btnSound.textContent = soundEnabled ? 'Suara' : 'Bisu';
     if (soundEnabled) ensureAudio();
+    syncUrlParams();
   });
 
   speedSlider.addEventListener('input', () => {
     joySpeed = Number(speedSlider.value);
     localStorage.setItem('cdid_joy_speed', String(joySpeed));
     speedReadout.textContent = `${joySpeed.toFixed(1)}x`;
+    syncUrlParams();
   });
 
   joySensSlider.addEventListener('input', () => {
     joySens = Number(joySensSlider.value);
     localStorage.setItem('cdid_joy_sens', String(joySens));
     joySensReadout.textContent = `${joySens}%`;
+    syncUrlParams();
   });
 
   altSpeedSlider.addEventListener('input', () => {
     altSpeed = Number(altSpeedSlider.value);
     localStorage.setItem('cdid_alt_speed', String(altSpeed));
     altSpeedReadout.textContent = `${altSpeed.toFixed(1)}x`;
+    syncUrlParams();
   });
 
   altSensSlider.addEventListener('input', () => {
     altSens = Number(altSensSlider.value);
     localStorage.setItem('cdid_alt_sens', String(altSens));
     altSensReadout.textContent = `${altSens}%`;
+    syncUrlParams();
   });
 
   gyroSensSlider.addEventListener('input', () => {
     gyroSens = Number(gyroSensSlider.value);
     localStorage.setItem('cdid_gyro_sens', String(gyroSens));
     gyroSensReadout.textContent = `${gyroSens.toFixed(1)}x`;
+    syncUrlParams();
   });
 
   gyroSmoothSlider.addEventListener('input', () => {
     gyroSmooth = Number(gyroSmoothSlider.value);
     localStorage.setItem('cdid_gyro_smooth', String(gyroSmooth));
     gyroSmoothReadout.textContent = gyroSmooth.toFixed(2);
+    syncUrlParams();
   });
 
   btnStartCine.addEventListener('click', async () => {
@@ -1224,6 +1311,7 @@
     gateOverlay.classList.add('is-hidden');
     targetZoom = 0;
     renderZoomUi();
+    syncUrlParams();
     connectStreamWs();
     acquireWakeLock();
     sendAction('start_cine');
@@ -1235,6 +1323,7 @@
     invertY = !invertY;
     localStorage.setItem('cdid_invert_y', invertY ? '1' : '0');
     btnFlipY.classList.toggle('is-active', invertY);
+    syncUrlParams();
   });
 
   btnCal.addEventListener('click', () => {
@@ -1273,6 +1362,7 @@
     resetMotionState();
     targetZoom = 0;
     renderZoomUi();
+    syncUrlParams();
     sendAction('reset_cine');
   });
 
@@ -1297,11 +1387,13 @@
     userPickedAspect = true;
     aspectIdx = (aspectIdx + 1) % ASPECTS.length;
     btnAspect.textContent = ASPECTS[aspectIdx];
+    syncUrlParams();
   });
 
   btnGrid.addEventListener('click', () => {
     showGrid = !showGrid;
     btnGrid.classList.toggle('is-active', showGrid);
+    syncUrlParams();
   });
 
   btnFull.addEventListener('click', () => {
@@ -1333,6 +1425,7 @@
     zoomSlider.addEventListener('input', () => {
       targetZoom = Math.min(14, Math.max(-8, Number(zoomSlider.value)));
       renderZoomUi();
+      syncUrlParams();
     });
   }
 
@@ -1341,6 +1434,7 @@
       targetZoom = Math.min(14, Math.max(-8, Number(btn.dataset.step)));
       haptic(8);
       renderZoomUi();
+      syncUrlParams();
     });
   });
 
@@ -1348,12 +1442,14 @@
     isVideoMode = false;
     haptic(6);
     renderModeUi();
+    syncUrlParams();
   });
 
   btnModeVideo.addEventListener('click', () => {
     isVideoMode = true;
     haptic(6);
     renderModeUi();
+    syncUrlParams();
   });
 
   btnShutter.addEventListener('click', () => {
@@ -1499,6 +1595,7 @@
         const delta = (Math.log(dist / pinchDist) / Math.LN2) * 6;
         targetZoom = Math.min(14, Math.max(-8, targetZoom + delta));
         renderZoomUi();
+        syncUrlParams();
       }
       pinchDist = dist;
     } else if (e.pointerId === dragPointerId && cineStarted && calStage !== 1) {
@@ -1797,6 +1894,9 @@
   }
 
   btnAspect.textContent = ASPECTS[aspectIdx];
+  btnGrid.classList.toggle('is-active', showGrid);
+  if (cleanHud) setCleanHud(true);
+  else if (initialMenuOpen) setMenuOpen(true);
   renderSettingsUi();
   renderZoomUi();
   renderModeUi();

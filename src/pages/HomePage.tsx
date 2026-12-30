@@ -10,6 +10,7 @@ import {
   formatWibDateTime,
   getPassLabel,
   isNewCar,
+  isRecentlyNewCar,
   isRecentlyUpdatedCar,
   isUpdatedCar,
   parsePositiveInput,
@@ -67,6 +68,7 @@ function readStateFromParams(params: URLSearchParams): {
   filters: FilterState;
   mode: ViewMode;
   page: number;
+  filterOpen: boolean;
 } {
   const statusRaw = params.get('status') ?? '';
   const status: FilterState['status'] =
@@ -108,14 +110,16 @@ function readStateFromParams(params: URLSearchParams): {
   const page = Number.isFinite(pageRaw) && pageRaw > 0 ? pageRaw : 1;
   const forceAll = hasFilterCriteria(filters) || sort !== DEFAULT_FILTERS.sort;
   const mode: ViewMode = params.get('mode') === 'all' || forceAll ? 'all' : 'browse';
+  const filterOpen = params.get('filter') === '1';
 
-  return { filters, mode, page };
+  return { filters, mode, page, filterOpen };
 }
 
 function buildParamsFromState(
   filters: FilterState,
   mode: ViewMode,
   page: number,
+  filterOpen: boolean,
 ): URLSearchParams {
   const params = new URLSearchParams();
   const q = filters.q.trim();
@@ -143,6 +147,7 @@ function buildParamsFromState(
     }
     if (page > 1) params.set('page', String(page));
   }
+  if (filterOpen) params.set('filter', '1');
   return params;
 }
 
@@ -253,7 +258,7 @@ export function HomePage() {
   const [mode, setMode] = useState<ViewMode>(initialState.mode);
   const [filters, setFilters] = useState<FilterState>(initialState.filters);
   const [searchDraft, setSearchDraft] = useState(initialState.filters.q);
-  const [filterOpen, setFilterOpen] = useState(false);
+  const [filterOpen, setFilterOpen] = useState(initialState.filterOpen);
   const [curPage, setCurPage] = useState(initialState.page);
   const [mountedCount, setMountedCount] = useState(INIT_BATCH);
   const [agoText, setAgoText] = useState('');
@@ -286,11 +291,11 @@ export function HomePage() {
 
   useEffect(() => {
     if (searchParams.has('car')) return;
-    const next = buildParamsFromState(filters, mode, curPage);
+    const next = buildParamsFromState(filters, mode, curPage, filterOpen);
     if (next.toString() !== searchParams.toString()) {
       setSearchParams(next, { replace: true });
     }
-  }, [filters, mode, curPage, searchParams, setSearchParams]);
+  }, [filters, mode, curPage, filterOpen, searchParams, setSearchParams]);
 
   useEffect(() => {
     if (!catalog) return;
@@ -362,9 +367,9 @@ export function HomePage() {
     let updatedCount = 0;
     let latest = catalog.meta.lastActivityAt ?? 0;
     for (const car of catalog.cars) {
-      if (isNewCar(car.added)) {
+      if (isRecentlyNewCar(car.added, car.passes)) {
         newCount++;
-        if (car.added > latest) latest = car.added;
+        if (isNewCar(car.added) && car.added > latest) latest = car.added;
       }
       if (isRecentlyUpdatedCar(car.updated, car.passes)) {
         updatedCount++;
@@ -420,9 +425,9 @@ export function HomePage() {
       }
       if (filters.status) {
         if (filters.status === '2') {
-          if (!isNewCar(car.added)) return false;
+          if (!isRecentlyNewCar(car.added, car.passes)) return false;
         } else if (filters.status === '3') {
-          if (!isRecentlyUpdatedCar(car.updated, car.passes)) return false;
+          if (!isUpdatedCar(car.updated)) return false;
         }
       }
       if (yMin !== null && (car.year === null || car.year < yMin)) return false;
@@ -472,14 +477,17 @@ export function HomePage() {
     const byCost = sortCars(catalog.cars, 'cost:-1');
     const byYear = sortCars(catalog.cars, 'year:-1');
     const bySpeed = sortCars(catalog.cars, 'speed:-1');
-    const newCars = byCost.filter((c) => isNewCar(c.added)).sort((a, b) => b.added - a.added || (b.cost ?? 0) - (a.cost ?? 0));
+    const newCars = byCost
+      .filter((c) => isRecentlyNewCar(c.added, c.passes))
+      .sort(
+        (a, b) =>
+          Number(isNewCar(b.added)) - Number(isNewCar(a.added)) ||
+          b.added - a.added ||
+          (b.cost ?? 0) - (a.cost ?? 0),
+      );
     const updatedCars = byCost
-      .filter((c) => isRecentlyUpdatedCar(c.updated, c.passes))
-      .sort((a, b) => {
-        const aUpd = isUpdatedCar(a.updated) ? a.updated : 0;
-        const bUpd = isUpdatedCar(b.updated) ? b.updated : 0;
-        return bUpd - aUpd || b.added - a.added || (b.cost ?? 0) - (a.cost ?? 0);
-      });
+      .filter((c) => isUpdatedCar(c.updated))
+      .sort((a, b) => b.updated - a.updated || (b.cost ?? 0) - (a.cost ?? 0));
     const exclusiveCars = byCost.filter((c) => c.passes.includes('ExclusiveCar'));
     const limitedCars = byCost.filter((c) => c.passes.includes('LimitedCar'));
 
@@ -618,7 +626,7 @@ export function HomePage() {
       });
     }
     if (filters.status) {
-      const label = filters.status === '2' ? 'Baru (7 hari)' : 'Baru diperbarui';
+      const label = filters.status === '2' ? 'Baru masuk' : 'Baru diperbarui';
       chips.push({
         key: 'status',
         label,

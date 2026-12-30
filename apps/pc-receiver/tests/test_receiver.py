@@ -1163,6 +1163,86 @@ class V2StudioTests(unittest.TestCase):
         finally:
             ws_srv.stop()
 
+    def test_classify_roblox_ui_rgb_states(self) -> None:
+        w, h = 320, 188
+
+        def _make_buf(r: int, g: int, b: int) -> bytearray:
+            return bytearray([r, g, b] * (w * h))
+
+        def _fill_rect(buf: bytearray, x0: int, y0: int, x1: int, y1: int, r: int, g: int, b: int) -> None:
+            for y in range(max(0, y0), min(h, y1)):
+                for x in range(max(0, x0), min(w, x1)):
+                    i = (y * w + x) * 3
+                    buf[i] = r
+                    buf[i + 1] = g
+                    buf[i + 2] = b
+
+        # 1. Pure black and pure white -> freecam_on (no false positives).
+        self.assertEqual(capture.classify_roblox_ui_rgb(w, h, bytes(_make_buf(0, 0, 0))), "freecam_on")
+        self.assertEqual(capture.classify_roblox_ui_rgb(w, h, bytes(_make_buf(255, 255, 255))), "freecam_on")
+
+        # 2. Menu open: dark left sidebar + blue Leave/Keluar bar.
+        menu_buf = _make_buf(90, 90, 90)
+        _fill_rect(menu_buf, int(0.01 * w), int(0.20 * h), int(0.23 * w), int(0.95 * h), 20, 20, 24)
+        _fill_rect(menu_buf, int(0.02 * w), int(0.84 * h), int(0.22 * w), int(0.91 * h), 40, 70, 175)
+        self.assertEqual(capture.classify_roblox_ui_rgb(w, h, bytes(menu_buf)), "menu_open")
+
+        # 3. Freecam off: dark money box with bright white border & text + left icon strip.
+        off_buf = _make_buf(80, 80, 80)
+        _fill_rect(off_buf, int(0.01 * w), int(0.67 * h), int(0.18 * w), int(0.74 * h), 18, 18, 22)
+        _fill_rect(off_buf, int(0.01 * w), int(0.67 * h), int(0.18 * w), int(0.67 * h) + 2, 235, 235, 235)
+        _fill_rect(off_buf, int(0.02 * w), int(0.695 * h), int(0.12 * w), int(0.725 * h), 235, 235, 235)
+        self.assertEqual(capture.classify_roblox_ui_rgb(w, h, bytes(off_buf)), "freecam_off")
+
+    def test_controller_auto_handles_menu_and_freecam_state(self) -> None:
+        driver = FakeDriver()
+        now = {"t": 10.0}
+        ui_seq = {"state": "menu_open"}
+
+        def _detect() -> str:
+            st = ui_seq["state"]
+            if st == "menu_open":
+                ui_seq["state"] = "freecam_off"
+            return st
+
+        ctrl = FreecamController(
+            driver=driver,
+            focus_checker=lambda: FocusInfo(True, "Roblox", "RobloxPlayerBeta.exe"),
+            auto_freecam_enabled=False,
+            sleep_fn=lambda _s: None,
+            clock_fn=lambda: now["t"],
+            ui_state_detector=_detect,
+        )
+        addr = ("127.0.0.1", 5006)
+        # start_cine sees menu_open -> ESC -> re-detects freecam_off -> Shift+L.
+        with patch("freecam_receiver.window_focus.focus_roblox_window", return_value=True):
+            st = ctrl.handle_action({"action": "start_cine"}, addr)
+        self.assertEqual(st["ui_state"], "freecam_on")
+        self.assertEqual(
+            driver.events,
+            [("down", "ESC"), ("up", "ESC"), ("down", "LSHIFT"), ("down", "L"), ("up", "L"), ("up", "LSHIFT")],
+        )
+
+        # start_cine when already freecam_on must NOT send Shift+L.
+        driver.events.clear()
+        ui_seq["state"] = "freecam_on"
+        with patch("freecam_receiver.window_focus.focus_roblox_window", return_value=True):
+            ctrl.handle_action({"action": "start_cine"}, addr)
+        self.assertEqual(driver.events, [])
+
+        # Watchdog sees freecam_off while connected & cine active -> sends Shift+L.
+        now["t"] += 2.0
+        ui_seq["state"] = "freecam_off"
+        ctrl._last_packet_at = now["t"]
+        ctrl.tick_watchdog()
+        self.assertEqual(driver.events, [("down", "LSHIFT"), ("down", "L"), ("up", "L"), ("up", "LSHIFT")])
+
+        # stop_cine when already freecam_off must NOT send Shift+L.
+        driver.events.clear()
+        ui_seq["state"] = "freecam_off"
+        ctrl.handle_action({"action": "stop_cine"}, addr)
+        self.assertEqual(driver.events, [("release_all",)])
+
 
 if __name__ == "__main__":
     unittest.main()

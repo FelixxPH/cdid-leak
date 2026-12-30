@@ -242,6 +242,7 @@ def encode_status(
     roblox_running: bool = False,
     recording_busy: bool = False,
     rejected: str = "",
+    ui_state: str = "",
 ) -> bytes:
     payload: dict[str, Any] = {
         "v": PROTOCOL_VERSION,
@@ -264,4 +265,6 @@ def encode_status(
         payload["preview_url"] = preview_url
     if rejected:
         payload["rejected"] = rejected[:32]
+    if ui_state:
+        payload["ui_state"] = ui_state[:24]
     return json.dumps(payload, separators=(",", ":")).encode("utf-8")

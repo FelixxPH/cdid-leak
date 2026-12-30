@@ -11,7 +11,7 @@ import {
   Wrench,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import {
   getCachedCatalog,
   getCachedGameData,
@@ -33,7 +33,7 @@ import {
   formatWibDateTime,
   getPassBadgeClass,
   getPassLabel,
-  isNewCar,
+  isRecentlyNewCar,
   isUpdatedCar,
   parseRobloxColor,
   toNumeric,
@@ -70,6 +70,30 @@ function formatDropPct(frac: number): string {
 }
 
 type SpecTab = 'main' | 'tech' | 'calc';
+
+function clampStage(raw: string | null): number {
+  const n = Number.parseInt(raw ?? '0', 10);
+  if (!Number.isFinite(n)) return 0;
+  return Math.max(0, Math.min(3, n));
+}
+
+function readDetailParams(params: URLSearchParams): {
+  activeTab: SpecTab;
+  calcInternals: number;
+  calcBrake: number;
+  calcEcu: number;
+  calcLimiter: boolean;
+} {
+  const tabRaw = params.get('tab');
+  const activeTab: SpecTab = tabRaw === 'tech' || tabRaw === 'calc' ? tabRaw : 'main';
+  return {
+    activeTab,
+    calcInternals: clampStage(params.get('int')),
+    calcBrake: clampStage(params.get('brk')),
+    calcEcu: clampStage(params.get('ecu')),
+    calcLimiter: params.get('lim') === '1',
+  };
+}
 
 function SpecRows({
   keys,
@@ -141,27 +165,36 @@ function SpecRows({
 
 export function CarDetailPage() {
   const { slug = '' } = useParams();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const initialDetail = useMemo(() => readDetailParams(searchParams), []);
   const [catalog, setCatalog] = useState<CatalogData | null>(() => getCachedCatalog());
   const [gameData, setGameData] = useState<GameData | null>(() => getCachedGameData());
   const [detail, setDetail] = useState<CarDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
-  const [activeTab, setActiveTab] = useState<SpecTab>('main');
+  const [activeTab, setActiveTab] = useState<SpecTab>(initialDetail.activeTab);
   const [copiedState, setCopiedState] = useState<'share' | 'json' | string | null>(null);
-  const [calcInternals, setCalcInternals] = useState(0);
-  const [calcBrake, setCalcBrake] = useState(0);
-  const [calcEcu, setCalcEcu] = useState(0);
-  const [calcLimiter, setCalcLimiter] = useState(false);
+  const [calcInternals, setCalcInternals] = useState(initialDetail.calcInternals);
+  const [calcBrake, setCalcBrake] = useState(initialDetail.calcBrake);
+  const [calcEcu, setCalcEcu] = useState(initialDetail.calcEcu);
+  const [calcLimiter, setCalcLimiter] = useState(initialDetail.calcLimiter);
+
+  useEffect(() => {
+    const next = new URLSearchParams();
+    if (activeTab !== 'main') next.set('tab', activeTab);
+    if (calcInternals > 0) next.set('int', String(calcInternals));
+    if (calcBrake > 0) next.set('brk', String(calcBrake));
+    if (calcEcu > 0) next.set('ecu', String(calcEcu));
+    if (calcLimiter) next.set('lim', '1');
+    if (next.toString() !== searchParams.toString()) {
+      setSearchParams(next, { replace: true });
+    }
+  }, [activeTab, calcInternals, calcBrake, calcEcu, calcLimiter, searchParams, setSearchParams]);
 
   useEffect(() => {
     let active = true;
     setLoading(true);
     setError(false);
-    setActiveTab('main');
-    setCalcInternals(0);
-    setCalcBrake(0);
-    setCalcEcu(0);
-    setCalcLimiter(false);
 
     if (!getCachedGameData()) {
       loadGameData().then((gd) => {
@@ -280,9 +313,9 @@ export function CarDetailPage() {
     );
   }
 
-  const isNew = isNewCar(car.added);
-  const isUpdated = isUpdatedCar(car.updated);
   const carPasses = detail.extra?.passes?.length ? detail.extra.passes : car.passes;
+  const isNew = isRecentlyNewCar(car.added, carPasses);
+  const isUpdated = isUpdatedCar(car.updated);
   const accessBadges = carPasses.filter((p) => !(p === 'NewCar' && isNew));
   const accessSummary =
     carPasses.length > 0 ? carPasses.map(getPassLabel).join(', ') : 'Standar';

@@ -133,6 +133,7 @@ class FreecamServer:
                 "recording": snap.recording,
                 "keys": list(snap.active_keys),
                 "message": snap.last_message,
+                "ui_state": snap.ui_state,
             },
         )
 
@@ -161,6 +162,7 @@ class FreecamServer:
             last_media=last_media,
             preview_url=preview_url,
             roblox_running=status["roblox_focused"] or self._last_roblox_running,
+            ui_state=status.get("ui_state", ""),
         )
         try:
             sock.sendto(payload, addr)

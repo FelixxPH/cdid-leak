@@ -29,7 +29,7 @@
   <aside id="menuPanel" class="menu-panel is-closed" aria-label="Menu kamera" aria-hidden="true">
     <div class="menu-section">
       <div class="menu-row-head">
-        <span class="menu-label">Profil Stabilisasi</span>
+        <span class="menu-label">Stabilisasi</span>
         <span id="rigReadout" class="menu-value">Handheld</span>
       </div>
       <div class="rig-tabs" role="group" aria-label="Pilih profil kamera">
@@ -41,7 +41,7 @@
 
     <div class="menu-section">
       <div class="menu-row-head">
-        <span class="menu-label">Zoom Presisi</span>
+        <span class="menu-label">Zoom</span>
         <span id="zoomMenuReadout" class="menu-value">1.0x</span>
       </div>
       <input id="zoomSlider" class="zoom-slider" type="range" min="-8" max="14" step="0.5" value="0" aria-label="Zoom kustom" />
@@ -67,42 +67,42 @@
       <div class="menu-details-body">
         <div class="menu-slider-row">
           <div class="menu-row-head">
-            <span class="menu-label">Kecepatan Joystick</span>
+            <span class="menu-label">Speed Gerak</span>
             <span id="speedReadout" class="menu-value">1.0x</span>
           </div>
           <input id="speedSlider" class="zoom-slider" type="range" min="0.2" max="2.0" step="0.1" value="1.0" aria-label="Kecepatan joystick" />
         </div>
         <div class="menu-slider-row">
           <div class="menu-row-head">
-            <span class="menu-label">Sensitivitas Joystick</span>
+            <span class="menu-label">Sens Gerak</span>
             <span id="joySensReadout" class="menu-value">75%</span>
           </div>
           <input id="joySensSlider" class="zoom-slider" type="range" min="30" max="100" step="5" value="75" aria-label="Sensitivitas joystick" />
         </div>
         <div class="menu-slider-row">
           <div class="menu-row-head">
-            <span class="menu-label">Kecepatan Naik/Turun</span>
+            <span class="menu-label">Speed E/Q</span>
             <span id="altSpeedReadout" class="menu-value">1.0x</span>
           </div>
           <input id="altSpeedSlider" class="zoom-slider" type="range" min="0.2" max="2.0" step="0.1" value="1.0" aria-label="Kecepatan naik turun" />
         </div>
         <div class="menu-slider-row">
           <div class="menu-row-head">
-            <span class="menu-label">Sensitivitas Naik/Turun</span>
+            <span class="menu-label">Sens E/Q</span>
             <span id="altSensReadout" class="menu-value">75%</span>
           </div>
           <input id="altSensSlider" class="zoom-slider" type="range" min="20" max="100" step="5" value="75" aria-label="Sensitivitas naik turun" />
         </div>
         <div class="menu-slider-row">
           <div class="menu-row-head">
-            <span class="menu-label">Sensitivitas Gyro</span>
+            <span class="menu-label">Sens Gyro</span>
             <span id="gyroSensReadout" class="menu-value">1.0x</span>
           </div>
           <input id="gyroSensSlider" class="zoom-slider" type="range" min="0.4" max="2.5" step="0.1" value="1.0" aria-label="Sensitivitas gyro" />
         </div>
         <div class="menu-slider-row">
           <div class="menu-row-head">
-            <span class="menu-label">Kehalusan Gyro</span>
+            <span class="menu-label">Halus Gyro</span>
             <span id="gyroSmoothReadout" class="menu-value">0.30</span>
           </div>
           <input id="gyroSmoothSlider" class="zoom-slider" type="range" min="0.10" max="0.60" step="0.05" value="0.30" aria-label="Kehalusan gyro" />
@@ -151,7 +151,7 @@
 
   <section id="calOverlay" class="cal-card hidden" aria-live="polite">
     <h2 id="calTitle" class="cal-title">Kalibrasi 90°</h2>
-    <p id="calDesc" class="cal-desc">Menyapu kamera naik dan turun...</p>
+    <p id="calDesc" class="cal-desc">Menyapu kamera...</p>
     <div class="cal-actions">
       <button id="btnCalSkip" class="chip" type="button">Lewati</button>
       <button id="btnCalNext" class="btn-cta hidden" type="button">Lanjut</button>
@@ -182,30 +182,25 @@
     </div>
 
     <div id="httpsNotice" class="gate-notice hidden">
-      <p>Untuk sensor gyroscope di HP, gunakan alamat HTTPS lokal (terima peringatan sertifikat lokal sekali saja).</p>
-      <a id="httpsJump" class="btn-cta btn-sm" href="#">Buka Mode HTTPS (Gyro)</a>
+      <a id="httpsJump" class="btn-cta btn-sm" href="#">Mode HTTPS (Gyro)</a>
     </div>
 
     <div id="codeGate" class="gate-notice hidden">
-      <label for="codeInput" class="code-label">Masukkan kode akses dari aplikasi PC</label>
       <div class="code-row">
-        <input id="codeInput" class="code-input" type="text" maxlength="12" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="KODE" />
+        <input id="codeInput" class="code-input" type="text" maxlength="12" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="Kode akses" aria-label="Kode akses" />
         <button id="btnSubmitCode" class="btn-cta" type="button">Masuk</button>
       </div>
       <p id="codeError" class="code-error hidden" role="alert"></p>
     </div>
 
     <div id="busyNotice" class="gate-notice gate-busy hidden" role="alert">
-      <p>Sesi sedang dipakai perangkat lain (maksimal 1 sesi). Putus sesi di PC lalu coba lagi.</p>
+      <p>Sesi penuh (1/1).</p>
       <button id="btnRetrySession" class="chip" type="button">Coba lagi</button>
     </div>
-
-    <p class="gate-warn">Pastikan mode freecam / cinematic di CDID sedang mati sebelum menekan Start Cine.</p>
 
     <div class="gate-actions">
       <button id="btnStartCine" class="btn-cta btn-lg" type="button">Start Cine</button>
     </div>
-    <p id="gyroHint" class="gate-hint">Geser layar untuk arah kamera bila browser tidak mengizinkan gyroscope.</p>
   </section>
 
   <script src="/app.js"></script>

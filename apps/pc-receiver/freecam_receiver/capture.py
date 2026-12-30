@@ -625,3 +625,202 @@ def capture_roblox_preview_jpeg(max_width: int = 640, quality: int = 62) -> tupl
         gdi32.DeleteObject(bmp)
         gdi32.DeleteDC(mem_dc)
         user32.ReleaseDC(0, screen_dc)
+
+
+def classify_roblox_ui_rgb(width: int, height: int, rgb: bytes) -> str:
+    """Classify Roblox CDID UI state: 'menu_open', 'freecam_off', 'freecam_on', or 'unknown'."""
+    if width < 64 or height < 48 or len(rgb) < width * height * 3:
+        return "unknown"
+
+    stride = width * 3
+
+    def px(x: int, y: int) -> tuple[int, int, int]:
+        i = y * stride + x * 3
+        return (rgb[i], rgb[i + 1], rgb[i + 2])
+
+    # 1. Menu open: dark left sidebar + signature blue Keluar/Leave button bar.
+    x0_s, x1_s = max(1, int(0.015 * width)), max(2, int(0.22 * width))
+    y0_s, y1_s = int(0.22 * height), int(0.80 * height)
+    dark_cnt = tot_s = 0
+    for y in range(y0_s, y1_s, 3):
+        for x in range(x0_s, x1_s, 3):
+            r, g, b = px(x, y)
+            tot_s += 1
+            if r < 42 and g < 42 and b < 50:
+                dark_cnt += 1
+    dark_sidebar = dark_cnt / max(1, tot_s)
+
+    blue_rows = 0
+    for y in range(int(0.81 * height), int(0.94 * height)):
+        b_cnt = t_cnt = 0
+        for x in range(int(0.02 * width), int(0.22 * width), 2):
+            r, g, b = px(x, y)
+            t_cnt += 1
+            if b > 95 and (b - r) > 32 and b > g + 12:
+                b_cnt += 1
+        if (b_cnt / max(1, t_cnt)) >= 0.45:
+            blue_rows += 1
+
+    if dark_sidebar >= 0.68 and blue_rows >= max(2, int(0.015 * height)):
+        return "menu_open"
+
+    # 2. Freecam off: structural CDID HUD boxes (money bar border + text + left icons + clock pill).
+    money_edge_hits = 0
+    for y in range(int(0.66 * height), int(0.77 * height)):
+        edge_cnt = dark_in = t_cnt = 0
+        y_in = min(height - 1, y + max(2, int(0.014 * height)))
+        for x in range(int(0.015 * width), int(0.17 * width), 2):
+            r, g, b = px(x, y)
+            ri, gi, bi = px(x, y_in)
+            t_cnt += 1
+            lum = (r + g + b) // 3
+            lum_in = (ri + gi + bi) // 3
+            if lum >= 145 and abs(r - g) < 28 and abs(g - b) < 28 and (lum - lum_in) >= 100:
+                edge_cnt += 1
+            if ri < 45 and gi < 45 and bi < 50:
+                dark_in += 1
+        if (edge_cnt / max(1, t_cnt)) >= 0.50 and (dark_in / max(1, t_cnt)) >= 0.55:
+            money_edge_hits += 1
+
+    m_white = m_dark = m_tot = 0
+    for y in range(int(0.688 * height), int(0.736 * height)):
+        for x in range(int(0.012 * width), int(0.172 * width), 2):
+            r, g, b = px(x, y)
+            m_tot += 1
+            if r > 175 and g > 175 and b > 175 and abs(r - b) < 28:
+                m_white += 1
+            elif r < 42 and g < 42 and b < 48:
+                m_dark += 1
+    m_white_r = m_white / max(1, m_tot)
+    m_dark_r = m_dark / max(1, m_tot)
+
+    ic_white = ic_dark = ic_tot = 0
+    for y in range(int(0.385 * height), int(0.67 * height), 2):
+        for x in range(int(0.008 * width), int(0.056 * width)):
+            r, g, b = px(x, y)
+            ic_tot += 1
+            if r > 175 and g > 175 and b > 175 and abs(r - b) < 28:
+                ic_white += 1
+            elif r < 45 and g < 45 and b < 50:
+                ic_dark += 1
+    ic_white_r = ic_white / max(1, ic_tot)
+    ic_dark_r = ic_dark / max(1, ic_tot)
+
+    clk_white = clk_dark = clk_tot = 0
+    for y in range(int(0.045 * height), int(0.10 * height)):
+        for x in range(int(0.938 * width), int(0.986 * width)):
+            r, g, b = px(x, y)
+            clk_tot += 1
+            if r > 165 and g > 165 and b > 165 and abs(r - b) < 28:
+                clk_white += 1
+            elif r < 42 and g < 42 and b < 48:
+                clk_dark += 1
+    clk_white_r = clk_white / max(1, clk_tot)
+    clk_dark_r = clk_dark / max(1, clk_tot)
+
+    hud_score = 0
+    if money_edge_hits >= 1:
+        hud_score += 2
+    if m_white_r >= 0.04 and m_dark_r >= 0.55:
+        hud_score += 2
+    if ic_white_r >= 0.05 and ic_dark_r >= 0.30:
+        hud_score += 1
+    if clk_white_r >= 0.015 and clk_dark_r >= 0.45:
+        hud_score += 1
+
+    return "freecam_off" if hud_score >= 3 else "freecam_on"
+
+
+def capture_roblox_ui_state(max_width: int = 320) -> str:
+    """Capture a small frame of Roblox on Windows and return its classified UI state."""
+    if sys.platform != "win32":
+        return "unknown"
+    import ctypes
+    from ctypes import wintypes
+
+    from .window_focus import find_roblox_hwnd
+
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
+
+    hwnd = find_roblox_hwnd()
+    if not hwnd:
+        return "unknown"
+
+    rect = wintypes.RECT()
+    if not user32.GetWindowRect(hwnd, ctypes.byref(rect)):
+        return "unknown"
+    src_w = rect.right - rect.left
+    src_h = rect.bottom - rect.top
+    if src_w < 64 or src_h < 48:
+        return "unknown"
+
+    scale = min(1.0, max_width / float(src_w))
+    dst_w = max(64, int(round(src_w * scale)))
+    dst_h = max(48, int(round(src_h * scale)))
+
+    screen_dc = user32.GetDC(0)
+    if not screen_dc:
+        return "unknown"
+    mem_dc = gdi32.CreateCompatibleDC(screen_dc)
+    bmp = gdi32.CreateCompatibleBitmap(screen_dc, dst_w, dst_h)
+    if not mem_dc or not bmp:
+        if bmp:
+            gdi32.DeleteObject(bmp)
+        if mem_dc:
+            gdi32.DeleteDC(mem_dc)
+        user32.ReleaseDC(0, screen_dc)
+        return "unknown"
+
+    old_bmp = gdi32.SelectObject(mem_dc, bmp)
+    try:
+        gdi32.SetStretchBltMode(mem_dc, 3)  # COLORONCOLOR
+        SRCCOPY = 0x00CC0020
+        if not gdi32.StretchBlt(mem_dc, 0, 0, dst_w, dst_h, screen_dc, rect.left, rect.top, src_w, src_h, SRCCOPY):
+            return "unknown"
+
+        class _BITMAPINFOHEADER(ctypes.Structure):
+            _fields_ = [
+                ("biSize", wintypes.DWORD),
+                ("biWidth", ctypes.c_long),
+                ("biHeight", ctypes.c_long),
+                ("biPlanes", wintypes.WORD),
+                ("biBitCount", wintypes.WORD),
+                ("biCompression", wintypes.DWORD),
+                ("biSizeImage", wintypes.DWORD),
+                ("biXPelsPerMeter", ctypes.c_long),
+                ("biYPelsPerMeter", ctypes.c_long),
+                ("biClrUsed", wintypes.DWORD),
+                ("biClrImportant", wintypes.DWORD),
+            ]
+
+        class _BITMAPINFO(ctypes.Structure):
+            _fields_ = [
+                ("bmiHeader", _BITMAPINFOHEADER),
+                ("bmiColors", wintypes.DWORD * 3),
+            ]
+
+        bmi = _BITMAPINFO()
+        bmi.bmiHeader.biSize = ctypes.sizeof(_BITMAPINFOHEADER)
+        bmi.bmiHeader.biWidth = dst_w
+        bmi.bmiHeader.biHeight = -dst_h
+        bmi.bmiHeader.biPlanes = 1
+        bmi.bmiHeader.biBitCount = 32
+        bmi.bmiHeader.biCompression = 0
+
+        buf = ctypes.create_string_buffer(dst_w * dst_h * 4)
+        if gdi32.GetDIBits(mem_dc, bmp, 0, dst_h, buf, ctypes.byref(bmi), 0) != dst_h:
+            return "unknown"
+
+        bgra = memoryview(buf.raw)
+        rgb = bytearray(dst_w * dst_h * 3)
+        rgb[0::3] = bgra[2::4]
+        rgb[1::3] = bgra[1::4]
+        rgb[2::3] = bgra[0::4]
+        return classify_roblox_ui_rgb(dst_w, dst_h, bytes(rgb))
+    finally:
+        if old_bmp:
+            gdi32.SelectObject(mem_dc, old_bmp)
+        gdi32.DeleteObject(bmp)
+        gdi32.DeleteDC(mem_dc)
+        user32.ReleaseDC(0, screen_dc)

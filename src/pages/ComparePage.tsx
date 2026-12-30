@@ -35,8 +35,16 @@ export function ComparePage() {
   const [catalog, setCatalog] = useState<CatalogData | null>(() => getCachedCatalog());
   const [gameData, setGameData] = useState<GameData | null>(() => getCachedGameData());
   const [details, setDetails] = useState<Record<string, CarDetail | null>>({});
-  const [pickerSlot, setPickerSlot] = useState<number | null>(null);
-  const [pickerQuery, setPickerQuery] = useState('');
+  const [pickerSlot, setPickerSlot] = useState<number | null>(() => {
+    const raw = searchParams.get('pick');
+    if (raw === '0' || raw === '1' || raw === '2') return Number(raw);
+    return null;
+  });
+  const [pickerQuery, setPickerQuery] = useState(() => {
+    const raw = searchParams.get('pick');
+    if (raw === '0' || raw === '1' || raw === '2') return searchParams.get('pq') ?? '';
+    return '';
+  });
   const requestedRef = useRef<Set<string>>(new Set());
 
   const selectedSlugs = useMemo(() => {
@@ -104,11 +112,32 @@ export function ComparePage() {
     };
   }, [pickerSlot]);
 
+  useEffect(() => {
+    const next = new URLSearchParams(searchParams);
+    if (pickerSlot !== null) {
+      next.set('pick', String(pickerSlot));
+      const pq = pickerQuery.trim();
+      if (pq) next.set('pq', pq);
+      else next.delete('pq');
+    } else {
+      next.delete('pick');
+      next.delete('pq');
+    }
+    if (next.toString() !== searchParams.toString()) {
+      setSearchParams(next, { replace: true });
+    }
+  }, [pickerSlot, pickerQuery, searchParams, setSearchParams]);
+
   const setSlugs = (next: string[]) => {
-    const params = new URLSearchParams(searchParams);
-    if (next.length > 0) params.set('cars', next.join(','));
-    else params.delete('cars');
-    setSearchParams(params, { replace: true });
+    setSearchParams(
+      (prev) => {
+        const params = new URLSearchParams(prev);
+        if (next.length > 0) params.set('cars', next.join(','));
+        else params.delete('cars');
+        return params;
+      },
+      { replace: true },
+    );
   };
 
   const handlePickCar = (car: CarSummary) => {
