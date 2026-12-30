@@ -116,7 +116,7 @@ export function loadCatalog(forceRetry = false): Promise<CatalogData> {
     cachedCatalog = null;
   }
   if (!catalogPromise) {
-    catalogPromise = fetch('/data/idx.json', { cache: 'no-cache' })
+    catalogPromise = fetch(`/data/idx.json?v=${Date.now()}`, { cache: 'no-cache' })
       .then((res) => {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         return res.json() as Promise<RawIndexPayload>;
