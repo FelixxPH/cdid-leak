@@ -400,61 +400,6 @@ def _run_studio_gui(
         lbl.grid(row=0, column=idx, sticky="ew", padx=(0 if idx == 0 else 4, 0))
         key_badges[k] = lbl
 
-    # Right: Camera Tuning
-    tune_card = card(right, "PENGATURAN KAMERA")
-    slider_row = tk.Frame(tune_card, bg=surface, pady=4)
-    slider_row.pack(fill="x")
-    tk.Label(slider_row, text="Sensitivitas Gyro", font=("Segoe UI", 9), fg=text_sub, bg=surface).pack(side="left")
-    sens_val_lbl = tk.Label(slider_row, text="1.0x", font=("Consolas", 9, "bold"), fg=accent, bg=surface)
-    sens_val_lbl.pack(side="right")
-
-    def on_sens(val: str) -> None:
-        f = float(val)
-        sens_val_lbl.configure(text=f"{f:.1f}x")
-        server.controller.set_gyro_sensitivity(f)
-
-    tk.Scale(
-        tune_card,
-        from_=0.3,
-        to=2.5,
-        resolution=0.1,
-        orient="horizontal",
-        showvalue=False,
-        command=on_sens,
-        bg=surface,
-        fg=text_primary,
-        troughcolor=bg,
-        activebackground=accent,
-        highlightthickness=0,
-        bd=0,
-    ).pack(fill="x")
-    sens_scale_init = tune_card.winfo_children()[-1]
-    sens_scale_init.set(1.0)
-
-    chk_row = tk.Frame(tune_card, bg=surface, pady=2)
-    chk_row.pack(fill="x")
-    initial = server.snapshot()
-    rmb_var = tk.BooleanVar(value=initial.look_hold_rmb)
-    auto_var = tk.BooleanVar(value=initial.auto_freecam_enabled)
-    for text, var, cmd in (
-        ("Tahan Klik Kanan (RMB)", rmb_var, lambda: server.controller.set_look_hold_rmb(rmb_var.get())),
-        ("Auto Shift+P", auto_var, lambda: server.controller.set_auto_freecam(auto_var.get())),
-    ):
-        tk.Checkbutton(
-            chk_row,
-            text=text,
-            variable=var,
-            command=cmd,
-            fg=text_sub,
-            bg=surface,
-            activebackground=surface,
-            activeforeground=text_primary,
-            selectcolor=bg,
-            font=("Segoe UI", 8),
-            highlightthickness=0,
-            cursor="hand2",
-        ).pack(side="left", padx=(0, 14))
-
     # Right: Event log
     log_card = card(right, "LOG AKTIVITAS", pad_y=8)
     log_lbl = tk.Label(

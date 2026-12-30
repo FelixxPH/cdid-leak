@@ -24,6 +24,7 @@ SPEED_GYRO_SCALE: dict[str, float] = {
 RMB_IDLE_RELEASE_SEC = 0.18
 CHORD_HOLD_SEC = 0.035
 REC_COOLDOWN_SEC = 1.5
+ROLL_DOUBLE_TAP_GUARD_SEC = 0.85
 
 
 @dataclass(frozen=True)
@@ -87,6 +88,7 @@ class FreecamController:
         self._cine_active = False
 
         self._held_keys: set[str] = set()
+        self._roll_key_released_at: dict[str, float] = {"Z": -10.0, "C": -10.0}
         self._rmb_held = False
         self._last_gyro_move_at = 0.0
         self._acc_dx = 0.0
@@ -160,7 +162,11 @@ class FreecamController:
         self._driver.key_up(key)
 
     def _run_pitch_calibration_locked(self) -> None:
-        # Sweep to the +-90 degree vertical stops and return to level center.
+        # Reset roll to 0 via intentional double-tap Z, then sweep +-90 degree vertical stops.
+        self._tap_key_locked("Z")
+        self._sleep(0.08)
+        self._tap_key_locked("Z")
+        self._sleep(0.10)
         if not self._rmb_held:
             self._driver.mouse_right_down()
             self._rmb_held = True
@@ -192,10 +198,17 @@ class FreecamController:
         return self._apply_focus_locked(self._focus_checker())
 
     def _reconcile_keys_locked(self, desired: set[str]) -> None:
+        now = self._clock()
         for key in list(self._held_keys - desired):
             self._driver.key_up(key)
             self._held_keys.discard(key)
+            if key in self._roll_key_released_at:
+                self._roll_key_released_at[key] = now
         for key in desired - self._held_keys:
+            # Block rapid re-press of Z/C so CDID never interprets gyro jitter as double-tap reset.
+            if key in self._roll_key_released_at:
+                if (now - self._roll_key_released_at[key]) < ROLL_DOUBLE_TAP_GUARD_SEC:
+                    continue
             self._driver.key_down(key)
             self._held_keys.add(key)
 

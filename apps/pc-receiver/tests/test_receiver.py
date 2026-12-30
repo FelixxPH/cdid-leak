@@ -486,7 +486,9 @@ class CaptureTests(unittest.TestCase):
         addr = ("127.0.0.1", 5006)
         st = ctrl.handle_action({"action": "calibrate_pitch"}, addr)
         self.assertEqual(st["message"], "Kalibrasi 90° selesai")
-        self.assertEqual(driver.events[0], ("rmb_down",))
+        # Starts with intentional double-tap Z to reset roll to 0, then sweeps pitch +-90 deg.
+        self.assertEqual(driver.events[:4], [("down", "Z"), ("up", "Z"), ("down", "Z"), ("up", "Z")])
+        self.assertEqual(driver.events[4], ("rmb_down",))
         self.assertEqual(driver.events[-1], ("rmb_up",))
         moves = [ev for ev in driver.events if ev[0] == "move"]
         self.assertEqual(len(moves), 120)
@@ -499,6 +501,31 @@ class CaptureTests(unittest.TestCase):
         focused["value"] = False
         ctrl.handle_action({"action": "calibrate_pitch"}, addr)
         self.assertEqual(driver.events, [])
+
+    def test_roll_key_double_tap_guard_on_pc(self) -> None:
+        driver = FakeDriver()
+        now = {"t": 10.0}
+        ctrl = FreecamController(
+            driver=driver,
+            focus_checker=lambda: FocusInfo(True, "Roblox", "RobloxPlayerBeta.exe"),
+            auto_freecam_enabled=False,
+            sleep_fn=lambda _s: None,
+            clock_fn=lambda: now["t"],
+        )
+        addr = ("127.0.0.1", 5006)
+        base_pkt = {"ts": 1, "gyro_dx": 0.0, "gyro_dy": 0.0, "gyro_on": False, "speed": "normal", "look_hold_rmb": True, "zoom_delta": 0}
+        ctrl.handle_input({**base_pkt, "seq": 1, "keys": frozenset({"Z"})}, addr)
+        self.assertEqual(driver.held_keys, {"Z"})
+        ctrl.handle_input({**base_pkt, "seq": 2, "keys": frozenset()}, addr)
+        self.assertEqual(driver.held_keys, set())
+        # Re-pressing Z inside 850ms guard window must be blocked.
+        now["t"] += 0.3
+        ctrl.handle_input({**base_pkt, "seq": 3, "keys": frozenset({"Z"})}, addr)
+        self.assertEqual(driver.held_keys, set())
+        # After 850ms pause, Z is allowed again.
+        now["t"] += 0.7
+        ctrl.handle_input({**base_pkt, "seq": 4, "keys": frozenset({"Z"})}, addr)
+        self.assertEqual(driver.held_keys, {"Z"})
 
 
 class MediaHubTests(unittest.TestCase):
