@@ -35,11 +35,26 @@ class MediaItem:
         }
 
 
+import sys
+
+
 def default_video_dirs() -> list[Path]:
-    user_profile = Path(os.environ.get("USERPROFILE") or str(Path.home()))
+    if sys.platform == "win32":
+        user_profile = Path(os.environ.get("USERPROFILE") or str(Path.home()))
+        return [
+            user_profile / "Videos" / "Captures",
+            user_profile / "Videos",
+        ]
+    home = Path.home()
+    if sys.platform == "darwin":
+        return [
+            home / "Desktop",
+            home / "Movies",
+            home / "Movies" / "CDID Freecam",
+        ]
     return [
-        user_profile / "Videos" / "Captures",
-        user_profile / "Videos",
+        home / "Videos",
+        home / "Videos" / "CDID Freecam",
     ]
 
 
@@ -70,9 +85,9 @@ class MediaHub:
 
         now = time.monotonic()
         with self._preview_lock:
-            if self._preview_cache is not None and (now - self._preview_cache[0]) < 0.045:
+            if self._preview_cache is not None and (now - self._preview_cache[0]) < 0.025:
                 return (self._preview_cache[1], self._preview_cache[2])
-        frame = capture_roblox_preview_jpeg(max_width=480, quality=60)
+        frame = capture_roblox_preview_jpeg(max_width=640, quality=62)
         if frame is not None:
             with self._preview_lock:
                 self._preview_cache = (time.monotonic(), frame[0], frame[1])

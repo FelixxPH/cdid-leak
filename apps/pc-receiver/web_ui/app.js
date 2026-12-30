@@ -2,21 +2,42 @@
   'use strict';
 
   const ASPECTS = ['16:9', '9:16', '4:3', '1:1', '21:9'];
+  const RIG_PROFILES = {
+    handheld: { minCutoff: 2.4, beta: 0.42, dz: 0.004, label: 'Handheld' },
+    gimbal: { minCutoff: 0.75, beta: 0.14, dz: 0.007, label: 'Gimbal' },
+    tripod: { minCutoff: 0.40, beta: 0.05, dz: 0.014, label: 'Tripod' },
+  };
+  const RIG_ORDER = ['handheld', 'gimbal', 'tripod'];
+  const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent || '') ||
+    (typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function');
   const clientId = 'web-' + Math.random().toString(36).slice(2, 10);
 
   const canvas = document.getElementById('viewfinder');
   const ctx = canvas.getContext('2d');
   const statusDot = document.getElementById('statusDot');
   const statusText = document.getElementById('statusText');
+  const fpsBadge = document.getElementById('fpsBadge');
   const recTimer = document.getElementById('recTimer');
   const focusText = document.getElementById('focusText');
   const gateOverlay = document.getElementById('gateOverlay');
   const gateStatus = document.getElementById('gateStatus');
   const httpsNotice = document.getElementById('httpsNotice');
   const httpsJump = document.getElementById('httpsJump');
+  const codeGate = document.getElementById('codeGate');
+  const codeInput = document.getElementById('codeInput');
+  const btnSubmitCode = document.getElementById('btnSubmitCode');
+  const codeError = document.getElementById('codeError');
+  const busyNotice = document.getElementById('busyNotice');
+  const btnRetrySession = document.getElementById('btnRetrySession');
   const btnStartCine = document.getElementById('btnStartCine');
+  const btnRigMode = document.getElementById('btnRigMode');
+  const btnClutch = document.getElementById('btnClutch');
+  const btnCleanHud = document.getElementById('btnCleanHud');
+  const cleanRestoreBtn = document.getElementById('cleanRestoreBtn');
   const btnMenu = document.getElementById('btnMenu');
   const menuPanel = document.getElementById('menuPanel');
+  const rigReadout = document.getElementById('rigReadout');
+  const rigBtns = Array.from(document.querySelectorAll('.rig-tabs .speed-btn'));
   const speedReadout = document.getElementById('speedReadout');
   const speedSlider = document.getElementById('speedSlider');
   const joySensSlider = document.getElementById('joySensSlider');
@@ -31,6 +52,10 @@
   const gyroSmoothReadout = document.getElementById('gyroSmoothReadout');
   const btnAspect = document.getElementById('btnAspect');
   const btnGrid = document.getElementById('btnGrid');
+  const btnHorizon = document.getElementById('btnHorizon');
+  const btnLevel = document.getElementById('btnLevel');
+  const btnRollToggle = document.getElementById('btnRollToggle');
+  const btnSound = document.getElementById('btnSound');
   const btnFlipY = document.getElementById('btnFlipY');
   const btnCal = document.getElementById('btnCal');
   const btnReset = document.getElementById('btnReset');
@@ -41,6 +66,7 @@
   const btnAltUp = document.getElementById('btnAltUp');
   const btnAltDown = document.getElementById('btnAltDown');
   const zoomReadout = document.getElementById('zoomReadout');
+  const zoomMenuReadout = document.getElementById('zoomMenuReadout');
   const zoomSlider = document.getElementById('zoomSlider');
   const lensBtns = Array.from(document.querySelectorAll('.lens-btn'));
   const btnModePhoto = document.getElementById('btnModePhoto');
@@ -62,11 +88,24 @@
   const btnClosePreview = document.getElementById('btnClosePreview');
 
   let ws = null;
+  let streamWs = null;
+  let streamRetryTimer = null;
+  let streamActive = false;
+  let streamNextTimer = null;
+  let streamLastFrameAt = 0;
+  let vfFrames = 0;
+  let vfFps = 0;
+  let vfFpsTs = performance.now();
   let connected = false;
   let rttMs = -1;
   let seq = 0;
   let cineStarted = false;
   let showGrid = true;
+  let showHorizon = localStorage.getItem('cdid_horizon') !== '0';
+  let rollEnabled = localStorage.getItem('cdid_roll_on') !== '0';
+  let soundEnabled = localStorage.getItem('cdid_sound_on') !== '0';
+  let cleanHud = false;
+  let userPickedAspect = false;
   let aspectIdx = window.innerHeight > window.innerWidth ? 1 : 0;
   let isVideoMode = false;
   let isRecording = false;
@@ -79,6 +118,8 @@
 
   let gyroReady = false;
   let invertY = localStorage.getItem('cdid_invert_y') === '1';
+  let rigMode = localStorage.getItem('cdid_rig_mode') || 'handheld';
+  if (!RIG_PROFILES[rigMode]) rigMode = 'handheld';
   let joySpeed = Number(localStorage.getItem('cdid_joy_speed') || '1.0');
   if (!Number.isFinite(joySpeed) || joySpeed < 0.2 || joySpeed > 2.0) joySpeed = 1.0;
   let joySens = Number(localStorage.getItem('cdid_joy_sens') || '75');
@@ -91,17 +132,12 @@
   if (!Number.isFinite(gyroSens) || gyroSens < 0.4 || gyroSens > 2.5) gyroSens = 1.0;
   let gyroSmooth = Number(localStorage.getItem('cdid_gyro_smooth') || '0.30');
   if (!Number.isFinite(gyroSmooth) || gyroSmooth < 0.1 || gyroSmooth > 0.6) gyroSmooth = 0.30;
-  let lastRollSwitchAt = 0;
-  let lastRollReleaseAt = 0;
-  let lastRollDir = null;
-  let rollFlatSince = 0;
   let basePxPerRad = Number(localStorage.getItem('cdid_px_per_rad') || '360');
   if (!Number.isFinite(basePxPerRad) || basePxPerRad < 140 || basePxPerRad > 900) {
     basePxPerRad = 360;
   }
+
   let frameRect = null;
-  let filteredYaw = 0;
-  let filteredPitch = 0;
   let accDx = 0;
   let accDy = 0;
   let lastMotionTs = 0;
@@ -110,28 +146,270 @@
   let measurePitch = false;
   let measureRad = 0;
   let measureDy = 0;
+
   let neutralRollDeg = null;
   let latestRollDeg = 0;
+  let latestPitchDeg = 0;
   let targetRollDeg = 0;
   let virtualRollDeg = 0;
   let activeRollKey = null;
+  let lastRollSwitchAt = 0;
+  let lastRollReleaseAt = 0;
+  let lastRollDir = null;
+  let rollFlatSince = 0;
   let wasTilted = false;
+  let wasLevelSnapped = true;
+
+  let clutchHeld = false;
+  let clutchLocked = false;
+  let clutchDownTs = 0;
+  let clutchHoldTimer = null;
 
   let joyKeys = new Set();
+  let joyMag = 0;
   let altKeys = new Set();
   let latestMedia = null;
   let previewImgBmp = null;
+  let previewBitmapOwned = false;
   let frameInFlight = false;
   let flashAlpha = 0;
+
   let dragPointerId = null;
   let dragLastX = 0;
   let dragLastY = 0;
+  let tapDownTs = 0;
+  let tapStartX = 0;
+  let tapStartY = 0;
+  let tapMoved = false;
+  let lastTapUpTs = 0;
   let pinchDist = null;
   let touchPoints = new Map();
 
+  let focusReticle = null;
+  let wakeLock = null;
+  let audioCtx = null;
+
+  // 1-Euro adaptive low-pass filter for crisp handheld motion without jitter.
+  function createOneEuro(dCutoff = 1.0) {
+    let prevX = null;
+    let prevDx = 0;
+    const alpha = (cutoff, dt) => {
+      const r = 2 * Math.PI * cutoff * dt;
+      return r / (r + 1);
+    };
+    return {
+      filter(x, dt, minCutoff, beta) {
+        if (prevX === null || dt <= 0) {
+          prevX = x;
+          prevDx = 0;
+          return x;
+        }
+        const aD = alpha(dCutoff, dt);
+        const dx = (x - prevX) / dt;
+        const edx = aD * dx + (1 - aD) * prevDx;
+        prevDx = edx;
+        const cutoff = minCutoff + beta * Math.abs(edx);
+        const a = alpha(cutoff, dt);
+        const out = a * x + (1 - a) * prevX;
+        prevX = out;
+        return out;
+      },
+      reset() {
+        prevX = null;
+        prevDx = 0;
+      },
+    };
+  }
+
+  const yawFilter = createOneEuro(1.0);
+  const pitchFilter = createOneEuro(1.0);
+
+  function haptic(pattern) {
+    try {
+      if (navigator.vibrate) navigator.vibrate(pattern);
+    } catch (_err) {
+      // Ignore unsupported vibration API.
+    }
+  }
+
+  function ensureAudio() {
+    if (!soundEnabled) return null;
+    try {
+      if (!audioCtx) {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return null;
+        audioCtx = new AC();
+      }
+      if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+      return audioCtx;
+    } catch (_err) {
+      return null;
+    }
+  }
+
+  function playShutterSound() {
+    const ac = ensureAudio();
+    if (!ac) return;
+    const now = ac.currentTime;
+    // Crisp mechanical click using short filtered noise burst + subtle low thump.
+    const bufLen = Math.floor(ac.sampleRate * 0.045);
+    const buf = ac.createBuffer(1, bufLen, ac.sampleRate);
+    const ch = buf.getChannelData(0);
+    for (let i = 0; i < bufLen; i += 1) {
+      ch[i] = (Math.random() * 2 - 1) * Math.exp(-i / (ac.sampleRate * 0.011));
+    }
+    const src = ac.createBufferSource();
+    src.buffer = buf;
+    const bp = ac.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(1900, now);
+    bp.Q.setValueAtTime(1.4, now);
+    const g = ac.createGain();
+    g.gain.setValueAtTime(0.32, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.05);
+    src.connect(bp);
+    bp.connect(g);
+    g.connect(ac.destination);
+    src.start(now);
+
+    const osc = ac.createOscillator();
+    const og = ac.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(160, now);
+    osc.frequency.exponentialRampToValueAtTime(52, now + 0.045);
+    og.gain.setValueAtTime(0.18, now);
+    og.gain.exponentialRampToValueAtTime(0.001, now + 0.05);
+    osc.connect(og);
+    og.connect(ac.destination);
+    osc.start(now);
+    osc.stop(now + 0.055);
+  }
+
+  function playRecSound(isStarting) {
+    const ac = ensureAudio();
+    if (!ac) return;
+    const now = ac.currentTime;
+    const osc = ac.createOscillator();
+    const g = ac.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(isStarting ? 880 : 620, now);
+    osc.frequency.setValueAtTime(isStarting ? 1175 : 440, now + 0.055);
+    g.gain.setValueAtTime(0.12, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+    osc.connect(g);
+    g.connect(ac.destination);
+    osc.start(now);
+    osc.stop(now + 0.15);
+  }
+
+  async function acquireWakeLock() {
+    if (!cineStarted || document.hidden || !('wakeLock' in navigator)) return;
+    try {
+      if (wakeLock) return;
+      wakeLock = await navigator.wakeLock.request('screen');
+      wakeLock.addEventListener('release', () => {
+        wakeLock = null;
+      });
+    } catch (_err) {
+      wakeLock = null;
+    }
+  }
+
+  function releaseWakeLock() {
+    if (!wakeLock) return;
+    try {
+      wakeLock.release().catch(() => {});
+    } catch (_err) {
+      // Ignore release errors.
+    }
+    wakeLock = null;
+  }
+
+  function isClutchActive() {
+    return clutchHeld || clutchLocked;
+  }
+
+  function renderClutchUi() {
+    const active = isClutchActive();
+    btnClutch.classList.toggle('chip-warn', active);
+    btnClutch.setAttribute('aria-pressed', active ? 'true' : 'false');
+    btnClutch.textContent = clutchLocked ? 'Kunci' : (clutchHeld ? 'Tahan*' : 'Tahan');
+  }
+
+  function setCleanHud(next) {
+    cleanHud = Boolean(next);
+    document.body.classList.toggle('is-clean-hud', cleanHud);
+    btnCleanHud.classList.toggle('is-active', cleanHud);
+    btnCleanHud.setAttribute('aria-pressed', cleanHud ? 'true' : 'false');
+    if (cleanHud) setMenuOpen(false);
+  }
+
+  const initialCode = (new URLSearchParams(location.search).get('code') || '').trim().toUpperCase();
+  let accessCode = initialCode || (sessionStorage.getItem('cdid_access_code') || '').trim().toUpperCase();
+  let authBlocked = false;
+  let sessionBusy = false;
+  let wsReconnectTimer = null;
+
+  function withCode(path) {
+    if (!accessCode) return path;
+    const sep = path.includes('?') ? '&' : '?';
+    return `${path}${sep}code=${encodeURIComponent(accessCode)}`;
+  }
+
+  function showCodeGate(message) {
+    authBlocked = true;
+    sessionBusy = false;
+    codeGate.classList.remove('hidden');
+    busyNotice.classList.add('hidden');
+    btnStartCine.disabled = true;
+    if (message) {
+      codeError.textContent = message;
+      codeError.classList.remove('hidden');
+    } else {
+      codeError.classList.add('hidden');
+    }
+    if (codeInput && !codeInput.value && accessCode) {
+      codeInput.value = accessCode;
+    }
+  }
+
+  function showBusyGate() {
+    sessionBusy = true;
+    authBlocked = false;
+    codeGate.classList.add('hidden');
+    busyNotice.classList.remove('hidden');
+    btnStartCine.disabled = true;
+  }
+
+  function clearGateBlocks() {
+    authBlocked = false;
+    sessionBusy = false;
+    codeGate.classList.add('hidden');
+    busyNotice.classList.add('hidden');
+    codeError.classList.add('hidden');
+    btnStartCine.disabled = false;
+  }
+
+  function handleSessionRejected(reason) {
+    cineStarted = false;
+    disconnectStreamWs();
+    releaseWakeLock();
+    gateOverlay.classList.remove('is-hidden');
+    if (reason === 'invalid_code') {
+      sessionStorage.removeItem('cdid_access_code');
+      showCodeGate('Kode akses salah atau sudah diperbarui di PC.');
+    } else if (reason === 'session_full') {
+      showBusyGate();
+    }
+    if (ws) {
+      try { ws.close(); } catch (_e) {}
+    }
+  }
+
   function sendJson(obj) {
     if (ws && ws.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify(obj));
+      const payload = accessCode ? { ...obj, code: accessCode } : obj;
+      ws.send(JSON.stringify(payload));
     }
   }
 
@@ -182,8 +460,9 @@
 
     if (st.last_media && (!latestMedia || st.last_media.id !== latestMedia.id)) {
       latestMedia = st.last_media;
+      const mediaUrl = withCode(latestMedia.url);
       if (latestMedia.kind === 'photo') {
-        galleryThumb.src = latestMedia.url;
+        galleryThumb.src = mediaUrl;
         galleryThumb.classList.remove('hidden');
         galleryTag.textContent = '';
       } else {
@@ -194,8 +473,8 @@
   }
 
   function resetMotionState() {
-    filteredYaw = 0;
-    filteredPitch = 0;
+    yawFilter.reset();
+    pitchFilter.reset();
     accDx = 0;
     accDy = 0;
     lastMotionTs = 0;
@@ -207,11 +486,146 @@
     lastRollReleaseAt = 0;
     rollFlatSince = 0;
     wasTilted = false;
+    wasLevelSnapped = true;
+  }
+
+  function setPreviewFrame(nextImg, ownedBitmap) {
+    const oldImg = previewImgBmp;
+    const oldOwned = previewBitmapOwned;
+    previewImgBmp = nextImg;
+    previewBitmapOwned = ownedBitmap;
+    if (oldOwned && oldImg && typeof oldImg.close === 'function') {
+      try { oldImg.close(); } catch (_err) {}
+    }
+    vfFrames += 1;
+    const now = performance.now();
+    if (now - vfFpsTs >= 1000) {
+      vfFps = Math.round((vfFrames * 1000) / (now - vfFpsTs));
+      vfFrames = 0;
+      vfFpsTs = now;
+      if (cineStarted && vfFps > 0) {
+        fpsBadge.textContent = `${vfFps} fps`;
+        fpsBadge.classList.remove('hidden');
+      }
+    }
+  }
+
+  function disconnectStreamWs() {
+    streamActive = false;
+    if (streamRetryTimer) {
+      clearTimeout(streamRetryTimer);
+      streamRetryTimer = null;
+    }
+    if (streamNextTimer) {
+      clearTimeout(streamNextTimer);
+      streamNextTimer = null;
+    }
+    if (streamWs) {
+      try { streamWs.close(); } catch (_e) {}
+      streamWs = null;
+    }
+    fpsBadge.classList.add('hidden');
+  }
+
+  function requestNextStreamFrame(delayMs) {
+    if (streamNextTimer) {
+      clearTimeout(streamNextTimer);
+      streamNextTimer = null;
+    }
+    if (!cineStarted || !streamWs || streamWs.readyState !== WebSocket.OPEN) return;
+    const sendPull = () => {
+      streamNextTimer = null;
+      if (!cineStarted || !streamWs || streamWs.readyState !== WebSocket.OPEN) return;
+      streamLastFrameAt = performance.now();
+      streamWs.send('n');
+    };
+    if (delayMs > 0) {
+      streamNextTimer = setTimeout(sendPull, delayMs);
+    } else {
+      sendPull();
+    }
+  }
+
+  function connectStreamWs() {
+    if (!cineStarted || authBlocked || sessionBusy || streamWs) return;
+    const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const sock = new WebSocket(`${proto}//${location.host}${withCode(`/ws-stream?client_id=${encodeURIComponent(clientId)}`)}`);
+    sock.binaryType = 'arraybuffer';
+    streamWs = sock;
+
+    sock.onopen = () => {
+      if (streamWs !== sock) return;
+      streamActive = true;
+      requestNextStreamFrame(0);
+    };
+
+    sock.onmessage = (ev) => {
+      if (streamWs !== sock) return;
+      const buf = ev.data;
+      if (!(buf instanceof ArrayBuffer) || buf.byteLength < 12) {
+        requestNextStreamFrame(150);
+        return;
+      }
+      const elapsed = performance.now() - streamLastFrameAt;
+      const nextDelay = Math.max(0, 28 - elapsed);
+      const blob = new Blob([buf], { type: 'image/jpeg' });
+      if (typeof createImageBitmap === 'function') {
+        createImageBitmap(blob)
+          .then((bmp) => {
+            if (streamWs !== sock) {
+              bmp.close();
+              return;
+            }
+            setPreviewFrame(bmp, true);
+            requestNextStreamFrame(nextDelay);
+          })
+          .catch(() => {
+            requestNextStreamFrame(80);
+          });
+      } else {
+        const url = URL.createObjectURL(blob);
+        const img = new Image();
+        img.onload = () => {
+          URL.revokeObjectURL(url);
+          if (streamWs === sock) {
+            setPreviewFrame(img, false);
+            requestNextStreamFrame(nextDelay);
+          }
+        };
+        img.onerror = () => {
+          URL.revokeObjectURL(url);
+          requestNextStreamFrame(100);
+        };
+        img.src = url;
+      }
+    };
+
+    sock.onclose = () => {
+      if (streamWs === sock) {
+        streamWs = null;
+        streamActive = false;
+      }
+      if (cineStarted && !streamRetryTimer) {
+        streamRetryTimer = setTimeout(() => {
+          streamRetryTimer = null;
+          connectStreamWs();
+        }, 1200);
+      }
+    };
+
+    sock.onerror = () => {
+      try { sock.close(); } catch (_e) {}
+    };
   }
 
   function connectWs() {
+    if (authBlocked || sessionBusy) return;
+    if (wsReconnectTimer) {
+      clearTimeout(wsReconnectTimer);
+      wsReconnectTimer = null;
+    }
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-    ws = new WebSocket(`${proto}//${location.host}/ws`);
+    ws = new WebSocket(`${proto}//${location.host}${withCode(`/ws?client_id=${encodeURIComponent(clientId)}`)}`);
     ws.onopen = () => {
       seq = 0;
       sendJson({ v: 1, type: 'hello', client_id: clientId, auto_freecam: false, look_hold_rmb: true });
@@ -221,6 +635,10 @@
       try {
         const msg = JSON.parse(ev.data);
         if (msg.type === 'status') {
+          if (msg.rejected) {
+            handleSessionRejected(msg.rejected);
+            return;
+          }
           if (typeof msg.ping_ts === 'number') {
             rttMs = Math.max(0, Date.now() - msg.ping_ts);
           }
@@ -232,7 +650,12 @@
     };
     ws.onclose = () => {
       updateStatusUi({ connected: false });
-      setTimeout(connectWs, 1200);
+      if (!authBlocked && !sessionBusy) {
+        wsReconnectTimer = setTimeout(() => {
+          wsReconnectTimer = null;
+          connectWs();
+        }, 1400);
+      }
     };
     ws.onerror = () => {
       try { ws.close(); } catch (_e) {}
@@ -241,16 +664,64 @@
 
   async function checkServerInfo() {
     try {
-      const res = await fetch('/api/info', { cache: 'no-store' });
-      if (!res.ok) return;
+      const res = await fetch(withCode('/api/info'), { cache: 'no-store' });
+      if (!res.ok) return false;
       const info = await res.json();
       if (!window.isSecureContext && info.https_enabled) {
-        httpsJump.href = `https://${info.ip}:${info.https_port}`;
+        const target = withCode(`https://${info.ip}:${info.https_port}/`);
+        httpsJump.href = target;
         httpsNotice.classList.remove('hidden');
       }
+      if (info.requires_code && !info.code_valid) {
+        showCodeGate(accessCode ? 'Kode akses tidak cocok. Periksa kode di aplikasi PC.' : '');
+        return false;
+      }
+      if (accessCode) {
+        sessionStorage.setItem('cdid_access_code', accessCode);
+        const url = new URL(location.href);
+        if (url.searchParams.get('code') !== accessCode) {
+          url.searchParams.set('code', accessCode);
+          history.replaceState(null, '', url.toString());
+        }
+      }
+      if (info.session_busy && !connected) {
+        showBusyGate();
+        return false;
+      }
+      clearGateBlocks();
+      return true;
     } catch (_err) {
-      // Ignore transient fetch failure.
+      return false;
     }
+  }
+
+  async function tryConnectWithCode() {
+    const ok = await checkServerInfo();
+    if (ok) connectWs();
+  }
+
+  if (btnSubmitCode && codeInput) {
+    const submitCode = () => {
+      accessCode = codeInput.value.trim().toUpperCase();
+      if (!accessCode) {
+        showCodeGate('Masukkan kode akses terlebih dahulu.');
+        return;
+      }
+      void tryConnectWithCode();
+    };
+    btnSubmitCode.addEventListener('click', submitCode);
+    codeInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        submitCode();
+      }
+    });
+  }
+
+  if (btnRetrySession) {
+    btnRetrySession.addEventListener('click', () => {
+      void tryConnectWithCode();
+    });
   }
 
   async function requestMotionPermission() {
@@ -284,22 +755,41 @@
 
   window.addEventListener('devicemotion', (ev) => {
     if (!cineStarted || document.hidden || !ev.rotationRate) return;
+    if (isClutchActive() || calStage === 1) {
+      lastMotionTs = performance.now();
+      return;
+    }
     const now = performance.now();
     if (!lastMotionTs) {
       lastMotionTs = now;
       return;
     }
-    const dt = Math.min(0.05, Math.max(0, (now - lastMotionTs) / 1000));
+    const dt = Math.min(0.05, Math.max(0.001, (now - lastMotionTs) / 1000));
     lastMotionTs = now;
 
-    // Browser rotationRate is deg/s; convert to rad/s and remap so phone UP -> camera UP (negative Win32 dy).
+    // Preserve Android Chrome deg/s axis mapping; switch to W3C axes only on iOS.
     const degToRad = Math.PI / 180;
     const rAlpha = (ev.rotationRate.alpha || 0) * degToRad;
     const rBeta = (ev.rotationRate.beta || 0) * degToRad;
+    const rGamma = (ev.rotationRate.gamma || 0) * degToRad;
     const angle = ((screenAngle() % 360) + 360) % 360;
     let yawRate = 0;
     let pitchRate = 0;
-    if (angle === 0) {
+    if (IS_IOS) {
+      if (angle === 0) {
+        yawRate = -rGamma;
+        pitchRate = -rBeta;
+      } else if (angle === 180) {
+        yawRate = rGamma;
+        pitchRate = rBeta;
+      } else if (angle === 270) {
+        yawRate = -rBeta;
+        pitchRate = rGamma;
+      } else {
+        yawRate = rBeta;
+        pitchRate = -rGamma;
+      }
+    } else if (angle === 0) {
       yawRate = -rBeta;
       pitchRate = -rAlpha;
     } else if (angle === 180) {
@@ -314,39 +804,91 @@
     }
     if (invertY) pitchRate = -pitchRate;
 
-    if (calStage === 1) return;
-    // Ultra-low deadzone so subtle micro-rotations register cleanly without jitter.
-    const dz = 0.006;
-    filteredYaw += gyroSmooth * (applyDeadzone(yawRate, dz) - filteredYaw);
-    filteredPitch += gyroSmooth * (applyDeadzone(pitchRate, dz) - filteredPitch);
+    const profile = RIG_PROFILES[rigMode] || RIG_PROFILES.handheld;
+    const smoothFactor = Math.max(0.35, Math.min(2.0, gyroSmooth / 0.30));
+    const minCutoff = profile.minCutoff * smoothFactor;
+    const beta = profile.beta * smoothFactor;
+
+    const fYaw = yawFilter.filter(applyDeadzone(yawRate, profile.dz), dt, minCutoff, beta);
+    const fPitch = pitchFilter.filter(applyDeadzone(pitchRate, profile.dz), dt, minCutoff, beta);
     const gain = basePxPerRad * gyroSens;
-    const stepDy = filteredPitch * dt * gain;
+    const stepDy = fPitch * dt * gain;
     if (measurePitch) {
-      measureRad += filteredPitch * dt;
+      measureRad += fPitch * dt;
       measureDy += stepDy;
     }
-    accDx = Math.max(-120, Math.min(120, accDx + filteredYaw * dt * gain));
+    accDx = Math.max(-120, Math.min(120, accDx + fYaw * dt * gain));
     accDy = Math.max(-120, Math.min(120, accDy + stepDy));
   }, { passive: true });
 
-  // Sideways phone tilt drives cinematic roll (Z / C) with automatic level reset (R).
+  // Gimbal-lock-free 3x3 W3C Z-X'-Y'' rotation matrix gravity vector for roll & pitch.
   window.addEventListener('deviceorientation', (ev) => {
-    if (typeof ev.gamma !== 'number' || typeof ev.beta !== 'number') return;
-    const angle = ((screenAngle() % 360) + 360) % 360;
-    let rollDeg = 0;
-    if (angle === 0) rollDeg = ev.gamma;
-    else if (angle === 180) rollDeg = -ev.gamma;
-    else if (angle === 90) rollDeg = ev.beta;
-    else rollDeg = -ev.beta;
+    if (typeof ev.beta !== 'number' || typeof ev.gamma !== 'number') return;
+    const d2r = Math.PI / 180;
+    const a = (ev.alpha || 0) * d2r;
+    const b = ev.beta * d2r;
+    const g = ev.gamma * d2r;
 
-    latestRollDeg = rollDeg;
+    const cA = Math.cos(a);
+    const sA = Math.sin(a);
+    const cB = Math.cos(b);
+    const sB = Math.sin(b);
+    const cG = Math.cos(g);
+    const sG = Math.sin(g);
+
+    // Device-frame gravity = R^T * (0, 0, -1) = (-R[2][0], -R[2][1], -R[2][2]).
+    const gxDev = -(-cB * sG);
+    const gyDev = -(sB);
+    const gzDev = -(cB * cG);
+
+    // Unused Z yaw kept explicit for clarity of matrix reference.
+    void cA;
+    void sA;
+
+    const angle = ((screenAngle() % 360) + 360) % 360;
+    let gx = gxDev;
+    let gy = gyDev;
+    if (angle === 90) {
+      gx = -gyDev;
+      gy = gxDev;
+    } else if (angle === 180) {
+      gx = -gxDev;
+      gy = -gyDev;
+    } else if (angle === 270) {
+      gx = gyDev;
+      gy = -gxDev;
+    }
+
+    const pitchDeg = Math.asin(Math.max(-1, Math.min(1, -gzDev))) * (180 / Math.PI);
+    latestPitchDeg = pitchDeg;
+    if (Math.abs(pitchDeg) < 76) {
+      latestRollDeg = Math.atan2(gx, gy) * (180 / Math.PI);
+    }
+
     if (!cineStarted || calStage === 1 || document.hidden) return;
-    if (neutralRollDeg === null) neutralRollDeg = rollDeg;
-    // Unrestricted roll angle, smooth steady HOLD (no pulsing), and anti-reversal hysteresis.
-    let rel = rollDeg - neutralRollDeg;
+    if (neutralRollDeg === null) neutralRollDeg = latestRollDeg;
+    let rel = latestRollDeg - neutralRollDeg;
     while (rel > 180) rel -= 360;
     while (rel < -180) rel += 360;
-    targetRollDeg += 0.14 * (rel - targetRollDeg);
+    targetRollDeg += 0.16 * (rel - targetRollDeg);
+
+    // Subtle haptic tick when phone levels back inside +-1.5 deg.
+    if (Math.abs(targetRollDeg) <= 1.5) {
+      if (!wasLevelSnapped) {
+        wasLevelSnapped = true;
+        haptic(6);
+      }
+    } else if (Math.abs(targetRollDeg) > 3.5) {
+      wasLevelSnapped = false;
+    }
+
+    if (!rollEnabled || isClutchActive()) {
+      if (activeRollKey !== null) {
+        activeRollKey = null;
+        lastRollReleaseAt = performance.now();
+      }
+      return;
+    }
 
     const nowMs = performance.now();
     // Level reset only after holding phone flat (< 8 deg) for 450ms.
@@ -370,7 +912,6 @@
     }
 
     rollFlatSince = 0;
-    // Wide 15 deg deadzone prevents slight hand sway from triggering Z or C.
     if (Math.abs(targetRollDeg) < 15.0) {
       if (activeRollKey !== null) {
         activeRollKey = null;
@@ -382,7 +923,6 @@
     wasTilted = true;
     const err = targetRollDeg - virtualRollDeg;
     const desiredDir = err > 10.0 ? 'C' : (err < -10.0 ? 'Z' : null);
-
     if (desiredDir === null) {
       if (activeRollKey !== null) {
         activeRollKey = null;
@@ -396,7 +936,6 @@
       return;
     }
 
-    // Never flip rapidly between Z and C (600ms cooldown prevents Z-C-Z spam).
     if (lastRollDir !== null && desiredDir !== lastRollDir && (nowMs - lastRollSwitchAt) < 600) {
       if (activeRollKey !== null) {
         activeRollKey = null;
@@ -410,23 +949,37 @@
       lastRollSwitchAt = nowMs;
     }
     activeRollKey = desiredDir;
-    const step = desiredDir === 'C' ? 0.9 : -0.9;
-    virtualRollDeg += step;
+    virtualRollDeg += desiredDir === 'C' ? 0.9 : -0.9;
   }, { passive: true });
 
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
       resetMotionState();
       joyKeys = new Set();
+      joyMag = 0;
+      joystick.style.setProperty('--joy-mag', '0');
       altKeys = new Set();
       btnAltUp.classList.remove('is-active');
       btnAltDown.classList.remove('is-active');
+      releaseWakeLock();
+    } else if (cineStarted) {
+      acquireWakeLock();
     }
   });
 
+  function syncAspectToOrientation() {
+    if (userPickedAspect) return;
+    aspectIdx = window.innerHeight > window.innerWidth ? 1 : 0;
+    btnAspect.textContent = ASPECTS[aspectIdx];
+  }
+  window.addEventListener('resize', syncAspectToOrientation, { passive: true });
+  window.addEventListener('orientationchange', syncAspectToOrientation, { passive: true });
+
   function renderZoomUi() {
     const mult = Math.min(4.0, Math.max(0.4, Math.pow(2, targetZoom / 6)));
-    zoomReadout.textContent = `${mult.toFixed(1)}x`;
+    const label = `${mult.toFixed(1)}x`;
+    zoomReadout.textContent = label;
+    if (zoomMenuReadout) zoomMenuReadout.textContent = label;
     if (zoomSlider) zoomSlider.value = String(targetZoom);
     lensBtns.forEach((btn) => {
       const step = Number(btn.dataset.step);
@@ -441,7 +994,28 @@
     menuPanel.setAttribute('aria-hidden', open ? 'false' : 'true');
   }
 
+  function renderRigUi() {
+    const profile = RIG_PROFILES[rigMode] || RIG_PROFILES.handheld;
+    btnRigMode.textContent = profile.label;
+    rigReadout.textContent = profile.label;
+    rigBtns.forEach((btn) => {
+      btn.classList.toggle('is-active', btn.dataset.rig === rigMode);
+    });
+  }
+
+  function setRigMode(next) {
+    if (!RIG_PROFILES[next]) return;
+    rigMode = next;
+    localStorage.setItem('cdid_rig_mode', rigMode);
+    yawFilter.reset();
+    pitchFilter.reset();
+    haptic(8);
+    renderRigUi();
+  }
+
   function renderSettingsUi() {
+    renderRigUi();
+    renderClutchUi();
     speedSlider.value = String(joySpeed);
     speedReadout.textContent = `${joySpeed.toFixed(1)}x`;
     joySensSlider.value = String(joySens);
@@ -454,6 +1028,11 @@
     gyroSensReadout.textContent = `${gyroSens.toFixed(1)}x`;
     gyroSmoothSlider.value = String(gyroSmooth);
     gyroSmoothReadout.textContent = gyroSmooth.toFixed(2);
+    btnHorizon.classList.toggle('is-active', showHorizon);
+    btnRollToggle.classList.toggle('is-active', rollEnabled);
+    btnRollToggle.textContent = rollEnabled ? 'Roll ON' : 'Roll OFF';
+    btnSound.classList.toggle('is-active', soundEnabled);
+    btnSound.textContent = soundEnabled ? 'Suara' : 'Bisu';
   }
 
   function renderModeUi() {
@@ -510,6 +1089,97 @@
     setMenuOpen(menuPanel.classList.contains('is-closed'));
   });
 
+  btnRigMode.addEventListener('click', () => {
+    const idx = RIG_ORDER.indexOf(rigMode);
+    setRigMode(RIG_ORDER[(idx + 1) % RIG_ORDER.length]);
+  });
+
+  rigBtns.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      setRigMode(btn.dataset.rig);
+    });
+  });
+
+  // Aim clutch: tap toggles lock, hold (>220ms) pauses gyro momentarily.
+  btnClutch.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    clutchDownTs = performance.now();
+    clutchHeld = true;
+    accDx = 0;
+    accDy = 0;
+    if (clutchHoldTimer) clearTimeout(clutchHoldTimer);
+    clutchHoldTimer = setTimeout(() => {
+      clutchHoldTimer = null;
+      renderClutchUi();
+    }, 220);
+    haptic(12);
+    renderClutchUi();
+  });
+
+  const endClutch = () => {
+    if (!clutchHeld && !clutchDownTs) return;
+    if (clutchHoldTimer) {
+      clearTimeout(clutchHoldTimer);
+      clutchHoldTimer = null;
+    }
+    const dur = performance.now() - clutchDownTs;
+    clutchHeld = false;
+    clutchDownTs = 0;
+    if (dur < 220) {
+      clutchLocked = !clutchLocked;
+      haptic(12);
+    }
+    yawFilter.reset();
+    pitchFilter.reset();
+    renderClutchUi();
+  };
+  btnClutch.addEventListener('pointerup', endClutch);
+  btnClutch.addEventListener('pointercancel', endClutch);
+  btnClutch.addEventListener('pointerleave', () => {
+    if (clutchHeld && (performance.now() - clutchDownTs) >= 220) {
+      endClutch();
+    }
+  });
+
+  btnCleanHud.addEventListener('click', () => setCleanHud(!cleanHud));
+  cleanRestoreBtn.addEventListener('click', () => setCleanHud(false));
+
+  btnHorizon.addEventListener('click', () => {
+    showHorizon = !showHorizon;
+    localStorage.setItem('cdid_horizon', showHorizon ? '1' : '0');
+    btnHorizon.classList.toggle('is-active', showHorizon);
+  });
+
+  btnLevel.addEventListener('click', () => {
+    neutralRollDeg = latestRollDeg;
+    targetRollDeg = 0;
+    virtualRollDeg = 0;
+    activeRollKey = null;
+    wasTilted = false;
+    haptic(10);
+    sendAction('reset_roll_r');
+  });
+
+  btnRollToggle.addEventListener('click', () => {
+    rollEnabled = !rollEnabled;
+    localStorage.setItem('cdid_roll_on', rollEnabled ? '1' : '0');
+    if (!rollEnabled) {
+      activeRollKey = null;
+      wasTilted = false;
+      sendAction('reset_roll_r');
+    }
+    btnRollToggle.classList.toggle('is-active', rollEnabled);
+    btnRollToggle.textContent = rollEnabled ? 'Roll ON' : 'Roll OFF';
+  });
+
+  btnSound.addEventListener('click', () => {
+    soundEnabled = !soundEnabled;
+    localStorage.setItem('cdid_sound_on', soundEnabled ? '1' : '0');
+    btnSound.classList.toggle('is-active', soundEnabled);
+    btnSound.textContent = soundEnabled ? 'Suara' : 'Bisu';
+    if (soundEnabled) ensureAudio();
+  });
+
   speedSlider.addEventListener('input', () => {
     joySpeed = Number(speedSlider.value);
     localStorage.setItem('cdid_joy_speed', String(joySpeed));
@@ -546,14 +1216,16 @@
     gyroSmoothReadout.textContent = gyroSmooth.toFixed(2);
   });
 
-  // Controls
   btnStartCine.addEventListener('click', async () => {
+    ensureAudio();
     await requestMotionPermission();
     cineStarted = true;
     resetMotionState();
     gateOverlay.classList.add('is-hidden');
     targetZoom = 0;
     renderZoomUi();
+    connectStreamWs();
+    acquireWakeLock();
     sendAction('start_cine');
     startCalibration();
   });
@@ -606,16 +1278,23 @@
 
   btnStop.addEventListener('click', () => {
     setMenuOpen(false);
+    setCleanHud(false);
     clearCalTimers();
     resetMotionState();
     calStage = 0;
+    clutchHeld = false;
+    clutchLocked = false;
+    renderClutchUi();
     renderCalUi();
     cineStarted = false;
+    disconnectStreamWs();
+    releaseWakeLock();
     gateOverlay.classList.remove('is-hidden');
     sendAction('stop_cine');
   });
 
   btnAspect.addEventListener('click', () => {
+    userPickedAspect = true;
     aspectIdx = (aspectIdx + 1) % ASPECTS.length;
     btnAspect.textContent = ASPECTS[aspectIdx];
   });
@@ -633,6 +1312,23 @@
     }
   });
 
+  zoomReadout.addEventListener('click', () => {
+    setMenuOpen(true);
+    if (zoomSlider) zoomSlider.focus();
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    if (!previewOverlay.classList.contains('hidden')) {
+      previewVideo.pause();
+      previewOverlay.classList.add('hidden');
+      btnGallery.focus();
+    } else if (!menuPanel.classList.contains('is-closed')) {
+      setMenuOpen(false);
+      btnMenu.focus();
+    }
+  });
+
   if (zoomSlider) {
     zoomSlider.addEventListener('input', () => {
       targetZoom = Math.min(14, Math.max(-8, Number(zoomSlider.value)));
@@ -643,17 +1339,20 @@
   lensBtns.forEach((btn) => {
     btn.addEventListener('click', () => {
       targetZoom = Math.min(14, Math.max(-8, Number(btn.dataset.step)));
+      haptic(8);
       renderZoomUi();
     });
   });
 
   btnModePhoto.addEventListener('click', () => {
     isVideoMode = false;
+    haptic(6);
     renderModeUi();
   });
 
   btnModeVideo.addEventListener('click', () => {
     isVideoMode = true;
+    haptic(6);
     renderModeUi();
   });
 
@@ -661,13 +1360,16 @@
     const aspect = ASPECTS[aspectIdx];
     if (!isVideoMode) {
       flashAlpha = 0.85;
+      haptic(25);
+      playShutterSound();
       sendAction('capture_photo', aspect);
     } else {
-      // Wait for authoritative PC status instead of optimistically flipping recording state.
       if (recPending || btnShutter.disabled) return;
       recPending = true;
       btnShutter.disabled = true;
       btnShutter.classList.add('is-busy');
+      haptic([18, 42, 18]);
+      playRecSound(!isRecording);
       if (recPendingTimer) clearTimeout(recPendingTimer);
       recPendingTimer = setTimeout(() => {
         recPending = false;
@@ -680,19 +1382,20 @@
 
   btnGallery.addEventListener('click', () => {
     if (!latestMedia) return;
+    const mediaUrl = withCode(latestMedia.url);
     previewName.textContent = latestMedia.name;
-    btnDownload.href = `${latestMedia.url}?download=1`;
+    btnDownload.href = withCode(`${latestMedia.url}?download=1`);
     btnDownload.setAttribute('download', latestMedia.name);
     if (latestMedia.kind === 'video') {
       previewImg.classList.add('hidden');
       previewVideo.classList.remove('hidden');
-      previewVideo.src = latestMedia.url;
+      previewVideo.src = mediaUrl;
       previewVideo.play().catch(() => {});
     } else {
       previewVideo.pause();
       previewVideo.classList.add('hidden');
       previewImg.classList.remove('hidden');
-      previewImg.src = latestMedia.url;
+      previewImg.src = mediaUrl;
     }
     previewOverlay.classList.remove('hidden');
   });
@@ -702,7 +1405,7 @@
     previewOverlay.classList.add('hidden');
   });
 
-  // Virtual joystick (W/A/S/D)
+  // Proportional virtual joystick (W/A/S/D) with analog magnitude.
   let joyPid = null;
   function updateJoystick(clientX, clientY) {
     const rect = joystick.getBoundingClientRect();
@@ -718,9 +1421,11 @@
     }
     joyKnob.style.transform = `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px)`;
     const keys = new Set();
-    // Higher sensitivity lowers deadzone threshold so small thumb nudges respond immediately.
     const thRatio = 0.42 - ((joySens - 30) / 70) * 0.30;
     const th = maxR * thRatio;
+    const clampedDist = Math.min(maxR, dist);
+    joyMag = clampedDist <= th ? 0 : Math.min(1, (clampedDist - th) / Math.max(1, maxR - th));
+    joystick.style.setProperty('--joy-mag', joyMag.toFixed(2));
     if (dy < -th) keys.add('W');
     if (dy > th) keys.add('S');
     if (dx < -th) keys.add('A');
@@ -730,6 +1435,8 @@
 
   function resetJoystick() {
     joyPid = null;
+    joyMag = 0;
+    joystick.style.setProperty('--joy-mag', '0');
     joystick.classList.remove('is-dragging');
     joyKnob.style.transform = 'translate(0px, 0px)';
     joyKeys = new Set();
@@ -765,14 +1472,19 @@
   bindAltButton(btnAltUp, 'E');
   bindAltButton(btnAltDown, 'Q');
 
-  // Touch drag look fallback + pinch-to-zoom on viewfinder
+  // Touch drag look fallback, pinch-to-zoom, tap-to-focus, and double-tap clean HUD.
   canvas.addEventListener('pointerdown', (e) => {
     touchPoints.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (touchPoints.size === 1) {
       dragPointerId = e.pointerId;
       dragLastX = e.clientX;
       dragLastY = e.clientY;
+      tapDownTs = performance.now();
+      tapStartX = e.clientX;
+      tapStartY = e.clientY;
+      tapMoved = false;
     } else if (touchPoints.size === 2) {
+      tapMoved = true;
       const pts = Array.from(touchPoints.values());
       pinchDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
     }
@@ -792,15 +1504,32 @@
     } else if (e.pointerId === dragPointerId && cineStarted && calStage !== 1) {
       const dx = e.clientX - dragLastX;
       const dy = e.clientY - dragLastY;
+      if (Math.hypot(e.clientX - tapStartX, e.clientY - tapStartY) > 8) {
+        tapMoved = true;
+      }
       dragLastX = e.clientX;
       dragLastY = e.clientY;
       accDx = Math.max(-120, Math.min(120, accDx + dx * 0.9));
       accDy = Math.max(-120, Math.min(120, accDy + dy * 0.9));
     }
   });
+
   const endTouch = (e) => {
     touchPoints.delete(e.pointerId);
-    if (e.pointerId === dragPointerId) dragPointerId = null;
+    if (e.pointerId === dragPointerId) {
+      const now = performance.now();
+      if (cineStarted && !tapMoved && (now - tapDownTs) < 180) {
+        if (now - lastTapUpTs < 280) {
+          setCleanHud(!cleanHud);
+          lastTapUpTs = 0;
+        } else {
+          lastTapUpTs = now;
+          focusReticle = { x: e.clientX, y: e.clientY, startAt: now };
+          haptic(8);
+        }
+      }
+      dragPointerId = null;
+    }
     if (touchPoints.size < 2) pinchDist = null;
   };
   canvas.addEventListener('pointerup', endTouch);
@@ -823,16 +1552,24 @@
     accDx = 0;
     accDy = 0;
     seq += 1;
-    // Map continuous joystick and altitude sliders to LSHIFT slow/normal/fast + smooth duty cycles.
+
     const nowLoop = performance.now();
     const effectiveAlt = altSpeed * (altSens / 100);
+    const effectiveJoy = joyKeys.size > 0 ? joyMag * joySpeed : 0;
     const hasAlt = altKeys.size > 0;
-    const hasJoy = joyKeys.size > 0;
-    const useSlow = (hasJoy && joySpeed < 0.7) || (hasAlt && effectiveAlt < 0.7);
-    const useFast = (hasJoy && joySpeed > 1.35) || (hasAlt && effectiveAlt > 1.35);
+    const hasJoy = joyKeys.size > 0 && joyMag > 0;
+    const useSlow = (hasJoy && effectiveJoy < 0.55) || (hasAlt && effectiveAlt < 0.7);
+    const useFast = (hasJoy && effectiveJoy >= 1.25) || (hasAlt && effectiveAlt > 1.35);
     const speedMode = useSlow ? 'slow' : (useFast ? 'fast' : 'normal');
-    const allowJoy = joySpeed >= 0.95 || ((nowLoop % 120) < Math.max(24, (joySpeed / 0.95) * 120));
-    const allowAlt = effectiveAlt >= 0.95 || ((nowLoop % 120) < Math.max(18, (effectiveAlt / 0.95) * 120));
+
+    const allowJoy = !hasJoy
+      ? false
+      : (effectiveJoy >= 0.95 ||
+        ((nowLoop % 90) < Math.max(18, (effectiveJoy < 0.55 ? effectiveJoy / 0.55 : effectiveJoy / 0.95) * 90)));
+    const allowAlt = !hasAlt
+      ? false
+      : (effectiveAlt >= 0.95 || ((nowLoop % 90) < Math.max(18, (effectiveAlt / 0.95) * 90)));
+
     const activeMove = [
       ...(allowJoy ? joyKeys : []),
       ...(allowAlt ? altKeys : []),
@@ -848,7 +1585,6 @@
       keys,
       gyro_dx: Number(dx.toFixed(2)),
       gyro_dy: Number(dy.toFixed(2)),
-      // Keep RMB steadily held while cine mode is active so camera never flickers/snaps.
       gyro_on: cineStarted && calStage !== 1 && !document.hidden,
       speed: speedMode,
       look_hold_rmb: true,
@@ -868,19 +1604,19 @@
     }
   }, 1000);
 
-  // Preview polling loop (~18 FPS)
+  // Fallback HTTP polling only when /ws-stream is unavailable.
   function pollFrame() {
-    if (cineStarted && !frameInFlight) {
+    if (cineStarted && !streamActive && !frameInFlight) {
       frameInFlight = true;
       const img = new Image();
       img.onload = () => {
-        previewImgBmp = img;
+        setPreviewFrame(img, false);
         frameInFlight = false;
       };
       img.onerror = () => {
         frameInFlight = false;
       };
-      img.src = `/frame.jpg?t=${Date.now()}`;
+      img.src = withCode(`/frame.jpg?t=${Date.now()}`);
     }
     setTimeout(pollFrame, 55);
   }
@@ -925,22 +1661,24 @@
     const fw = frameRect.w;
     const fh = frameRect.h;
 
-    if (previewImgBmp && previewImgBmp.naturalWidth > 0) {
-      const iw = previewImgBmp.naturalWidth;
-      const ih = previewImgBmp.naturalHeight;
-      const ir = iw / ih;
-      let sx = 0;
-      let sy = 0;
-      let sw = iw;
-      let sh = ih;
-      if (ir > ratio) {
-        sw = ih * ratio;
-        sx = (iw - sw) / 2;
-      } else {
-        sh = iw / ratio;
-        sy = (ih - sh) / 2;
+    if (previewImgBmp) {
+      const iw = previewImgBmp.naturalWidth || previewImgBmp.width || 0;
+      const ih = previewImgBmp.naturalHeight || previewImgBmp.height || 0;
+      if (iw > 0 && ih > 0) {
+        const ir = iw / ih;
+        let sx = 0;
+        let sy = 0;
+        let sw = iw;
+        let sh = ih;
+        if (ir > ratio) {
+          sw = ih * ratio;
+          sx = (iw - sw) / 2;
+        } else {
+          sh = iw / ratio;
+          sy = (ih - sh) / 2;
+        }
+        ctx.drawImage(previewImgBmp, sx, sy, sw, sh, fx, fy, fw, fh);
       }
-      ctx.drawImage(previewImgBmp, sx, sy, sw, sh, fx, fy, fw, fh);
     } else {
       ctx.fillStyle = '#141619';
       ctx.fillRect(fx, fy, fw, fh);
@@ -969,6 +1707,75 @@
       }
     }
 
+    // Artificial horizon / spirit level
+    if (showHorizon && cineStarted) {
+      const cx = fx + fw / 2;
+      const cy = fy + fh / 2;
+      const isLevel = Math.abs(targetRollDeg) <= 1.5;
+      ctx.save();
+      ctx.translate(cx, cy);
+      // Fixed reference ticks
+      ctx.strokeStyle = 'rgba(248, 250, 252, 0.45)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(-64, 0); ctx.lineTo(-42, 0);
+      ctx.moveTo(42, 0); ctx.lineTo(64, 0);
+      ctx.stroke();
+      // Rotating horizon bar
+      ctx.rotate((-targetRollDeg * Math.PI) / 180);
+      ctx.strokeStyle = isLevel ? '#10B981' : '#5C9DFF';
+      ctx.lineWidth = isLevel ? 2 : 1.5;
+      ctx.beginPath();
+      ctx.moveTo(-36, 0); ctx.lineTo(-8, 0);
+      ctx.moveTo(8, 0); ctx.lineTo(36, 0);
+      ctx.stroke();
+      ctx.restore();
+
+      if (Math.abs(targetRollDeg) > 2.5) {
+        const degText = `${targetRollDeg > 0 ? '+' : ''}${Math.round(targetRollDeg)}°`;
+        ctx.font = '600 11px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = 'rgba(248, 250, 252, 0.85)';
+        ctx.fillText(degText, cx, cy - 14);
+      }
+    }
+
+    // Tap-to-focus AF reticle
+    if (focusReticle) {
+      const age = performance.now() - focusReticle.startAt;
+      if (age > 1080) {
+        focusReticle = null;
+      } else {
+        const scaleT = Math.min(1, age / 180);
+        const size = 68 - 22 * (1 - Math.pow(1 - scaleT, 3));
+        const alpha = age > 830 ? Math.max(0, 1 - (age - 830) / 250) : 1;
+        const half = size / 2;
+        ctx.save();
+        ctx.strokeStyle = `rgba(92, 157, 255, ${alpha.toFixed(2)})`;
+        ctx.lineWidth = 1.75;
+        ctx.strokeRect(focusReticle.x - half, focusReticle.y - half, size, size);
+        ctx.restore();
+      }
+    }
+
+    // Subtle clutch indicator pill on viewfinder
+    if (isClutchActive() && cineStarted) {
+      const cx = fx + fw / 2;
+      const py = fy + 26;
+      ctx.save();
+      ctx.fillStyle = 'rgba(20, 22, 25, 0.82)';
+      ctx.strokeStyle = 'rgba(245, 158, 11, 0.8)';
+      ctx.lineWidth = 1;
+      ctx.fillRect(cx - 56, py - 12, 112, 22);
+      ctx.strokeRect(cx - 56, py - 12, 112, 22);
+      ctx.font = '700 10px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#F59E0B';
+      ctx.fillText('GYRO DITAHAN', cx, py - 1);
+      ctx.restore();
+    }
+
     // Subtle corner brackets
     const bl = 18;
     ctx.strokeStyle = '#5C9DFF';
@@ -993,8 +1800,7 @@
   renderSettingsUi();
   renderZoomUi();
   renderModeUi();
-  checkServerInfo();
-  connectWs();
+  void tryConnectWithCode();
   pollFrame();
   requestAnimationFrame(drawViewfinder);
 })();

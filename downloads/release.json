@@ -1,12 +1,41 @@
 {
-  "version": "2.1.4",
-  "updatedAt": "2026-12-30T12:49:26.605Z",
+  "version": "2.2.1",
+  "updatedAt": "2026-12-30T15:36:29.228Z",
   "webController": true,
   "pc": {
     "filename": "cdid-freecam-setup.exe",
-    "url": "/downloads/cdid-freecam-setup.exe?v=2.1.4&h=161bb688",
+    "url": "/downloads/cdid-freecam-setup.exe?v=2.2.1&h=1af56989",
     "available": true,
-    "sizeBytes": 16106341,
-    "sha256": "161bb68819d07036715fa764089f235b033860581d62384ee2ef600d78555743"
+    "sizeBytes": 16142578,
+    "sha256": "1af5698962d192f1fd8a331700891135f65e35b1cb519cbe04c5d851587fc7ff"
+  },
+  "platforms": {
+    "windows": {
+      "filename": "cdid-freecam-setup.exe",
+      "url": "/downloads/cdid-freecam-setup.exe?v=2.2.1&h=1af56989",
+      "format": "exe",
+      "arch": "x64",
+      "available": true,
+      "sizeBytes": 16142578,
+      "sha256": "1af5698962d192f1fd8a331700891135f65e35b1cb519cbe04c5d851587fc7ff"
+    },
+    "macos": {
+      "filename": "cdid-freecam-macos.zip",
+      "url": "/downloads/cdid-freecam-macos.zip?v=2.2.1&h=f3a3be38",
+      "format": "zip",
+      "arch": "Apple Silicon & Intel",
+      "available": true,
+      "sizeBytes": 77735,
+      "sha256": "f3a3be3825e2539a668e429fa6ea656ca0d37ee7a14eeb74d62965e1d9f38b14"
+    },
+    "linux": {
+      "filename": "cdid-freecam-linux.tar.gz",
+      "url": "/downloads/cdid-freecam-linux.tar.gz?v=2.2.1&h=582d8963",
+      "format": "tar.gz",
+      "arch": "x86_64 & ARM64",
+      "available": true,
+      "sizeBytes": 68471,
+      "sha256": "582d8963dc632074cf768079b6a0f910c922986a15ea645f1887e239b1c2d524"
+    }
   }
 }

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hmac
 import threading
 import time
 from collections import deque
@@ -11,7 +12,7 @@ from typing import Any, Callable
 
 from .capture import capture_roblox_photo
 from .media_hub import MediaHub
-from .protocol import HEARTBEAT_TIMEOUT_SEC
+from .protocol import HEARTBEAT_TIMEOUT_SEC, generate_access_code
 from .win32_input import InputDriver
 from .window_focus import FocusInfo
 
@@ -45,6 +46,7 @@ class ControllerSnapshot:
     transport: str = "Idle"
     event_log: tuple[str, ...] = ()
     recording_busy: bool = False
+    access_code: str = ""
 
 
 class FreecamController:
@@ -59,6 +61,7 @@ class FreecamController:
         photo_capturer: Callable[[str], Path | None] = capture_roblox_photo,
         media_hub: MediaHub | None = None,
         on_media_ready: Callable[[], None] | None = None,
+        access_code: str | None = None,
     ) -> None:
         self._driver = driver
         self._focus_checker = focus_checker
@@ -67,6 +70,7 @@ class FreecamController:
         self._photo_capturer = photo_capturer
         self._media_hub = media_hub
         self._on_media_ready = on_media_ready
+        self._access_code = (access_code or "").strip().upper()
         self._lock = threading.RLock()
 
         self._auto_freecam_enabled = auto_freecam_enabled
@@ -98,6 +102,77 @@ class FreecamController:
         self._last_message = "Menunggu koneksi dari HP"
         self._record_event_locked("Studio siap")
         self._cached_snapshot = self._build_snapshot_locked()
+
+    @property
+    def access_code(self) -> str:
+        with self._lock:
+            return self._access_code
+
+    def verify_access_code(self, supplied: str | None) -> bool:
+        with self._lock:
+            expected = self._access_code
+        if not expected:
+            return True
+        candidate = (supplied or "").strip().upper()
+        if not candidate:
+            return False
+        return hmac.compare_digest(candidate.encode("utf-8"), expected.encode("utf-8"))
+
+    def force_disconnect(self, reason: str = "Sesi diputus dari PC") -> None:
+        with self._lock:
+            if self._connected or self._held_keys or self._rmb_held:
+                self._release_all_locked(reason)
+                self._record_event_locked(reason)
+            self._connected = False
+            self._client_id = ""
+            self._client_addr = None
+            self._last_transport = "Idle"
+            self._session_auto_triggered = False
+            self._cached_snapshot = self._build_snapshot_locked()
+
+    def rotate_access_code(self) -> str:
+        with self._lock:
+            new_code = generate_access_code()
+            self._access_code = new_code
+            self._release_all_locked("Kode akses diperbarui")
+            self._connected = False
+            self._client_id = ""
+            self._client_addr = None
+            self._last_transport = "Idle"
+            self._session_auto_triggered = False
+            self._record_event_locked("Kode akses diperbarui")
+            self._cached_snapshot = self._build_snapshot_locked()
+            return new_code
+
+    def _rejected_status_locked(self, reason: str, message: str, ping_ts: int | None = None) -> dict[str, Any]:
+        out: dict[str, Any] = {
+            "roblox_focused": self._last_focus.is_roblox,
+            "connected": False,
+            "auto_freecam_triggered": False,
+            "recording": False,
+            "recording_busy": False,
+            "keys": [],
+            "message": message,
+            "rejected": reason,
+        }
+        if ping_ts is not None:
+            out["ping_ts"] = ping_ts
+        return out
+
+    def _is_occupied_by_other_locked(self, addr: tuple[str, int], client_id: str, now: float) -> bool:
+        if not self._connected:
+            return False
+        if (now - self._last_packet_at) > HEARTBEAT_TIMEOUT_SEC:
+            if self._held_keys or self._rmb_held:
+                self._release_all_locked("Timeout > 1 detik, semua tombol dilepas")
+            self._connected = False
+            self._client_id = ""
+            self._client_addr = None
+            self._session_auto_triggered = False
+            return False
+        if client_id and self._client_id:
+            return client_id != self._client_id and addr != self._client_addr
+        return self._client_addr is not None and addr != self._client_addr
 
     def _record_event_locked(self, message: str) -> None:
         stamp = time.strftime("%H:%M:%S")
@@ -216,7 +291,12 @@ class FreecamController:
         info = self._focus_checker()
         with self._lock:
             now = self._clock()
+            if not self.verify_access_code(pkt.get("code")):
+                return self._rejected_status_locked("invalid_code", "Kode akses tidak valid")
             client_id = pkt["client_id"]
+            if self._is_occupied_by_other_locked(addr, client_id, now):
+                self._record_event_locked(f"Ditolak (sesi penuh): {addr[0]}")
+                return self._rejected_status_locked("session_full", "Maksimal 1 sesi aktif")
             is_new_session = (not self._connected) or (self._client_id != client_id)
 
             self._connected = True
@@ -250,6 +330,10 @@ class FreecamController:
         info = self._focus_checker()
         with self._lock:
             now = self._clock()
+            if not self.verify_access_code(pkt.get("code")):
+                return self._rejected_status_locked("invalid_code", "Kode akses tidak valid")
+            if self._is_occupied_by_other_locked(addr, "", now):
+                return self._rejected_status_locked("session_full", "Maksimal 1 sesi aktif")
             seq = pkt["seq"]
             if self._connected and self._client_addr == addr and seq <= self._last_seq:
                 if self._last_seq - seq < 1000:
@@ -281,7 +365,8 @@ class FreecamController:
                 if use_rmb and not self._rmb_held:
                     self._driver.mouse_right_down()
                     self._rmb_held = True
-                scale = SPEED_GYRO_SCALE.get(speed, 1.0) * self._gyro_sensitivity
+                # Keep 1:1 wrist rotation decoupled from movement speed mode.
+                scale = self._gyro_sensitivity
                 dx = pkt["gyro_dx"] * scale
                 dy = pkt["gyro_dy"] * scale
                 if dx != 0.0 or dy != 0.0:
@@ -304,6 +389,12 @@ class FreecamController:
 
     def handle_action(self, pkt: dict[str, Any], addr: tuple[str, int]) -> dict[str, Any]:
         action = pkt["action"]
+        with self._lock:
+            now_check = self._clock()
+            if not self.verify_access_code(pkt.get("code")):
+                return self._rejected_status_locked("invalid_code", "Kode akses tidak valid")
+            if self._is_occupied_by_other_locked(addr, "", now_check):
+                return self._rejected_status_locked("session_full", "Maksimal 1 sesi aktif")
         if action == "start_cine":
             from .window_focus import focus_roblox_window
 
@@ -422,8 +513,13 @@ class FreecamController:
     def handle_ping(self, pkt: dict[str, Any], addr: tuple[str, int]) -> dict[str, Any]:
         info = self._focus_checker()
         with self._lock:
+            now = self._clock()
+            if not self.verify_access_code(pkt.get("code")):
+                return self._rejected_status_locked("invalid_code", "Kode akses tidak valid", ping_ts=pkt["ts"])
+            if self._is_occupied_by_other_locked(addr, "", now):
+                return self._rejected_status_locked("session_full", "Maksimal 1 sesi aktif", ping_ts=pkt["ts"])
             if self._connected and self._client_addr == addr:
-                self._last_packet_at = self._clock()
+                self._last_packet_at = now
             self._apply_focus_locked(info)
             status = self._status_dict_locked()
             status["ping_ts"] = pkt["ts"]
@@ -500,6 +596,7 @@ class FreecamController:
             transport=self._last_transport,
             event_log=tuple(self._event_log),
             recording_busy=self._recording_busy,
+            access_code=self._access_code,
         )
 
     def snapshot(self) -> ControllerSnapshot:

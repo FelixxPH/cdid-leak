@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import hmac
 import json
 import mimetypes
 import socket
@@ -49,16 +50,24 @@ def _ws_accept_key(client_key: str) -> str:
     return base64.b64encode(hashlib.sha1(raw).digest()).decode("ascii")
 
 
-def _ws_encode_text(text: str) -> bytes:
-    payload = text.encode("utf-8")
+def _ws_encode_frame(opcode: int, payload: bytes) -> bytes:
     length = len(payload)
+    lead = 0x80 | (opcode & 0x0F)
     if length < 126:
-        header = bytes((0x81, length))
+        header = bytes((lead, length))
     elif length < 65536:
-        header = struct.pack("!BBH", 0x81, 126, length)
+        header = struct.pack("!BBH", lead, 126, length)
     else:
-        header = struct.pack("!BBQ", 0x81, 127, length)
+        header = struct.pack("!BBQ", lead, 127, length)
     return header + payload
+
+
+def _ws_encode_text(text: str) -> bytes:
+    return _ws_encode_frame(0x1, text.encode("utf-8"))
+
+
+def _ws_encode_binary(payload: bytes) -> bytes:
+    return _ws_encode_frame(0x2, payload)
 
 
 def _recv_exact(sock: socket.socket, n: int) -> bytes | None:
@@ -174,12 +183,44 @@ class _WebRequestHandler(socketserver.BaseRequestHandler):
         parsed = urlsplit(raw_target)
         clean_path = parsed.path
         query = parse_qs(parsed.query)
+        supplied_code = (query.get("code", [""])[0] or headers.get("x-access-code", "")).strip().upper()
+        client_id = query.get("client_id", [""])[0].strip()[:64]
 
-        if clean_path == "/ws" and headers.get("upgrade", "").lower() == "websocket":
+        if clean_path in ("/ws", "/ws-stream") and headers.get("upgrade", "").lower() == "websocket":
             ws_key = headers.get("sec-websocket-key", "")
             if not ws_key:
                 self._send_response("400 Bad Request", "text/plain", b"Missing Sec-WebSocket-Key")
                 return
+            if not ws.verify_code(supplied_code):
+                self._send_response("401 Unauthorized", "text/plain", b"Invalid access code")
+                return
+
+            if clean_path == "/ws":
+                with ws._session_lock:
+                    if ws._active_ws_sock is not None:
+                        self._send_response("409 Conflict", "text/plain", b"Session limit reached (max 1)")
+                        return
+                    ws._active_ws_sock = self.request
+                    ws._active_ws_client_id = client_id
+            else:
+                with ws._session_lock:
+                    active_cid = ws._active_ws_client_id
+                    if ws._active_ws_sock is not None and active_cid and client_id and client_id != active_cid:
+                        self._send_response("409 Conflict", "text/plain", b"Session limit reached (max 1)")
+                        return
+                    if ws._active_stream_sock is not None and (
+                        ws._active_ws_sock is not None and active_cid and client_id != active_cid
+                    ):
+                        self._send_response("409 Conflict", "text/plain", b"Session limit reached (max 1)")
+                        return
+                    old_stream = ws._active_stream_sock
+                    ws._active_stream_sock = self.request
+                if old_stream is not None and old_stream is not self.request:
+                    try:
+                        old_stream.close()
+                    except OSError:
+                        pass
+
             accept = _ws_accept_key(ws_key)
             resp = (
                 "HTTP/1.1 101 Switching Protocols\r\n"
@@ -190,8 +231,17 @@ class _WebRequestHandler(socketserver.BaseRequestHandler):
             try:
                 self.request.sendall(resp)
             except OSError:
+                with ws._session_lock:
+                    if clean_path == "/ws" and ws._active_ws_sock is self.request:
+                        ws._active_ws_sock = None
+                        ws._active_ws_client_id = ""
+                    elif clean_path == "/ws-stream" and ws._active_stream_sock is self.request:
+                        ws._active_stream_sock = None
                 return
-            self._handle_websocket(ws, is_tls, leftover)
+            if clean_path == "/ws-stream":
+                self._handle_video_websocket(ws)
+            else:
+                self._handle_websocket(ws, is_tls, leftover)
             return
 
         if clean_path == "/api/info":
@@ -206,12 +256,18 @@ class _WebRequestHandler(socketserver.BaseRequestHandler):
                 "roblox_running": ws.roblox_running,
                 "connected": snap.connected,
                 "transport": snap.transport,
+                "requires_code": bool(ws.access_code),
+                "code_valid": ws.verify_code(supplied_code),
+                "session_busy": ws.has_active_session(),
             }
             body = json.dumps(info, separators=(",", ":")).encode("utf-8")
             self._send_response("200 OK", "application/json; charset=utf-8", body if method == "GET" else b"")
             return
 
         if clean_path == "/frame.jpg":
+            if not ws.verify_code(supplied_code):
+                self._send_response("403 Forbidden", "text/plain", b"Invalid access code")
+                return
             frame = ws.media_hub._get_preview_frame()
             if frame is None:
                 self._send_response("204 No Content", "text/plain", b"")
@@ -221,6 +277,9 @@ class _WebRequestHandler(socketserver.BaseRequestHandler):
             return
 
         if clean_path.startswith("/media/"):
+            if not ws.verify_code(supplied_code):
+                self._send_response("403 Forbidden", "text/plain", b"Invalid access code")
+                return
             media_id = clean_path[len("/media/") :]
             if not media_id.isalnum() or len(media_id) > 32:
                 self._send_response("404 Not Found", "text/plain", b"Not Found")
@@ -294,8 +353,46 @@ class _WebRequestHandler(socketserver.BaseRequestHandler):
             preview_url="/frame.jpg",
             roblox_running=status["roblox_focused"] or ws.roblox_running,
             recording_busy=status.get("recording_busy", False),
+            rejected=status.get("rejected", ""),
         )
         return raw.decode("utf-8")
+
+    def _handle_video_websocket(self, ws: WebControllerServer) -> None:
+        sock = self.request
+        sock.settimeout(0.5)
+        try:
+            while not ws._stop_event.is_set():
+                try:
+                    frame = _ws_read_frame(sock)
+                except socket.timeout:
+                    continue
+                except OSError:
+                    break
+
+                if frame is None:
+                    break
+                opcode, payload = frame
+                if opcode == 0x8:  # close
+                    break
+                if opcode == 0x9:  # ping -> pong
+                    try:
+                        sock.sendall(bytes((0x8A, len(payload))) + payload)
+                    except OSError:
+                        break
+                    continue
+                if opcode in (0x1, 0x2):
+                    preview = ws.media_hub._get_preview_frame()
+                    data = preview[0] if preview is not None else b""
+                    try:
+                        sock.sendall(_ws_encode_binary(data))
+                    except OSError:
+                        break
+        except OSError:
+            pass
+        finally:
+            with ws._session_lock:
+                if ws._active_stream_sock is self.request:
+                    ws._active_stream_sock = None
 
     def _handle_websocket(self, ws: WebControllerServer, is_tls: bool, _leftover: bytes) -> None:
         sock = self.request
@@ -362,6 +459,8 @@ class _WebRequestHandler(socketserver.BaseRequestHandler):
                 pkt = parse_packet(payload)
                 if not pkt:
                     continue
+                if ws.access_code and "code" not in pkt:
+                    pkt["code"] = ws.access_code
                 ws.controller.set_transport(transport_label)
                 pkt_type = pkt["type"]
                 if pkt_type == "hello":
@@ -388,6 +487,18 @@ class _WebRequestHandler(socketserver.BaseRequestHandler):
                     send_text(self._build_status_text(ws, st, host_ip))
                     break
         finally:
+            old_stream = None
+            with ws._session_lock:
+                if ws._active_ws_sock is self.request:
+                    ws._active_ws_sock = None
+                    ws._active_ws_client_id = ""
+                    old_stream = ws._active_stream_sock
+                    ws._active_stream_sock = None
+            if old_stream is not None:
+                try:
+                    old_stream.close()
+                except OSError:
+                    pass
             ws.controller.handle_bye(addr)
             ws.controller.set_transport("Idle")
 
@@ -403,6 +514,7 @@ class WebControllerServer:
         https_port: int = WEB_HTTPS_PORT,
         enable_https: bool = True,
         static_dir: Path | None = None,
+        access_code: str | None = None,
     ) -> None:
         self.controller = controller
         self.media_hub = media_hub
@@ -412,6 +524,11 @@ class WebControllerServer:
         self.https_port = https_port
         self.enable_https = enable_https
         self.static_dir = static_dir if static_dir is not None else find_web_ui_dir()
+        self._explicit_access_code = access_code.strip().upper() if access_code is not None else None
+        self._session_lock = threading.Lock()
+        self._active_ws_sock: socket.socket | None = None
+        self._active_ws_client_id = ""
+        self._active_stream_sock: socket.socket | None = None
         self.https_enabled = False
         self.roblox_running = False
         self._stop_event = threading.Event()
@@ -419,14 +536,50 @@ class WebControllerServer:
         self._https_server: _ReusableTCPServer | None = None
         self._threads: list[threading.Thread] = []
 
+    @property
+    def access_code(self) -> str:
+        if self._explicit_access_code is not None:
+            return self._explicit_access_code
+        return self.controller.access_code
+
+    def verify_code(self, supplied: str | None) -> bool:
+        expected = self.access_code
+        if not expected:
+            return True
+        candidate = (supplied or "").strip().upper()
+        if not candidate:
+            return False
+        return hmac.compare_digest(candidate.encode("utf-8"), expected.encode("utf-8"))
+
+    def has_active_session(self) -> bool:
+        with self._session_lock:
+            if self._active_ws_sock is not None:
+                return True
+        return self.controller.snapshot().connected
+
+    def kick_active_session(self, reason: str = "Sesi diputus dari PC") -> None:
+        with self._session_lock:
+            ctrl_sock = self._active_ws_sock
+            stream_sock = self._active_stream_sock
+            self._active_ws_sock = None
+            self._active_ws_client_id = ""
+            self._active_stream_sock = None
+        for s in (ctrl_sock, stream_sock):
+            if s is not None:
+                try:
+                    s.close()
+                except OSError:
+                    pass
+        self.controller.force_disconnect(reason)
+
     def get_local_ip(self) -> str:
         return str(self._local_ip_provider())
 
     def access_url(self) -> str:
         ip = self.get_local_ip()
-        if self.https_enabled:
-            return f"https://{ip}:{self.https_port}"
-        return f"http://{ip}:{self.http_port}"
+        base = f"https://{ip}:{self.https_port}" if self.https_enabled else f"http://{ip}:{self.http_port}"
+        code = self.access_code
+        return f"{base}/?code={code}" if code else base
 
     def start(self) -> None:
         if self._threads:

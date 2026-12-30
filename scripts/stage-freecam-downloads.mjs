@@ -14,6 +14,10 @@ function parseArgs(argv) {
     const arg = argv[i];
     if (arg === '--pc-url' && argv[i + 1]) {
       opts.pcUrl = argv[++i];
+    } else if (arg === '--macos-url' && argv[i + 1]) {
+      opts.macosUrl = argv[++i];
+    } else if (arg === '--linux-url' && argv[i + 1]) {
+      opts.linuxUrl = argv[++i];
     } else if (arg === '--version' && argv[i + 1]) {
       opts.version = argv[++i];
     }
@@ -32,7 +36,7 @@ function loadManifest() {
     return JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'));
   }
   return {
-    version: '2.0.0',
+    version: '2.2.0',
     updatedAt: null,
     webController: true,
     pc: {
@@ -93,13 +97,58 @@ function main() {
   fs.mkdirSync(DOWNLOADS_DIR, { recursive: true });
   const opts = parseArgs(process.argv.slice(2));
   const current = loadManifest();
-  const version = opts.version || current.version || '2.0.0';
+  const version = opts.version || current.version || '2.2.0';
+
+  const windowsEntry = inspectArtifact(
+    {
+      filename: 'cdid-freecam-setup.exe',
+      url: '/downloads/cdid-freecam-setup.exe',
+      format: 'exe',
+      arch: 'x64',
+    },
+    opts.pcUrl,
+    'pc',
+    version,
+  );
+  const macosEntry = inspectArtifact(
+    {
+      filename: 'cdid-freecam-macos.zip',
+      url: '/downloads/cdid-freecam-macos.zip',
+      format: 'zip',
+      arch: 'Apple Silicon & Intel',
+    },
+    opts.macosUrl,
+    'macos',
+    version,
+  );
+  const linuxEntry = inspectArtifact(
+    {
+      filename: 'cdid-freecam-linux.tar.gz',
+      url: '/downloads/cdid-freecam-linux.tar.gz',
+      format: 'tar.gz',
+      arch: 'x86_64 & ARM64',
+    },
+    opts.linuxUrl,
+    'linux',
+    version,
+  );
 
   const next = {
     version,
     updatedAt: new Date().toISOString(),
     webController: true,
-    pc: inspectArtifact(current.pc, opts.pcUrl, 'pc', version),
+    pc: {
+      filename: windowsEntry.filename,
+      url: windowsEntry.url,
+      available: windowsEntry.available,
+      sizeBytes: windowsEntry.sizeBytes,
+      sha256: windowsEntry.sha256,
+    },
+    platforms: {
+      windows: windowsEntry,
+      macos: macosEntry,
+      linux: linuxEntry,
+    },
   };
 
   const tmpPath = `${MANIFEST_PATH}.tmp`;
@@ -117,9 +166,15 @@ function main() {
     }
   }
   if (!written) throw new Error('Failed to update release.json');
-  console.log(`[ok] Updated ${path.relative(ROOT_DIR, MANIFEST_PATH)}`);
+  console.log(`[ok] Updated ${path.relative(ROOT_DIR, MANIFEST_PATH)} (v${version})`);
   console.log(
-    `     pc: ${next.pc.available ? `${next.pc.filename} (${next.pc.sizeBytes} bytes)` : 'unavailable'}`,
+    `     windows: ${windowsEntry.available ? `${windowsEntry.filename} (${windowsEntry.sizeBytes} bytes)` : 'unavailable'}`,
+  );
+  console.log(
+    `     macos:   ${macosEntry.available ? `${macosEntry.filename} (${macosEntry.sizeBytes} bytes)` : 'unavailable'}`,
+  );
+  console.log(
+    `     linux:   ${linuxEntry.available ? `${linuxEntry.filename} (${linuxEntry.sizeBytes} bytes)` : 'unavailable'}`,
   );
 }
 

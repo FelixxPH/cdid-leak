@@ -5,9 +5,205 @@ from __future__ import annotations
 import os
 import struct
 import sys
+import threading
 import zlib
 from datetime import datetime
 from pathlib import Path
+
+_gdiplus_lock = threading.Lock()
+_gdiplus_state: dict[str, object] = {"ready": False, "failed": False, "token": 0}
+
+
+def _init_gdiplus() -> tuple[object, object, object] | None:
+    """Lazily initialize Win32 GDI+ once with explicit 64-bit safe ctypes signatures."""
+    if sys.platform != "win32":
+        return None
+    with _gdiplus_lock:
+        if _gdiplus_state["failed"]:
+            return None
+        import ctypes
+        from ctypes import wintypes
+
+        class _GdiplusStartupInput(ctypes.Structure):
+            _fields_ = [
+                ("GdiplusVersion", wintypes.UINT),
+                ("DebugEventCallback", ctypes.c_void_p),
+                ("SuppressBackgroundThread", wintypes.BOOL),
+                ("SuppressExternalCodecs", wintypes.BOOL),
+            ]
+
+        class _GUID(ctypes.Structure):
+            _fields_ = [
+                ("Data1", wintypes.DWORD),
+                ("Data2", wintypes.WORD),
+                ("Data3", wintypes.WORD),
+                ("Data4", ctypes.c_ubyte * 8),
+            ]
+
+        class _EncoderParameter(ctypes.Structure):
+            _fields_ = [
+                ("Guid", _GUID),
+                ("NumberOfValues", wintypes.ULONG),
+                ("Type", wintypes.ULONG),
+                ("Value", ctypes.c_void_p),
+            ]
+
+        class _EncoderParameters(ctypes.Structure):
+            _fields_ = [
+                ("Count", wintypes.UINT),
+                ("Parameter", _EncoderParameter * 1),
+            ]
+
+        if _gdiplus_state["ready"]:
+            return (
+                _gdiplus_state["gdiplus"],
+                _gdiplus_state["ole32"],
+                _gdiplus_state["kernel32"],
+            )
+
+        try:
+            gdiplus = ctypes.WinDLL("gdiplus")
+            ole32 = ctypes.WinDLL("ole32")
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+
+            gdiplus.GdiplusStartup.argtypes = [
+                ctypes.POINTER(ctypes.c_size_t),
+                ctypes.POINTER(_GdiplusStartupInput),
+                ctypes.c_void_p,
+            ]
+            gdiplus.GdiplusStartup.restype = ctypes.c_int
+
+            gdiplus.GdipCreateBitmapFromHBITMAP.argtypes = [
+                ctypes.c_void_p,
+                ctypes.c_void_p,
+                ctypes.POINTER(ctypes.c_void_p),
+            ]
+            gdiplus.GdipCreateBitmapFromHBITMAP.restype = ctypes.c_int
+
+            gdiplus.GdipSaveImageToStream.argtypes = [
+                ctypes.c_void_p,
+                ctypes.c_void_p,
+                ctypes.POINTER(_GUID),
+                ctypes.POINTER(_EncoderParameters),
+            ]
+            gdiplus.GdipSaveImageToStream.restype = ctypes.c_int
+
+            gdiplus.GdipDisposeImage.argtypes = [ctypes.c_void_p]
+            gdiplus.GdipDisposeImage.restype = ctypes.c_int
+
+            ole32.CreateStreamOnHGlobal.argtypes = [
+                ctypes.c_void_p,
+                wintypes.BOOL,
+                ctypes.POINTER(ctypes.c_void_p),
+            ]
+            ole32.CreateStreamOnHGlobal.restype = ctypes.c_long
+
+            ole32.GetHGlobalFromStream.argtypes = [
+                ctypes.c_void_p,
+                ctypes.POINTER(ctypes.c_void_p),
+            ]
+            ole32.GetHGlobalFromStream.restype = ctypes.c_long
+
+            kernel32.GlobalSize.argtypes = [ctypes.c_void_p]
+            kernel32.GlobalSize.restype = ctypes.c_size_t
+
+            kernel32.GlobalLock.argtypes = [ctypes.c_void_p]
+            kernel32.GlobalLock.restype = ctypes.c_void_p
+
+            kernel32.GlobalUnlock.argtypes = [ctypes.c_void_p]
+            kernel32.GlobalUnlock.restype = wintypes.BOOL
+
+            token = ctypes.c_size_t(0)
+            startup = _GdiplusStartupInput(1, None, False, False)
+            status = gdiplus.GdiplusStartup(ctypes.byref(token), ctypes.byref(startup), None)
+            if status != 0:
+                _gdiplus_state["failed"] = True
+                return None
+
+            _gdiplus_state["ready"] = True
+            _gdiplus_state["token"] = token.value
+            _gdiplus_state["gdiplus"] = gdiplus
+            _gdiplus_state["ole32"] = ole32
+            _gdiplus_state["kernel32"] = kernel32
+            _gdiplus_state["guid_cls"] = _GUID
+            _gdiplus_state["enc_param_cls"] = _EncoderParameter
+            _gdiplus_state["enc_params_cls"] = _EncoderParameters
+            _gdiplus_state["jpeg_clsid"] = _GUID(
+                0x557CF401,
+                0x1A04,
+                0x11D3,
+                (ctypes.c_ubyte * 8)(0x9A, 0x73, 0x00, 0x00, 0xF8, 0x1E, 0xF3, 0x2E),
+            )
+            _gdiplus_state["quality_guid"] = _GUID(
+                0x1D5BE4B5,
+                0xFA4A,
+                0x452D,
+                (ctypes.c_ubyte * 8)(0x9C, 0xDD, 0x5D, 0xB3, 0x51, 0x05, 0xE7, 0xEB),
+            )
+            return (gdiplus, ole32, kernel32)
+        except OSError:
+            _gdiplus_state["failed"] = True
+            return None
+
+
+def _encode_hbitmap_jpeg_gdiplus(hbitmap: int, quality: int = 62) -> bytes | None:
+    """Encode an HBITMAP to JPEG bytes using native Win32 GDI+ with zero third-party deps."""
+    if not hbitmap or sys.platform != "win32":
+        return None
+    mods = _init_gdiplus()
+    if mods is None:
+        return None
+
+    import ctypes
+    from ctypes import wintypes
+
+    gdiplus, ole32, kernel32 = mods
+    jpeg_clsid = _gdiplus_state["jpeg_clsid"]
+    quality_guid = _gdiplus_state["quality_guid"]
+    enc_params_cls = _gdiplus_state["enc_params_cls"]
+
+    stream_ptr = ctypes.c_void_p()
+    gp_bmp = ctypes.c_void_p()
+    try:
+        if ole32.CreateStreamOnHGlobal(None, True, ctypes.byref(stream_ptr)) != 0 or not stream_ptr.value:
+            return None
+        if gdiplus.GdipCreateBitmapFromHBITMAP(ctypes.c_void_p(hbitmap), None, ctypes.byref(gp_bmp)) != 0 or not gp_bmp.value:
+            return None
+
+        q_val = wintypes.ULONG(max(10, min(95, int(quality))))
+        enc_params = enc_params_cls()
+        enc_params.Count = 1
+        enc_params.Parameter[0].Guid = quality_guid
+        enc_params.Parameter[0].NumberOfValues = 1
+        enc_params.Parameter[0].Type = 4  # EncoderParameterValueTypeLong
+        enc_params.Parameter[0].Value = ctypes.cast(ctypes.byref(q_val), ctypes.c_void_p)
+
+        if gdiplus.GdipSaveImageToStream(gp_bmp, stream_ptr, ctypes.byref(jpeg_clsid), ctypes.byref(enc_params)) != 0:
+            return None
+
+        hglobal = ctypes.c_void_p()
+        if ole32.GetHGlobalFromStream(stream_ptr, ctypes.byref(hglobal)) != 0 or not hglobal.value:
+            return None
+
+        size = int(kernel32.GlobalSize(hglobal))
+        if size <= 0:
+            return None
+
+        ptr = kernel32.GlobalLock(hglobal)
+        if not ptr:
+            return None
+        try:
+            return ctypes.string_at(ptr, size)
+        finally:
+            kernel32.GlobalUnlock(hglobal)
+    finally:
+        if gp_bmp.value:
+            gdiplus.GdipDisposeImage(gp_bmp)
+        if stream_ptr.value:
+            # COM IUnknown::Release is vtable slot 2.
+            vtable = ctypes.cast(stream_ptr, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents
+            release_fn = ctypes.WINFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p)(vtable[2])
+            release_fn(stream_ptr)
 
 ALLOWED_ASPECTS: dict[str, tuple[int, int]] = {
     "16:9": (16, 9),
@@ -66,11 +262,142 @@ def encode_png_rgb(width: int, height: int, rgb_bytes: bytes, compress_level: in
 
 
 def _default_output_dir() -> Path:
-    user_profile = os.environ.get("USERPROFILE") or str(Path.home())
-    return Path(user_profile) / "Pictures" / "CDID Freecam"
+    if sys.platform == "win32":
+        user_profile = os.environ.get("USERPROFILE") or str(Path.home())
+        return Path(user_profile) / "Pictures" / "CDID Freecam"
+    return Path.home() / "Pictures" / "CDID Freecam"
+
+
+def _capture_macos_photo(aspect: str, out_dir: Path | None = None) -> Path | None:
+    import subprocess
+
+    target_dir = out_dir or _default_output_dir()
+    target_dir.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    ratio_tag = aspect.replace(":", "x")
+    path = target_dir / f"CDID_{stamp}_{ratio_tag}.png"
+    counter = 1
+    while path.exists():
+        path = target_dir / f"CDID_{stamp}_{ratio_tag}_{counter}.png"
+        counter += 1
+    try:
+        proc = subprocess.run(
+            ["screencapture", "-x", "-t", "png", str(path)],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=5,
+            check=False,
+        )
+        return path if proc.returncode == 0 and path.is_file() else None
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def _capture_macos_preview(max_width: int = 640, quality: int = 62) -> tuple[bytes, str] | None:
+    import subprocess
+    import tempfile
+
+    fd, tmp_name = tempfile.mkstemp(prefix="cdid_vf_", suffix=".jpg")
+    os.close(fd)
+    tmp_path = Path(tmp_name)
+    try:
+        cap = subprocess.run(
+            ["screencapture", "-x", "-t", "jpg", str(tmp_path)],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=3,
+            check=False,
+        )
+        if cap.returncode != 0 or not tmp_path.is_file():
+            return None
+        subprocess.run(
+            ["sips", "-Z", str(max(320, int(max_width))), "-s", "formatOptions", str(max(20, min(90, int(quality)))), str(tmp_path)],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=3,
+            check=False,
+        )
+        data = tmp_path.read_bytes()
+        return (data, "image/jpeg") if data else None
+    except (OSError, subprocess.SubprocessError):
+        return None
+    finally:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def _capture_linux_file(path: Path, is_jpeg: bool = False) -> bool:
+    import shutil
+    import subprocess
+
+    commands: list[list[str]] = []
+    if shutil.which("grim"):
+        cmd = ["grim"]
+        if is_jpeg:
+            cmd.extend(["-t", "jpeg", "-q", "65"])
+        cmd.append(str(path))
+        commands.append(cmd)
+    if shutil.which("scrot"):
+        commands.append(["scrot", "-o", str(path)])
+    if shutil.which("import"):
+        commands.append(["import", "-window", "root", str(path)])
+    for cmd in commands:
+        try:
+            proc = subprocess.run(
+                cmd,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=4,
+                check=False,
+            )
+            if proc.returncode == 0 and path.is_file() and path.stat().st_size > 0:
+                return True
+        except (OSError, subprocess.SubprocessError):
+            continue
+    return False
+
+
+def _capture_linux_photo(aspect: str, out_dir: Path | None = None) -> Path | None:
+    target_dir = out_dir or _default_output_dir()
+    target_dir.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    ratio_tag = aspect.replace(":", "x")
+    path = target_dir / f"CDID_{stamp}_{ratio_tag}.png"
+    counter = 1
+    while path.exists():
+        path = target_dir / f"CDID_{stamp}_{ratio_tag}_{counter}.png"
+        counter += 1
+    return path if _capture_linux_file(path, is_jpeg=False) else None
+
+
+def _capture_linux_preview() -> tuple[bytes, str] | None:
+    import tempfile
+
+    fd, tmp_name = tempfile.mkstemp(prefix="cdid_vf_", suffix=".jpg")
+    os.close(fd)
+    tmp_path = Path(tmp_name)
+    try:
+        if _capture_linux_file(tmp_path, is_jpeg=True):
+            data = tmp_path.read_bytes()
+            if data:
+                return (data, "image/jpeg")
+        return None
+    except OSError:
+        return None
+    finally:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
 
 
 def capture_roblox_photo(aspect: str = "16:9", out_dir: Path | None = None) -> Path | None:
+    if sys.platform == "darwin":
+        return _capture_macos_photo(aspect, out_dir)
+    if sys.platform.startswith("linux"):
+        return _capture_linux_photo(aspect, out_dir)
     if sys.platform != "win32":
         return None
     if aspect not in ALLOWED_ASPECTS:
@@ -174,14 +501,19 @@ def capture_roblox_photo(aspect: str = "16:9", out_dir: Path | None = None) -> P
         path.write_bytes(png_data)
         return path
     finally:
-        gdi32.SelectObject(mem_dc, old_bmp)
+        if old_bmp:
+            gdi32.SelectObject(mem_dc, old_bmp)
         gdi32.DeleteObject(bmp)
         gdi32.DeleteDC(mem_dc)
         user32.ReleaseDC(0, screen_dc)
 
 
-def capture_roblox_preview_jpeg(max_width: int = 640, quality: int = 60) -> tuple[bytes, str] | None:
+def capture_roblox_preview_jpeg(max_width: int = 640, quality: int = 62) -> tuple[bytes, str] | None:
     """Capture and downscale the Roblox window into JPEG bytes for live phone viewfinder preview."""
+    if sys.platform == "darwin":
+        return _capture_macos_preview(max_width=max_width, quality=quality)
+    if sys.platform.startswith("linux"):
+        return _capture_linux_preview()
     if sys.platform != "win32":
         return None
     import ctypes
@@ -240,6 +572,14 @@ def capture_roblox_preview_jpeg(max_width: int = 640, quality: int = 60) -> tupl
         ):
             return None
 
+        # Fast path: encode directly via native Win32 GDI+ JPEG encoder.
+        gdi32.SelectObject(mem_dc, old_bmp)
+        old_bmp = 0
+        jpeg_bytes = _encode_hbitmap_jpeg_gdiplus(int(bmp), quality=quality)
+        if jpeg_bytes:
+            return (jpeg_bytes, "image/jpeg")
+        old_bmp = gdi32.SelectObject(mem_dc, bmp)
+
         class _BITMAPINFOHEADER(ctypes.Structure):
             _fields_ = [
                 ("biSize", wintypes.DWORD),
@@ -280,7 +620,8 @@ def capture_roblox_preview_jpeg(max_width: int = 640, quality: int = 60) -> tupl
         rgb[2::3] = bgra[0::4]
         return (encode_png_rgb(dst_w, dst_h, bytes(rgb), compress_level=1), "image/png")
     finally:
-        gdi32.SelectObject(mem_dc, old_bmp)
+        if old_bmp:
+            gdi32.SelectObject(mem_dc, old_bmp)
         gdi32.DeleteObject(bmp)
         gdi32.DeleteDC(mem_dc)
         user32.ReleaseDC(0, screen_dc)

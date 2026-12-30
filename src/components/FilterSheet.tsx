@@ -1,7 +1,7 @@
-import { X } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { Check, ChevronDown, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { getPassLabel } from '../lib/format';
+import { formatNumber, getPassLabel } from '../lib/format';
 import type { CatalogData, FilterState } from '../types';
 
 interface FilterSheetProps {
@@ -12,6 +12,192 @@ interface FilterSheetProps {
   onChange: (patch: Partial<FilterState>) => void;
   onReset: () => void;
   triggerRef: React.RefObject<HTMLButtonElement | null>;
+}
+
+interface AccessMultiSelectProps {
+  catalog: CatalogData;
+  selected: string[];
+  accessMode: FilterState['accessMode'];
+  isMobile: boolean;
+  onChange: (patch: Partial<FilterState>) => void;
+}
+
+function getAccessTokenLabel(token: string): string {
+  return token === 'none' ? 'Standar (tanpa badge)' : getPassLabel(token);
+}
+
+function AccessMultiSelect({
+  catalog,
+  selected,
+  accessMode,
+  isMobile,
+  onChange,
+}: AccessMultiSelectProps) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+
+  const canonicalTokens = useMemo(() => [...catalog.accesses, 'none'], [catalog.accesses]);
+
+  const counts = useMemo(() => {
+    const map = new Map<string, number>();
+    let noneCount = 0;
+    for (const car of catalog.cars) {
+      if (car.passes.length === 0) {
+        noneCount += 1;
+      } else {
+        for (const pass of car.passes) {
+          map.set(pass, (map.get(pass) ?? 0) + 1);
+        }
+      }
+    }
+    map.set('none', noneCount);
+    return map;
+  }, [catalog.cars]);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+
+    const onPointerDown = (e: PointerEvent) => {
+      if (!isMobile && rootRef.current && !rootRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setMenuOpen(false);
+      }
+    };
+
+    document.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown, true);
+    };
+  }, [menuOpen, isMobile]);
+
+  const toggleToken = (token: string) => {
+    const nextSet = new Set(selected);
+    if (nextSet.has(token)) {
+      nextSet.delete(token);
+    } else {
+      nextSet.add(token);
+    }
+    const ordered = canonicalTokens.filter((t) => nextSet.has(t));
+    onChange({
+      access: ordered,
+      accessMode: ordered.length < 2 ? 'any' : accessMode,
+    });
+  };
+
+  const selectedLabels = selected.map(getAccessTokenLabel);
+  const summaryText =
+    selected.length === 0
+      ? 'Semua akses'
+      : selected.length === 1
+        ? selectedLabels[0]
+        : `${selectedLabels[0]} +${selected.length - 1}`;
+
+  return (
+    <div
+      ref={rootRef}
+      className={`adv-field adv-field-access${menuOpen ? ' is-open' : ''}`}
+    >
+      <span className="adv-label" id="access-filter-label">
+        Akses / Badge
+      </span>
+      <button
+        type="button"
+        className={`ctl-select access-trigger${selected.length > 0 ? ' has-value' : ''}`}
+        aria-labelledby="access-filter-label"
+        aria-haspopup="listbox"
+        aria-expanded={menuOpen}
+        title={selectedLabels.length > 0 ? selectedLabels.join(', ') : 'Semua akses'}
+        onClick={() => setMenuOpen((prev) => !prev)}
+      >
+        <span className="access-trigger-text">{summaryText}</span>
+        <ChevronDown
+          className={`ico-sm access-caret${menuOpen ? ' is-open' : ''}`}
+          strokeWidth={1.75}
+          aria-hidden="true"
+        />
+      </button>
+
+      {menuOpen && (
+        <div className="access-popover">
+          <div className="access-pop-head">
+            {selected.length >= 2 ? (
+              <div className="access-mode-seg" role="group" aria-label="Mode filter akses">
+                <button
+                  type="button"
+                  className={`access-mode-btn${accessMode === 'any' ? ' is-active' : ''}`}
+                  aria-pressed={accessMode === 'any'}
+                  onClick={() => onChange({ accessMode: 'any' })}
+                >
+                  Salah satu
+                </button>
+                <button
+                  type="button"
+                  className={`access-mode-btn${accessMode === 'all' ? ' is-active' : ''}`}
+                  aria-pressed={accessMode === 'all'}
+                  onClick={() => onChange({ accessMode: 'all' })}
+                >
+                  Semua
+                </button>
+              </div>
+            ) : (
+              <span className="access-pop-hint">Pilih satu atau lebih</span>
+            )}
+            {selected.length > 0 && (
+              <button
+                type="button"
+                className="access-pop-clear"
+                onClick={() => onChange({ access: [], accessMode: 'any' })}
+              >
+                Reset
+              </button>
+            )}
+          </div>
+
+          {accessMode === 'all' && selected.includes('none') && selected.length >= 2 && (
+            <p className="access-pop-note">
+              Standar tidak memiliki badge lain. Ubah ke Salah satu.
+            </p>
+          )}
+
+          <div
+            className="access-pop-list"
+            role="listbox"
+            aria-multiselectable="true"
+            aria-labelledby="access-filter-label"
+          >
+            {canonicalTokens.map((token) => {
+              const isSelected = selected.includes(token);
+              const count = counts.get(token) ?? 0;
+              return (
+                <button
+                  key={token}
+                  type="button"
+                  role="option"
+                  aria-selected={isSelected}
+                  className={`access-opt${isSelected ? ' is-selected' : ''}`}
+                  onClick={() => toggleToken(token)}
+                >
+                  <span className="access-check" aria-hidden="true">
+                    {isSelected && <Check size={12} strokeWidth={2.5} />}
+                  </span>
+                  <span className="access-opt-label">{getAccessTokenLabel(token)}</span>
+                  <span className="access-opt-count tabular">{formatNumber(count)}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </div>
+  );
 }
 
 function useIsMobileDrawer() {
@@ -127,22 +313,13 @@ export function FilterSheet({
         </select>
       </label>
 
-      <label className="adv-field">
-        <span className="adv-label">Akses / Badge</span>
-        <select
-          className="ctl-select"
-          value={filters.access}
-          onChange={(e) => onChange({ access: e.target.value })}
-        >
-          <option value="">Semua akses</option>
-          {catalog.accesses.map((access) => (
-            <option key={access} value={access}>
-              {getPassLabel(access)}
-            </option>
-          ))}
-          <option value="none">Standar (tanpa badge)</option>
-        </select>
-      </label>
+      <AccessMultiSelect
+        catalog={catalog}
+        selected={filters.access}
+        accessMode={filters.accessMode}
+        isMobile={isMobile}
+        onChange={onChange}
+      />
 
       <label className="adv-field">
         <span className="adv-label">Status</span>

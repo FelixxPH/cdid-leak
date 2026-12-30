@@ -15,13 +15,18 @@ from . import __version__
 from .controller import FreecamController
 from .installer_ui import is_installed_location, run_installer_ui, run_uninstaller_ui
 from .media_hub import MediaHub
-from .permissions import has_firewall_rule, request_firewall_permission
-from .protocol import CONTROL_PORT, DISCOVERY_PORT
+from .permissions import (
+    get_platform_permission_info,
+    has_firewall_rule,
+    open_macos_accessibility_settings,
+    request_firewall_permission,
+)
+from .protocol import CONTROL_PORT, DISCOVERY_PORT, generate_access_code
 from .qrcode_mini import encode_qr
 from .server import FreecamServer, get_local_ip_for
 from .updater import UpdateInfo, check_for_update, download_update, launch_installer_update
 from .web_server import WEB_HTTP_PORT, WEB_HTTPS_PORT, WebControllerServer
-from .win32_input import Win32SendInputDriver
+from .win32_input import create_input_driver
 from .window_focus import WindowFocusChecker
 
 
@@ -32,6 +37,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--control-port", type=int, default=CONTROL_PORT)
     parser.add_argument("--web-port", type=int, default=WEB_HTTP_PORT)
     parser.add_argument("--https-port", type=int, default=WEB_HTTPS_PORT)
+    parser.add_argument("--access-code", type=str, default="", help="Custom pairing access code (auto-generated if omitted)")
     parser.add_argument("--no-auto-freecam", action="store_true")
     parser.add_argument("--no-rmb-look", action="store_true")
     parser.add_argument("--skip-firewall", action="store_true")
@@ -47,6 +53,7 @@ def _build_parser() -> argparse.ArgumentParser:
 def _run_headless(server: FreecamServer, web_server: WebControllerServer) -> None:
     print(
         f"CDID Freecam Studio v{__version__} | {web_server.access_url()} "
+        f"| Kode Akses: {web_server.access_code or '-'} | Maks: 1 sesi "
         f"| HTTP :{web_server.http_port} | HTTPS :{web_server.https_port}"
     )
     stopped = False
@@ -98,12 +105,29 @@ def _apply_dark_titlebar(root) -> None:
 
 
 def _open_media_folder() -> None:
-    user_profile = os.environ.get("USERPROFILE") or str(Path.home())
-    folder = Path(user_profile) / "Pictures" / "CDID Freecam"
+    if sys.platform == "win32":
+        user_profile = os.environ.get("USERPROFILE") or str(Path.home())
+        folder = Path(user_profile) / "Pictures" / "CDID Freecam"
+    else:
+        folder = Path.home() / "Pictures" / "CDID Freecam"
     folder.mkdir(parents=True, exist_ok=True)
     if sys.platform == "win32":
         try:
             os.startfile(str(folder))  # noqa: S606
+        except OSError:
+            pass
+    elif sys.platform == "darwin":
+        import subprocess
+
+        try:
+            subprocess.Popen(["open", str(folder)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError:
+            pass
+    else:
+        import subprocess
+
+        try:
+            subprocess.Popen(["xdg-open", str(folder)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         except OSError:
             pass
 
@@ -145,9 +169,11 @@ def _run_studio_gui(
     cta = "#2169D9"
     text_primary = "#F8FAFC"
     text_sub = "#94A3B8"
-    muted = "#64748B"
+    muted = "#8B95A5"
     ok = "#10B981"
     warn = "#F59E0B"
+    ui_font = "Helvetica Neue" if sys.platform == "darwin" else ("Segoe UI" if sys.platform == "win32" else "DejaVu Sans")
+    mono_font = "Menlo" if sys.platform == "darwin" else ("Consolas" if sys.platform == "win32" else "DejaVu Sans Mono")
 
     root = tk.Tk()
     root.title("CDID Freecam Studio")
@@ -277,6 +303,12 @@ def _run_studio_gui(
     )
     url_lbl.pack(fill="x", pady=(7, 8))
 
+    code_row = tk.Frame(qr_card, bg=bg, padx=10, pady=6)
+    code_row.pack(fill="x", pady=(0, 8))
+    tk.Label(code_row, text="KODE AKSES (MAKS 1 SESI)", font=(ui_font, 7, "bold"), fg=muted, bg=bg).pack(side="left")
+    code_lbl = tk.Label(code_row, text=web_server.access_code or "-", font=(mono_font, 10, "bold"), fg=text_primary, bg=bg)
+    code_lbl.pack(side="right")
+
     copy_row = tk.Frame(qr_card, bg=surface)
     copy_row.pack(fill="x")
     btn_copy_url = tk.Button(
@@ -289,17 +321,17 @@ def _run_studio_gui(
         activeforeground="#FFFFFF",
         relief="flat",
         bd=0,
-        font=("Segoe UI", 8, "bold"),
-        padx=12,
+        font=(ui_font, 8, "bold"),
+        padx=10,
         pady=6,
         cursor="hand2",
     )
     btn_copy_url.pack(side="left")
 
-    btn_copy_ip = tk.Button(
+    btn_copy_code = tk.Button(
         copy_row,
-        text="Salin IP",
-        command=lambda: copy_text(state["ip"], btn_copy_ip, "Salin IP"),
+        text="Salin Kode",
+        command=lambda: copy_text(web_server.access_code, btn_copy_code, "Salin Kode"),
         bg=raised,
         fg=text_primary,
         activebackground=border,
@@ -308,12 +340,38 @@ def _run_studio_gui(
         bd=0,
         highlightbackground=border,
         highlightthickness=1,
-        font=("Segoe UI", 8, "bold"),
-        padx=12,
+        font=(ui_font, 8, "bold"),
+        padx=10,
         pady=6,
         cursor="hand2",
     )
-    btn_copy_ip.pack(side="left", padx=(8, 0))
+    btn_copy_code.pack(side="left", padx=(6, 0))
+
+    def rotate_code_action() -> None:
+        new_code = web_server.controller.rotate_access_code()
+        web_server.kick_active_session("Kode akses diperbarui")
+        code_lbl.configure(text=new_code)
+        if state["ready"]:
+            state["url"] = web_server.access_url()
+
+    btn_rotate_code = tk.Button(
+        copy_row,
+        text="Kode Baru",
+        command=rotate_code_action,
+        bg=raised,
+        fg=text_primary,
+        activebackground=border,
+        activeforeground=text_primary,
+        relief="flat",
+        bd=0,
+        highlightbackground=border,
+        highlightthickness=1,
+        font=(ui_font, 8, "bold"),
+        padx=10,
+        pady=6,
+        cursor="hand2",
+    )
+    btn_rotate_code.pack(side="left", padx=(6, 0))
 
     qr_wrap = tk.Frame(qr_card, bg=surface, pady=8)
     qr_wrap.pack(fill="x")
@@ -345,12 +403,16 @@ def _run_studio_gui(
         val.pack(side="left")
         return dot, oval, val, wrap
 
+    perm_label, perm_init_ok, perm_btn_text = get_platform_permission_info()
     https_dot, https_oval, https_val, _ = status_row(srv_card, "HTTPS Gyro (:5443)", first=True)
     http_dot, http_oval, http_val, _ = status_row(srv_card, "HTTP Web (:5007)")
-    fw_dot, fw_oval, fw_val, fw_right = status_row(srv_card, "Firewall LAN")
+    fw_dot, fw_oval, fw_val, fw_right = status_row(srv_card, perm_label)
 
     def request_fw_async() -> None:
         if state["fw_busy"]:
+            return
+        if sys.platform == "darwin":
+            open_macos_accessibility_settings()
             return
         state["fw_busy"] = True
         fw_btn.configure(text="Meminta...", state="disabled")
@@ -363,7 +425,7 @@ def _run_studio_gui(
 
     fw_btn = tk.Button(
         fw_right,
-        text="Izinkan",
+        text=perm_btn_text or "Izinkan",
         command=request_fw_async,
         bg=raised,
         fg=text_primary,
@@ -371,7 +433,7 @@ def _run_studio_gui(
         bd=0,
         highlightbackground=border,
         highlightthickness=1,
-        font=("Segoe UI", 8, "bold"),
+        font=(ui_font, 8, "bold"),
         padx=8,
         pady=2,
         cursor="hand2",
@@ -379,8 +441,26 @@ def _run_studio_gui(
 
     # Right: Live Telemetry + Key Matrix
     tel_card = card(right, "TELEMETRI LIVE")
-    conn_dot, conn_oval, conn_val, _ = status_row(tel_card, "Koneksi HP", first=True)
+    conn_dot, conn_oval, conn_val, conn_right = status_row(tel_card, "Koneksi HP", first=True)
     focus_dot, focus_oval, focus_val, _ = status_row(tel_card, "Window Roblox")
+
+    kick_btn = tk.Button(
+        conn_right,
+        text="Putus",
+        command=lambda: web_server.kick_active_session("Sesi diputus dari PC"),
+        bg=raised,
+        fg="#FCA5A5",
+        activebackground=border,
+        activeforeground="#FFFFFF",
+        relief="flat",
+        bd=0,
+        highlightbackground=border,
+        highlightthickness=1,
+        font=(ui_font, 8, "bold"),
+        padx=8,
+        pady=2,
+        cursor="hand2",
+    )
 
     key_row = tk.Frame(tel_card, bg=surface, pady=6)
     key_row.pack(fill="x")
@@ -450,7 +530,7 @@ def _run_studio_gui(
         state["url"] = web_server.access_url()
         state["ready"] = True
         if not skip_firewall:
-            state["fw_ok"] = has_firewall_rule()
+            state["fw_ok"] = has_firewall_rule() if sys.platform == "win32" else perm_init_ok
 
     def update_check_worker() -> None:
         info = check_for_update(__version__, timeout=5.0)
@@ -472,6 +552,7 @@ def _run_studio_gui(
             return
 
         url_lbl.configure(text=state["url"])
+        code_lbl.configure(text=web_server.access_code or "-")
         if state["ready"] and state["url"] != state["qr_url"]:
             state["qr_url"] = state["url"]
             _draw_qr(qr_canvas, state["url"])
@@ -500,20 +581,24 @@ def _run_studio_gui(
             fw_dot.itemconfig(fw_oval, fill=ok)
             fw_btn.pack_forget()
         else:
-            fw_val.configure(text="Perlu izin", fg=warn)
+            fw_val.configure(text="Perlu izin" if perm_btn_text else "Belum ada", fg=warn)
             fw_dot.itemconfig(fw_oval, fill=warn)
-            if not state["fw_busy"]:
-                fw_btn.configure(text="Izinkan", state="normal")
-            if not fw_btn.winfo_ismapped():
-                fw_btn.pack(side="left", padx=(8, 0))
+            if perm_btn_text:
+                if not state["fw_busy"]:
+                    fw_btn.configure(text=perm_btn_text, state="normal")
+                if not fw_btn.winfo_ismapped():
+                    fw_btn.pack(side="left", padx=(8, 0))
 
         snap = server.snapshot()
         if snap.connected:
-            conn_val.configure(text=f"{snap.transport} · {snap.client_ip}", fg=ok)
+            conn_val.configure(text=f"1/1 · {snap.transport} · {snap.client_ip}", fg=ok)
             conn_dot.itemconfig(conn_oval, fill=ok)
+            if not kick_btn.winfo_ismapped():
+                kick_btn.pack(side="left", padx=(8, 0))
         else:
-            conn_val.configure(text="Menunggu HP", fg=warn)
+            conn_val.configure(text="0/1 · Menunggu HP", fg=warn)
             conn_dot.itemconfig(conn_oval, fill=warn)
+            kick_btn.pack_forget()
 
         if snap.roblox_focused:
             focus_val.configure(text="Fokus", fg=ok)
@@ -578,15 +663,17 @@ def main(argv: list[str] | None = None) -> int:
             wait_pid=args.wait_pid,
         )
 
-    driver = Win32SendInputDriver()
+    driver = create_input_driver()
     focus = WindowFocusChecker()
     media_hub = MediaHub()
+    access_code = (args.access_code or "").strip().upper() or generate_access_code()
     controller = FreecamController(
         driver=driver,
         focus_checker=focus.check,
         auto_freecam_enabled=not args.no_auto_freecam if False else False,
         look_hold_rmb=not args.no_rmb_look,
         media_hub=media_hub,
+        access_code=access_code,
     )
     server = FreecamServer(
         controller=controller,

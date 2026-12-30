@@ -3,11 +3,26 @@
 from __future__ import annotations
 
 import os
+import shutil
+import subprocess
 import sys
+import time
 from dataclasses import dataclass
 
-ROBLOX_PROCESS_NAMES = frozenset({"robloxplayerbeta.exe", "robloxstudiobeta.exe"})
+ROBLOX_PROCESS_NAMES = frozenset(
+    {
+        "robloxplayerbeta.exe",
+        "robloxstudiobeta.exe",
+        "robloxplayer",
+        "robloxstudio",
+        "roblox",
+        "sober",
+        "org.vinegarhq.sober",
+        "vinegar",
+    }
+)
 UWP_HOST_NAMES = frozenset({"windows10universal.exe", "applicationframehost.exe"})
+WINE_HOST_NAMES = frozenset({"wine64-preloader", "wine-preloader"})
 PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 
 
@@ -25,6 +40,8 @@ def is_roblox_window(title: str, process_name: str) -> bool:
     if proc in ROBLOX_PROCESS_NAMES:
         return True
     if proc in UWP_HOST_NAMES and "roblox" in clean_title:
+        return True
+    if proc in WINE_HOST_NAMES and "roblox" in clean_title:
         return True
     if not proc and clean_title == "roblox":
         return True
@@ -47,8 +64,31 @@ def _get_process_name_for_pid(kernel32, ctypes, wintypes, pid: int) -> str:
         kernel32.CloseHandle(handle)
 
 
+def _pgrep_first_pid(pattern: str) -> int:
+    try:
+        proc = subprocess.run(
+            ["pgrep", "-fi", pattern],
+            capture_output=True,
+            text=True,
+            timeout=2,
+            check=False,
+        )
+        if proc.returncode == 0:
+            for line in proc.stdout.splitlines():
+                line = line.strip()
+                if line.isdigit():
+                    return int(line)
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return 0
+
+
 def find_roblox_hwnd() -> int:
-    """Return the first visible top-level Roblox window HWND, or 0 if not running."""
+    """Return the first visible Roblox window handle (Windows) or PID (macOS/Linux), or 0."""
+    if sys.platform == "darwin":
+        return _pgrep_first_pid(r"RobloxPlayer|RobloxStudio|/Roblox\.app")
+    if sys.platform.startswith("linux"):
+        return _pgrep_first_pid(r"sober|RobloxPlayerBeta|RobloxStudio")
     if sys.platform != "win32":
         return 0
     import ctypes
@@ -97,8 +137,38 @@ def find_roblox_hwnd() -> int:
     return found[0]
 
 
+def is_roblox_running() -> bool:
+    return find_roblox_hwnd() != 0
+
+
 def focus_roblox_window() -> bool:
     """Restore and bring Roblox to the foreground when Start Cine is pressed."""
+    if sys.platform == "darwin":
+        try:
+            proc = subprocess.run(
+                ["osascript", "-e", 'tell application "Roblox" to activate'],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=3,
+                check=False,
+            )
+            return proc.returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            return False
+    if sys.platform.startswith("linux"):
+        if shutil.which("xdotool"):
+            try:
+                proc = subprocess.run(
+                    ["xdotool", "search", "--name", "Roblox", "windowactivate"],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=3,
+                    check=False,
+                )
+                return proc.returncode == 0
+            except (OSError, subprocess.SubprocessError):
+                return False
+        return is_roblox_running()
     if sys.platform != "win32":
         return False
     hwnd = find_roblox_hwnd()
@@ -116,9 +186,14 @@ def focus_roblox_window() -> bool:
 class WindowFocusChecker:
     def __init__(self) -> None:
         self._is_windows = sys.platform == "win32"
+        self._is_macos = sys.platform == "darwin"
+        self._is_linux = sys.platform.startswith("linux")
+        self._has_xdotool = bool(shutil.which("xdotool")) if self._is_linux else False
         self._own_pid = os.getpid()
         self._user32 = None
         self._kernel32 = None
+        self._cached_at = 0.0
+        self._cached_focus = FocusInfo(is_roblox=False, title="", process_name="")
         if self._is_windows:
             import ctypes
             from ctypes import wintypes
@@ -159,7 +234,88 @@ class WindowFocusChecker:
             self._kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
             self._kernel32.CloseHandle.restype = wintypes.BOOL
 
+    def _check_macos(self) -> FocusInfo:
+        now = time.monotonic()
+        if (now - self._cached_at) < 0.35:
+            return self._cached_focus
+        self._cached_at = now
+        try:
+            proc = subprocess.run(
+                [
+                    "osascript",
+                    "-e",
+                    'tell application "System Events" to get name of first application process whose frontmost is true',
+                ],
+                capture_output=True,
+                text=True,
+                timeout=2,
+                check=False,
+            )
+            name = proc.stdout.strip() if proc.returncode == 0 else ""
+            info = FocusInfo(
+                is_roblox=is_roblox_window(name, name),
+                title=name,
+                process_name=name,
+            )
+        except (OSError, subprocess.SubprocessError):
+            info = FocusInfo(is_roblox=False, title="", process_name="")
+        self._cached_focus = info
+        return info
+
+    def _check_linux(self) -> FocusInfo:
+        now = time.monotonic()
+        if (now - self._cached_at) < 0.35:
+            return self._cached_focus
+        self._cached_at = now
+        if self._has_xdotool:
+            try:
+                pid_proc = subprocess.run(
+                    ["xdotool", "getactivewindow", "getwindowpid"],
+                    capture_output=True,
+                    text=True,
+                    timeout=1.5,
+                    check=False,
+                )
+                title_proc = subprocess.run(
+                    ["xdotool", "getactivewindow", "getwindowname"],
+                    capture_output=True,
+                    text=True,
+                    timeout=1.5,
+                    check=False,
+                )
+                pid_str = pid_proc.stdout.strip() if pid_proc.returncode == 0 else ""
+                title = title_proc.stdout.strip() if title_proc.returncode == 0 else ""
+                proc_name = ""
+                if pid_str.isdigit():
+                    comm_path = f"/proc/{pid_str}/comm"
+                    try:
+                        proc_name = open(comm_path, encoding="utf-8", errors="ignore").read().strip()
+                    except OSError:
+                        proc_name = ""
+                info = FocusInfo(
+                    is_roblox=is_roblox_window(title, proc_name),
+                    title=title,
+                    process_name=proc_name,
+                )
+                self._cached_focus = info
+                return info
+            except (OSError, subprocess.SubprocessError):
+                pass
+        # Wayland fallback without xdotool: allow input when Roblox/Sober process is running.
+        running = is_roblox_running()
+        info = FocusInfo(
+            is_roblox=running,
+            title="Roblox" if running else "",
+            process_name="sober" if running else "",
+        )
+        self._cached_focus = info
+        return info
+
     def check(self) -> FocusInfo:
+        if self._is_macos:
+            return self._check_macos()
+        if self._is_linux:
+            return self._check_linux()
         if not self._is_windows or self._user32 is None or self._kernel32 is None:
             return FocusInfo(is_roblox=False, title="", process_name="")
 

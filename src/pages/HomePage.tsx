@@ -52,7 +52,7 @@ function hasFilterCriteria(f: FilterState): boolean {
     f.fuel !== '' ||
     f.asp !== '' ||
     f.seat !== '' ||
-    f.access !== '' ||
+    f.access.length > 0 ||
     f.status !== '' ||
     f.yMin !== '' ||
     f.yMax !== '' ||
@@ -74,13 +74,26 @@ function readStateFromParams(params: URLSearchParams): {
   const sortRaw = params.get('sort') as SortKey | null;
   const sort: SortKey = sortRaw && VALID_SORTS.has(sortRaw) ? sortRaw : DEFAULT_FILTERS.sort;
 
+  const access = Array.from(
+    new Set(
+      params
+        .getAll('access')
+        .flatMap((v) => v.split(','))
+        .map((v) => v.trim())
+        .filter(Boolean),
+    ),
+  );
+  const accessMode: FilterState['accessMode'] =
+    params.get('accessMode') === 'all' ? 'all' : 'any';
+
   const filters: FilterState = {
     q: params.get('q') ?? '',
     dealer: params.get('dealer') ?? '',
     fuel: params.get('fuel') ?? '',
     asp: params.get('asp') ?? '',
     seat: params.get('seat') ?? '',
-    access: params.get('access') ?? '',
+    access,
+    accessMode,
     status,
     yMin: params.get('yMin') ?? '',
     yMax: params.get('yMax') ?? '',
@@ -111,7 +124,10 @@ function buildParamsFromState(
   if (filters.fuel) params.set('fuel', filters.fuel);
   if (filters.asp) params.set('asp', filters.asp);
   if (filters.seat) params.set('seat', filters.seat);
-  if (filters.access) params.set('access', filters.access);
+  if (filters.access.length > 0) params.set('access', filters.access.join(','));
+  if (filters.access.length >= 2 && filters.accessMode === 'all') {
+    params.set('accessMode', 'all');
+  }
   if (filters.status) params.set('status', filters.status);
   if (filters.yMin) params.set('yMin', filters.yMin);
   if (filters.yMax) params.set('yMax', filters.yMax);
@@ -191,7 +207,7 @@ function countAdvancedFilters(f: FilterState): number {
   if (f.fuel) n++;
   if (f.asp) n++;
   if (f.seat) n++;
-  if (f.access) n++;
+  n += f.access.length;
   if (f.status) n++;
   if (parsePositiveInput(f.yMin) !== null) n++;
   if (parsePositiveInput(f.yMax) !== null) n++;
@@ -393,11 +409,13 @@ export function HomePage() {
           return false;
         }
       }
-      if (filters.access) {
-        if (filters.access === 'none') {
-          if (car.passes.length > 0) return false;
-        } else if (!car.passes.includes(filters.access)) {
-          return false;
+      if (filters.access.length > 0) {
+        const matchAccess = (token: string) =>
+          token === 'none' ? car.passes.length === 0 : car.passes.includes(token);
+        if (filters.accessMode === 'all') {
+          if (!filters.access.every(matchAccess)) return false;
+        } else {
+          if (!filters.access.some(matchAccess)) return false;
         }
       }
       if (filters.status) {
@@ -513,7 +531,7 @@ export function HomePage() {
         title: 'Exclusive',
         total: exclusiveCars.length,
         items: exclusiveCars.slice(0, RAIL_LIMIT),
-        onSeeAll: () => openPreset({ access: 'ExclusiveCar', sort: 'cost:-1' }),
+        onSeeAll: () => openPreset({ access: ['ExclusiveCar'], sort: 'cost:-1' }),
       });
     }
     if (limitedCars.length > 0) {
@@ -522,7 +540,7 @@ export function HomePage() {
         title: 'Limited',
         total: limitedCars.length,
         items: limitedCars.slice(0, RAIL_LIMIT),
-        onSeeAll: () => openPreset({ access: 'LimitedCar', sort: 'cost:-1' }),
+        onSeeAll: () => openPreset({ access: ['LimitedCar'], sort: 'cost:-1' }),
       });
     }
 
@@ -582,12 +600,21 @@ export function HomePage() {
         clear: () => updateFilters({ seat: '' }),
       });
     }
-    if (filters.access) {
+    for (const token of filters.access) {
       chips.push({
-        key: 'access',
-        label:
-          filters.access === 'none' ? 'Standar (tanpa badge)' : getPassLabel(filters.access),
-        clear: () => updateFilters({ access: '' }),
+        key: `access:${token}`,
+        label: token === 'none' ? 'Standar (tanpa badge)' : getPassLabel(token),
+        clear: () =>
+          updateFilters({
+            access: filters.access.filter((item) => item !== token),
+          }),
+      });
+    }
+    if (filters.access.length >= 2 && filters.accessMode === 'all') {
+      chips.push({
+        key: 'accessMode',
+        label: 'Akses: Harus semua',
+        clear: () => updateFilters({ accessMode: 'any' }),
       });
     }
     if (filters.status) {

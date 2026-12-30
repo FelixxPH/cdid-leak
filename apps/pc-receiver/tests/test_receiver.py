@@ -789,6 +789,380 @@ class V2StudioTests(unittest.TestCase):
         finally:
             ws_srv.stop()
 
+    def test_gyro_speed_decoupled_from_slow_movement(self) -> None:
+        driver = FakeDriver()
+        ctrl = FreecamController(
+            driver=driver,
+            focus_checker=lambda: FocusInfo(True, "Roblox", "RobloxPlayerBeta.exe"),
+            auto_freecam_enabled=False,
+            sleep_fn=lambda _s: None,
+        )
+        ctrl.handle_input(
+            {
+                "seq": 1,
+                "ts": 1,
+                "keys": frozenset({"W"}),
+                "gyro_dx": 10.0,
+                "gyro_dy": -5.0,
+                "gyro_on": True,
+                "speed": "slow",
+                "look_hold_rmb": True,
+                "zoom_delta": 0,
+            },
+            ("127.0.0.1", 5006),
+        )
+        self.assertIn("LSHIFT", driver.held_keys)
+        moves = [ev for ev in driver.events if ev[0] == "move"]
+        self.assertEqual(moves, [("move", 10, -5)])
+
+    def test_gdiplus_jpeg_encoder_produces_valid_jpeg(self) -> None:
+        if sys.platform != "win32":
+            self.skipTest("Win32 GDI+ only")
+        import ctypes
+
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+        gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
+        screen_dc = user32.GetDC(0)
+        self.assertTrue(screen_dc)
+        bmp = gdi32.CreateCompatibleBitmap(screen_dc, 16, 16)
+        try:
+            self.assertTrue(bmp)
+            jpeg = capture._encode_hbitmap_jpeg_gdiplus(int(bmp), quality=62)
+            assert jpeg is not None
+            self.assertTrue(jpeg.startswith(b"\xff\xd8\xff"))
+            self.assertTrue(jpeg.endswith(b"\xff\xd9"))
+        finally:
+            if bmp:
+                gdi32.DeleteObject(bmp)
+            user32.ReleaseDC(0, screen_dc)
+
+    def test_web_server_ws_stream_sends_binary_frame(self) -> None:
+        import base64
+        import struct
+        from freecam_receiver.web_server import WebControllerServer
+
+        fake_jpeg = b"\xff\xd8\xff\xe0TEST_JPEG\xff\xd9"
+        driver = FakeDriver()
+        ctrl = FreecamController(
+            driver=driver,
+            focus_checker=lambda: FocusInfo(True, "Roblox", "RobloxPlayerBeta.exe"),
+            auto_freecam_enabled=False,
+            sleep_fn=lambda _s: None,
+        )
+        hub = MediaHub(host="127.0.0.1", port=0, video_dirs=[])
+        ws_srv = WebControllerServer(
+            controller=ctrl,
+            media_hub=hub,
+            local_ip_provider=lambda: "127.0.0.1",
+            host="127.0.0.1",
+            http_port=0,
+            https_port=0,
+            enable_https=False,
+        )
+        ws_srv.start()
+        try:
+            with patch.object(hub, "_get_preview_frame", return_value=(fake_jpeg, "image/jpeg")):
+                sock = socket.create_connection(("127.0.0.1", ws_srv.http_port), timeout=2)
+                try:
+                    key = base64.b64encode(b"abcdef0123456789").decode("ascii")
+                    req = (
+                        f"GET /ws-stream HTTP/1.1\r\n"
+                        f"Host: 127.0.0.1:{ws_srv.http_port}\r\n"
+                        "Upgrade: websocket\r\n"
+                        "Connection: Upgrade\r\n"
+                        f"Sec-WebSocket-Key: {key}\r\n"
+                        "Sec-WebSocket-Version: 13\r\n\r\n"
+                    ).encode("ascii")
+                    sock.sendall(req)
+                    handshake = sock.recv(1024)
+                    self.assertIn(b"101 Switching Protocols", handshake)
+
+                    msg = b"n"
+                    mask = b"\x05\x06\x07\x08"
+                    masked = bytes(msg[i] ^ mask[i & 3] for i in range(len(msg)))
+                    sock.sendall(bytes((0x81, 0x80 | len(msg))) + mask + masked)
+
+                    hdr = sock.recv(2)
+                    self.assertEqual(hdr[0], 0x82)
+                    length = hdr[1] & 0x7F
+                    if length == 126:
+                        length = struct.unpack("!H", sock.recv(2))[0]
+                    body = b""
+                    while len(body) < length:
+                        body += sock.recv(length - len(body))
+                    self.assertEqual(body, fake_jpeg)
+                finally:
+                    sock.close()
+        finally:
+            ws_srv.stop()
+
+    def test_cross_platform_roblox_window_matching(self) -> None:
+        self.assertTrue(is_roblox_window("Roblox", "RobloxPlayer"))
+        self.assertTrue(is_roblox_window("Place1", "RobloxStudio"))
+        self.assertTrue(is_roblox_window("Roblox", "sober"))
+        self.assertTrue(is_roblox_window("Roblox", "org.vinegarhq.sober"))
+        self.assertTrue(is_roblox_window("Roblox - CDID", "wine64-preloader"))
+        self.assertFalse(is_roblox_window("Roblox - Safari", "Safari"))
+        self.assertFalse(is_roblox_window("Roblox Wiki", "firefox"))
+        self.assertFalse(is_roblox_window("Roblox - Chrome", "chrome"))
+
+    def test_create_input_driver_selects_platform(self) -> None:
+        from freecam_receiver import win32_input
+
+        with patch.object(win32_input.sys, "platform", "win32"):
+            self.assertIsInstance(win32_input.create_input_driver(), win32_input.Win32SendInputDriver)
+        with patch.object(win32_input.sys, "platform", "darwin"):
+            self.assertIsInstance(win32_input.create_input_driver(), win32_input.MacOSQuartzInputDriver)
+        with patch.object(win32_input.sys, "platform", "linux"):
+            self.assertIsInstance(win32_input.create_input_driver(), win32_input.LinuxInputDriver)
+
+    def test_updater_resolves_per_platform_manifest(self) -> None:
+        from freecam_receiver import updater
+
+        manifest = json.dumps(
+            {
+                "version": "2.3.0",
+                "pc": {"available": True, "url": "/downloads/cdid-freecam-setup.exe", "sha256": "a" * 64, "sizeBytes": 100},
+                "platforms": {
+                    "macos": {"available": True, "url": "/downloads/cdid-freecam-macos.zip", "sha256": "b" * 64, "sizeBytes": 200},
+                    "linux": {"available": True, "url": "/downloads/cdid-freecam-linux.tar.gz", "sha256": "c" * 64, "sizeBytes": 300},
+                },
+            }
+        ).encode("utf-8")
+
+        class _Resp:
+            status = 200
+            def read(self):
+                return manifest
+            def __enter__(self):
+                return self
+            def __exit__(self, *_a):
+                return False
+
+        with patch.object(updater.urllib.request, "urlopen", return_value=_Resp()):
+            with patch.object(updater.sys, "platform", "darwin"):
+                mac = updater.check_for_update("2.2.0")
+            assert mac is not None
+            self.assertTrue(mac.url.endswith("cdid-freecam-macos.zip"))
+
+        with patch.object(updater.urllib.request, "urlopen", return_value=_Resp()):
+            with patch.object(updater.sys, "platform", "linux"):
+                lin = updater.check_for_update("2.2.0")
+            assert lin is not None
+            self.assertTrue(lin.url.endswith("cdid-freecam-linux.tar.gz"))
+
+        with patch.object(updater.urllib.request, "urlopen", return_value=_Resp()):
+            with patch.object(updater.sys, "platform", "win32"):
+                win = updater.check_for_update("2.2.0")
+            assert win is not None
+            self.assertTrue(win.url.endswith("cdid-freecam-setup.exe"))
+
+    def test_unix_packages_have_lf_and_exec_bits(self) -> None:
+        import importlib.util
+        import tarfile
+        import zipfile
+
+        pkg_script = ROOT.parents[1] / "scripts" / "package-unix-freecam.py"
+        spec = importlib.util.spec_from_file_location("pkg_unix", pkg_script)
+        assert spec and spec.loader
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        mac_zip, linux_tar = mod.build_packages()
+
+        with zipfile.ZipFile(mac_zip, "r") as zf:
+            names = zf.namelist()
+            for target in (
+                "CDID-Freecam-macOS/Start CDID Freecam.command",
+                "CDID-Freecam-macOS/install-macos.sh",
+            ):
+                self.assertIn(target, names)
+                info = zf.getinfo(target)
+                mode = (info.external_attr >> 16) & 0o777
+                self.assertEqual(mode, 0o755)
+                self.assertNotIn(b"\r\n", zf.read(target))
+
+        with tarfile.open(linux_tar, "r:gz") as tf:
+            for target in (
+                "cdid-freecam-linux/start-cdid-freecam.sh",
+                "cdid-freecam-linux/install-linux.sh",
+            ):
+                member = tf.getmember(target)
+                self.assertEqual(member.mode & 0o777, 0o755)
+                fh = tf.extractfile(member)
+                assert fh is not None
+                self.assertNotIn(b"\r\n", fh.read())
+
+    def test_controller_enforces_access_code_and_single_session(self) -> None:
+        driver = FakeDriver()
+        now = {"t": 10.0}
+        ctrl = FreecamController(
+            driver=driver,
+            focus_checker=lambda: FocusInfo(True, "Roblox", "RobloxPlayerBeta.exe"),
+            auto_freecam_enabled=False,
+            sleep_fn=lambda _s: None,
+            clock_fn=lambda: now["t"],
+            access_code="ABC123",
+        )
+        addr1 = ("192.168.1.10", 5006)
+        addr2 = ("192.168.1.20", 5006)
+
+        bad = ctrl.handle_hello({"client_id": "phone-1", "code": "WRONG"}, addr1)
+        self.assertEqual(bad.get("rejected"), "invalid_code")
+        self.assertFalse(bad["connected"])
+
+        missing = ctrl.handle_hello({"client_id": "phone-1"}, addr1)
+        self.assertEqual(missing.get("rejected"), "invalid_code")
+
+        ok1 = ctrl.handle_hello({"client_id": "phone-1", "code": "abc123"}, addr1)
+        self.assertTrue(ok1["connected"])
+        self.assertIsNone(ok1.get("rejected"))
+
+        ctrl.handle_input(
+            {
+                "seq": 1,
+                "ts": 1,
+                "code": "ABC123",
+                "keys": frozenset({"W"}),
+                "gyro_dx": 0.0,
+                "gyro_dy": 0.0,
+                "gyro_on": False,
+                "speed": "normal",
+                "look_hold_rmb": True,
+                "zoom_delta": 0,
+            },
+            addr1,
+        )
+        self.assertEqual(driver.held_keys, {"W"})
+
+        # Second device with valid code must be rejected without touching active session.
+        full = ctrl.handle_hello({"client_id": "phone-2", "code": "ABC123"}, addr2)
+        self.assertEqual(full.get("rejected"), "session_full")
+        self.assertEqual(driver.held_keys, {"W"})
+
+        full_input = ctrl.handle_input(
+            {
+                "seq": 1,
+                "ts": 2,
+                "code": "ABC123",
+                "keys": frozenset({"S"}),
+                "gyro_dx": 0.0,
+                "gyro_dy": 0.0,
+                "gyro_on": False,
+                "speed": "normal",
+                "look_hold_rmb": True,
+                "zoom_delta": 0,
+            },
+            addr2,
+        )
+        assert full_input is not None
+        self.assertEqual(full_input.get("rejected"), "session_full")
+        self.assertEqual(driver.held_keys, {"W"})
+
+        # After active session disconnects, second device can join.
+        ctrl.handle_bye(addr1)
+        self.assertEqual(driver.held_keys, set())
+        ok2 = ctrl.handle_hello({"client_id": "phone-2", "code": "ABC123"}, addr2)
+        self.assertTrue(ok2["connected"])
+
+        # Rotating access code invalidates old code and drops active session.
+        new_code = ctrl.rotate_access_code()
+        self.assertNotEqual(new_code, "ABC123")
+        self.assertFalse(ctrl.snapshot().connected)
+        rejected_old = ctrl.handle_hello({"client_id": "phone-2", "code": "ABC123"}, addr2)
+        self.assertEqual(rejected_old.get("rejected"), "invalid_code")
+
+    def test_web_server_enforces_access_code_and_max_one_session(self) -> None:
+        import base64
+        import urllib.error
+        import urllib.request
+        from freecam_receiver.web_server import WebControllerServer
+
+        driver = FakeDriver()
+        ctrl = FreecamController(
+            driver=driver,
+            focus_checker=lambda: FocusInfo(True, "Roblox", "RobloxPlayerBeta.exe"),
+            auto_freecam_enabled=False,
+            sleep_fn=lambda _s: None,
+            access_code="SAFE99",
+        )
+        hub = MediaHub(host="127.0.0.1", port=0, video_dirs=[])
+        ws_srv = WebControllerServer(
+            controller=ctrl,
+            media_hub=hub,
+            local_ip_provider=lambda: "127.0.0.1",
+            host="127.0.0.1",
+            http_port=0,
+            https_port=0,
+            enable_https=False,
+        )
+        ws_srv.start()
+
+        def _ws_upgrade(path: str):
+            s = socket.create_connection(("127.0.0.1", ws_srv.http_port), timeout=2)
+            key = base64.b64encode(b"1234567890abcdef").decode("ascii")
+            req = (
+                f"GET {path} HTTP/1.1\r\n"
+                f"Host: 127.0.0.1:{ws_srv.http_port}\r\n"
+                "Upgrade: websocket\r\n"
+                "Connection: Upgrade\r\n"
+                f"Sec-WebSocket-Key: {key}\r\n"
+                "Sec-WebSocket-Version: 13\r\n\r\n"
+            ).encode("ascii")
+            s.sendall(req)
+            resp = s.recv(1024)
+            return s, resp
+
+        try:
+            self.assertIn("?code=SAFE99", ws_srv.access_url())
+
+            with urllib.request.urlopen(f"http://127.0.0.1:{ws_srv.http_port}/api/info", timeout=2) as r:
+                info = json.loads(r.read().decode("utf-8"))
+                self.assertTrue(info["requires_code"])
+                self.assertFalse(info["code_valid"])
+                self.assertFalse(info["session_busy"])
+
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                urllib.request.urlopen(f"http://127.0.0.1:{ws_srv.http_port}/frame.jpg", timeout=2)
+            self.assertEqual(ctx.exception.code, 403)
+
+            s_bad, r_bad = _ws_upgrade("/ws?client_id=p1")
+            s_bad.close()
+            self.assertIn(b"401 Unauthorized", r_bad)
+
+            s1, r1 = _ws_upgrade("/ws?code=SAFE99&client_id=p1")
+            try:
+                self.assertIn(b"101 Switching Protocols", r1)
+
+                # Second concurrent /ws must be rejected with 409 Conflict.
+                s2, r2 = _ws_upgrade("/ws?code=SAFE99&client_id=p2")
+                s2.close()
+                self.assertIn(b"409 Conflict", r2)
+
+                # Different client_id on /ws-stream must also be rejected with 409.
+                st_bad, rst_bad = _ws_upgrade("/ws-stream?code=SAFE99&client_id=p2")
+                st_bad.close()
+                self.assertIn(b"409 Conflict", rst_bad)
+
+                # Same client_id on /ws-stream is allowed.
+                st_ok, rst_ok = _ws_upgrade("/ws-stream?code=SAFE99&client_id=p1")
+                try:
+                    self.assertIn(b"101 Switching Protocols", rst_ok)
+                finally:
+                    st_ok.close()
+            finally:
+                s1.close()
+
+            # Allow thread cleanup, then verify a new client can connect.
+            import time
+            time.sleep(0.35)
+            s3, r3 = _ws_upgrade("/ws?code=SAFE99&client_id=p2")
+            try:
+                self.assertIn(b"101 Switching Protocols", r3)
+            finally:
+                s3.close()
+        finally:
+            ws_srv.stop()
+
 
 if __name__ == "__main__":
     unittest.main()

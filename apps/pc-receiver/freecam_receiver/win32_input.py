@@ -219,3 +219,314 @@ class Win32SendInputDriver:
             self.key_up(key)
         if self._rmb_held:
             self.mouse_right_up()
+
+
+# macOS virtual keycodes (Carbon HIToolbox kVK_ANSI_*)
+MAC_KEYCODES: dict[str, int] = {
+    "W": 13,
+    "A": 0,
+    "S": 1,
+    "D": 2,
+    "Q": 12,
+    "E": 14,
+    "Z": 6,
+    "C": 8,
+    "R": 15,
+    "X": 7,
+    "P": 35,
+    "L": 37,
+    "LSHIFT": 56,
+}
+
+# X11 keysyms for xdotool
+LINUX_X11_KEYSYMS: dict[str, str] = {
+    "W": "w",
+    "A": "a",
+    "S": "s",
+    "D": "d",
+    "Q": "q",
+    "E": "e",
+    "Z": "z",
+    "C": "c",
+    "R": "r",
+    "X": "x",
+    "P": "p",
+    "L": "l",
+    "LSHIFT": "Shift_L",
+}
+
+# Linux evdev keycodes for ydotool
+LINUX_EVDEV_CODES: dict[str, int] = {
+    "W": 17,
+    "A": 30,
+    "S": 31,
+    "D": 32,
+    "Q": 16,
+    "E": 18,
+    "Z": 44,
+    "C": 46,
+    "R": 19,
+    "X": 45,
+    "P": 25,
+    "L": 38,
+    "LSHIFT": 42,
+}
+
+
+class MacOSQuartzInputDriver:
+    """Native macOS CoreGraphics CGEvent input driver (zero third-party deps)."""
+
+    def __init__(self) -> None:
+        self._held_keys: set[str] = set()
+        self._rmb_held = False
+        self._cg = None
+        self._cf = None
+        if sys.platform == "darwin":
+            try:
+                cg = ctypes.CDLL("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
+                cf = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
+
+                class _CGPoint(ctypes.Structure):
+                    _fields_ = [("x", ctypes.c_double), ("y", ctypes.c_double)]
+
+                self._CGPoint = _CGPoint
+                cg.CGEventCreate.argtypes = [ctypes.c_void_p]
+                cg.CGEventCreate.restype = ctypes.c_void_p
+                cg.CGEventGetLocation.argtypes = [ctypes.c_void_p]
+                cg.CGEventGetLocation.restype = _CGPoint
+                cg.CGEventCreateKeyboardEvent.argtypes = [ctypes.c_void_p, ctypes.c_uint16, ctypes.c_bool]
+                cg.CGEventCreateKeyboardEvent.restype = ctypes.c_void_p
+                cg.CGEventCreateMouseEvent.argtypes = [ctypes.c_void_p, ctypes.c_uint32, _CGPoint, ctypes.c_uint32]
+                cg.CGEventCreateMouseEvent.restype = ctypes.c_void_p
+                cg.CGEventCreateScrollWheelEvent.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_int32]
+                cg.CGEventCreateScrollWheelEvent.restype = ctypes.c_void_p
+                cg.CGEventPost.argtypes = [ctypes.c_uint32, ctypes.c_void_p]
+                cg.CGEventPost.restype = None
+                cg.CGEventSetIntegerValueField.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_int64]
+                cg.CGEventSetIntegerValueField.restype = None
+                cg.CGEventSetFlags.argtypes = [ctypes.c_void_p, ctypes.c_uint64]
+                cg.CGEventSetFlags.restype = None
+                cf.CFRelease.argtypes = [ctypes.c_void_p]
+                cf.CFRelease.restype = None
+
+                self._cg = cg
+                self._cf = cf
+            except OSError:
+                self._cg = None
+                self._cf = None
+
+    def _current_mouse_point(self):
+        evt = self._cg.CGEventCreate(None)
+        if not evt:
+            return self._CGPoint(0.0, 0.0)
+        try:
+            return self._cg.CGEventGetLocation(evt)
+        finally:
+            self._cf.CFRelease(evt)
+
+    def _post_and_release(self, evt) -> None:
+        if not evt:
+            return
+        try:
+            self._cg.CGEventPost(0, evt)  # kCGHIDEventTap
+        finally:
+            self._cf.CFRelease(evt)
+
+    def key_down(self, key: str) -> None:
+        code = MAC_KEYCODES.get(key)
+        if code is None or key in self._held_keys:
+            return
+        if self._cg is not None:
+            evt = self._cg.CGEventCreateKeyboardEvent(None, code, True)
+            if "LSHIFT" in self._held_keys and key != "LSHIFT":
+                self._cg.CGEventSetFlags(evt, 0x00020000)  # kCGEventFlagMaskShift
+            self._post_and_release(evt)
+        self._held_keys.add(key)
+
+    def key_up(self, key: str) -> None:
+        code = MAC_KEYCODES.get(key)
+        if code is None or key not in self._held_keys:
+            return
+        if self._cg is not None:
+            evt = self._cg.CGEventCreateKeyboardEvent(None, code, False)
+            self._post_and_release(evt)
+        self._held_keys.discard(key)
+
+    def mouse_move_relative(self, dx: int, dy: int) -> None:
+        if dx == 0 and dy == 0:
+            return
+        if self._cg is None:
+            return
+        pos = self._current_mouse_point()
+        target = self._CGPoint(pos.x + dx, pos.y + dy)
+        # kCGEventRightMouseDragged = 6, kCGEventMouseMoved = 5
+        ev_type = 6 if self._rmb_held else 5
+        btn = 1 if self._rmb_held else 0
+        evt = self._cg.CGEventCreateMouseEvent(None, ev_type, target, btn)
+        if evt:
+            self._cg.CGEventSetIntegerValueField(evt, 4, int(dx))  # kCGMouseEventDeltaX
+            self._cg.CGEventSetIntegerValueField(evt, 5, int(dy))  # kCGMouseEventDeltaY
+            self._post_and_release(evt)
+
+    def mouse_right_down(self) -> None:
+        if self._rmb_held:
+            return
+        if self._cg is not None:
+            pos = self._current_mouse_point()
+            evt = self._cg.CGEventCreateMouseEvent(None, 3, pos, 1)  # kCGEventRightMouseDown
+            self._post_and_release(evt)
+        self._rmb_held = True
+
+    def mouse_right_up(self) -> None:
+        if not self._rmb_held:
+            return
+        if self._cg is not None:
+            pos = self._current_mouse_point()
+            evt = self._cg.CGEventCreateMouseEvent(None, 4, pos, 1)  # kCGEventRightMouseUp
+            self._post_and_release(evt)
+        self._rmb_held = False
+
+    def mouse_wheel(self, steps: int) -> None:
+        if steps == 0 or self._cg is None:
+            return
+        evt = self._cg.CGEventCreateScrollWheelEvent(None, 1, 1, int(steps * 3))  # line units
+        self._post_and_release(evt)
+
+    def send_win_alt_r(self) -> None:
+        """Open macOS Screenshot/Recording overlay (Cmd + Shift + 5)."""
+        if self._cg is None:
+            return
+        flags = 0x00100000 | 0x00020000  # Command | Shift
+        down = self._cg.CGEventCreateKeyboardEvent(None, 23, True)
+        if down:
+            self._cg.CGEventSetFlags(down, flags)
+            self._post_and_release(down)
+        up = self._cg.CGEventCreateKeyboardEvent(None, 23, False)
+        if up:
+            self._cg.CGEventSetFlags(up, flags)
+            self._post_and_release(up)
+
+    def release_all(self) -> None:
+        for key in list(self._held_keys):
+            self.key_up(key)
+        if self._rmb_held:
+            self.mouse_right_up()
+
+
+class LinuxInputDriver:
+    """Linux input driver supporting xdotool (X11) and ydotool (Wayland)."""
+
+    def __init__(self) -> None:
+        import shutil
+
+        self._held_keys: set[str] = set()
+        self._rmb_held = False
+        self._backend = ""
+        if sys.platform.startswith("linux"):
+            if shutil.which("xdotool"):
+                self._backend = "xdotool"
+            elif shutil.which("ydotool"):
+                self._backend = "ydotool"
+
+    @property
+    def backend(self) -> str:
+        return self._backend
+
+    def _run(self, args: list[str]) -> None:
+        if not self._backend:
+            return
+        import subprocess
+
+        try:
+            subprocess.Popen(
+                args,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+        except OSError:
+            pass
+
+    def key_down(self, key: str) -> None:
+        if key in self._held_keys:
+            return
+        if self._backend == "xdotool":
+            sym = LINUX_X11_KEYSYMS.get(key)
+            if sym:
+                self._run(["xdotool", "keydown", sym])
+        elif self._backend == "ydotool":
+            code = LINUX_EVDEV_CODES.get(key)
+            if code is not None:
+                self._run(["ydotool", "key", f"{code}:1"])
+        self._held_keys.add(key)
+
+    def key_up(self, key: str) -> None:
+        if key not in self._held_keys:
+            return
+        if self._backend == "xdotool":
+            sym = LINUX_X11_KEYSYMS.get(key)
+            if sym:
+                self._run(["xdotool", "keyup", sym])
+        elif self._backend == "ydotool":
+            code = LINUX_EVDEV_CODES.get(key)
+            if code is not None:
+                self._run(["ydotool", "key", f"{code}:0"])
+        self._held_keys.discard(key)
+
+    def mouse_move_relative(self, dx: int, dy: int) -> None:
+        if dx == 0 and dy == 0:
+            return
+        if self._backend == "xdotool":
+            self._run(["xdotool", "mousemove_relative", "--", str(int(dx)), str(int(dy))])
+        elif self._backend == "ydotool":
+            self._run(["ydotool", "mousemove", "--", str(int(dx)), str(int(dy))])
+
+    def mouse_right_down(self) -> None:
+        if self._rmb_held:
+            return
+        if self._backend == "xdotool":
+            self._run(["xdotool", "mousedown", "3"])
+        elif self._backend == "ydotool":
+            self._run(["ydotool", "click", "0x41"])  # right button down
+        self._rmb_held = True
+
+    def mouse_right_up(self) -> None:
+        if not self._rmb_held:
+            return
+        if self._backend == "xdotool":
+            self._run(["xdotool", "mouseup", "3"])
+        elif self._backend == "ydotool":
+            self._run(["ydotool", "click", "0x81"])  # right button up
+        self._rmb_held = False
+
+    def mouse_wheel(self, steps: int) -> None:
+        if steps == 0:
+            return
+        count = min(10, abs(int(steps)))
+        if self._backend == "xdotool":
+            btn = "4" if steps > 0 else "5"
+            self._run(["xdotool", "click", "--repeat", str(count), btn])
+        elif self._backend == "ydotool":
+            dy = int(steps)
+            self._run(["ydotool", "mousemove", "-w", "--", "0", str(dy)])
+
+    def send_win_alt_r(self) -> None:
+        """No universal recording chord on Linux; use desktop recorder when needed."""
+        return
+
+    def release_all(self) -> None:
+        for key in list(self._held_keys):
+            self.key_up(key)
+        if self._rmb_held:
+            self.mouse_right_up()
+
+
+def create_input_driver() -> InputDriver:
+    """Return the native input driver for the current operating system."""
+    if sys.platform == "win32":
+        return Win32SendInputDriver()
+    if sys.platform == "darwin":
+        return MacOSQuartzInputDriver()
+    if sys.platform.startswith("linux"):
+        return LinuxInputDriver()
+    return Win32SendInputDriver()

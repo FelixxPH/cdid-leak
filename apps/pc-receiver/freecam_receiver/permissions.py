@@ -113,3 +113,45 @@ def install_to_local_appdata() -> Path | None:
 
     request_firewall_permission()
     return target
+
+
+def check_macos_accessibility() -> bool:
+    """Return True when macOS Accessibility permission is granted for input injection."""
+    if sys.platform != "darwin":
+        return True
+    try:
+        import ctypes
+
+        app_svc = ctypes.CDLL("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices")
+        app_svc.AXIsProcessTrusted.restype = ctypes.c_bool
+        return bool(app_svc.AXIsProcessTrusted())
+    except OSError:
+        return False
+
+
+def open_macos_accessibility_settings() -> bool:
+    if sys.platform != "darwin":
+        return False
+    try:
+        subprocess.Popen(
+            ["open", "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        return True
+    except OSError:
+        return False
+
+
+def get_platform_permission_info() -> tuple[str, bool, str]:
+    """Return (label, is_ready, action_label) for the active OS."""
+    if sys.platform == "win32":
+        return ("Firewall LAN", has_firewall_rule(), "Izinkan")
+    if sys.platform == "darwin":
+        return ("Aksesibilitas", check_macos_accessibility(), "Buka Pengaturan")
+    if shutil.which("xdotool"):
+        return ("Input (xdotool)", True, "")
+    if shutil.which("ydotool"):
+        return ("Input (ydotool)", True, "")
+    return ("Input (xdotool)", False, "")

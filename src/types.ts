@@ -22,7 +22,8 @@ export interface FilterState {
   fuel: string;
   asp: string;
   seat: string;
-  access: string;
+  access: string[];
+  accessMode: 'any' | 'all';
   status: '' | '2' | '3';
   yMin: string;
   yMax: string;
@@ -39,7 +40,8 @@ export const DEFAULT_FILTERS: FilterState = {
   fuel: '',
   asp: '',
   seat: '',
-  access: '',
+  access: [],
+  accessMode: 'any',
   status: '',
   yMin: '',
   yMax: '',

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import secrets
 from typing import Any
 
 PROTOCOL_VERSION = 1
@@ -16,6 +17,13 @@ HEARTBEAT_TIMEOUT_SEC = 1.0
 MAX_GYRO_DELTA = 120.0
 MAX_ZOOM_DELTA = 6
 MAX_CLIENT_ID_LEN = 64
+MAX_ACCESS_CODE_LEN = 32
+ACCESS_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+
+
+def generate_access_code(length: int = 6) -> str:
+    """Generate a readable, unambiguous uppercase pairing code."""
+    return "".join(secrets.choice(ACCESS_CODE_ALPHABET) for _ in range(max(4, int(length))))
 
 ALLOWED_KEYS = frozenset({"W", "A", "S", "D", "Q", "E", "Z", "C", "R", "X"})
 ALLOWED_SPEEDS = frozenset({"slow", "normal", "fast"})
@@ -53,6 +61,14 @@ def _parse_gyro_delta(value: Any) -> float | None:
     if num < -MAX_GYRO_DELTA:
         return -MAX_GYRO_DELTA
     return num
+
+
+def _extract_code(obj: dict[str, Any]) -> str | None:
+    raw = obj.get("code")
+    if isinstance(raw, str):
+        cleaned = raw.strip().upper()[:MAX_ACCESS_CODE_LEN]
+        return cleaned if cleaned else None
+    return None
 
 
 def parse_packet(raw: bytes) -> dict[str, Any] | None:
@@ -93,6 +109,9 @@ def parse_packet(raw: bytes) -> dict[str, Any] | None:
             out["auto_freecam"] = obj["auto_freecam"]
         if isinstance(obj.get("look_hold_rmb"), bool):
             out["look_hold_rmb"] = obj["look_hold_rmb"]
+        code = _extract_code(obj)
+        if code is not None:
+            out["code"] = code
         return out
 
     if pkt_type == "input":
@@ -131,7 +150,7 @@ def parse_packet(raw: bytes) -> dict[str, Any] | None:
         elif zoom_delta < -MAX_ZOOM_DELTA:
             zoom_delta = -MAX_ZOOM_DELTA
 
-        return {
+        out_input = {
             "v": PROTOCOL_VERSION,
             "type": "input",
             "seq": seq,
@@ -144,6 +163,10 @@ def parse_packet(raw: bytes) -> dict[str, Any] | None:
             "look_hold_rmb": look_hold_rmb,
             "zoom_delta": zoom_delta,
         }
+        code = _extract_code(obj)
+        if code is not None:
+            out_input["code"] = code
+        return out_input
 
     if pkt_type == "action":
         seq = obj.get("seq")
@@ -163,16 +186,27 @@ def parse_packet(raw: bytes) -> dict[str, Any] | None:
         aspect = obj.get("aspect")
         if isinstance(aspect, str) and aspect in ALLOWED_ASPECTS:
             out_action["aspect"] = aspect
+        code = _extract_code(obj)
+        if code is not None:
+            out_action["code"] = code
         return out_action
 
     if pkt_type == "ping":
         ts = obj.get("ts")
         if not _is_non_negative_int(ts):
             return None
-        return {"v": PROTOCOL_VERSION, "type": "ping", "ts": ts}
+        out_ping: dict[str, Any] = {"v": PROTOCOL_VERSION, "type": "ping", "ts": ts}
+        code = _extract_code(obj)
+        if code is not None:
+            out_ping["code"] = code
+        return out_ping
 
     if pkt_type == "bye":
-        return {"v": PROTOCOL_VERSION, "type": "bye"}
+        out_bye: dict[str, Any] = {"v": PROTOCOL_VERSION, "type": "bye"}
+        code = _extract_code(obj)
+        if code is not None:
+            out_bye["code"] = code
+        return out_bye
 
     return None
 
@@ -207,6 +241,7 @@ def encode_status(
     preview_url: str = "",
     roblox_running: bool = False,
     recording_busy: bool = False,
+    rejected: str = "",
 ) -> bytes:
     payload: dict[str, Any] = {
         "v": PROTOCOL_VERSION,
@@ -227,4 +262,6 @@ def encode_status(
         payload["last_media"] = last_media
     if preview_url:
         payload["preview_url"] = preview_url
+    if rejected:
+        payload["rejected"] = rejected[:32]
     return json.dumps(payload, separators=(",", ":")).encode("utf-8")

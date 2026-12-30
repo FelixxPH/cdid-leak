@@ -48,12 +48,20 @@ def _resolve_url(raw_url: str, manifest_url: str) -> str:
     return f"{base}/{raw_url}"
 
 
+def current_platform_key() -> str:
+    if sys.platform == "darwin":
+        return "macos"
+    if sys.platform.startswith("linux"):
+        return "linux"
+    return "windows"
+
+
 def check_for_update(
     current_version: str,
     manifest_url: str = MANIFEST_URL,
     timeout: float = 5.0,
 ) -> UpdateInfo | None:
-    """Fetch release.json and return UpdateInfo if a newer PC installer is available."""
+    """Fetch release.json and return UpdateInfo if a newer package for this OS is available."""
     sep = "&" if "?" in manifest_url else "?"
     fetch_url = f"{manifest_url}{sep}t={int(time.time())}"
     req = urllib.request.Request(
@@ -75,21 +83,29 @@ def check_for_update(
     if not isinstance(data, dict):
         return None
     remote_version = str(data.get("version") or "").strip()
-    pc = data.get("pc")
-    if not remote_version or not isinstance(pc, dict) or not pc.get("available"):
-        return None
-    if not is_newer(remote_version, current_version):
+    if not remote_version or not is_newer(remote_version, current_version):
         return None
 
-    raw_url = str(pc.get("url") or "").strip()
+    plat_key = current_platform_key()
+    platforms = data.get("platforms")
+    entry = None
+    if isinstance(platforms, dict) and isinstance(platforms.get(plat_key), dict):
+        entry = platforms.get(plat_key)
+    elif plat_key == "windows" and isinstance(data.get("pc"), dict):
+        entry = data.get("pc")
+
+    if not isinstance(entry, dict) or not entry.get("available"):
+        return None
+
+    raw_url = str(entry.get("url") or "").strip()
     if not raw_url:
         return None
 
     return UpdateInfo(
         version=remote_version,
         url=_resolve_url(raw_url, manifest_url),
-        sha256=str(pc.get("sha256") or "").strip().lower(),
-        size_bytes=int(pc.get("sizeBytes") or 0),
+        sha256=str(entry.get("sha256") or "").strip().lower(),
+        size_bytes=int(entry.get("sizeBytes") or 0),
     )
 
 
@@ -102,8 +118,15 @@ def download_update(
     """Stream installer binary to disk and verify SHA-256 checksum when provided."""
     target_dir = dest_dir if dest_dir is not None else Path(tempfile.gettempdir()) / "cdid-freecam-update"
     target_dir.mkdir(parents=True, exist_ok=True)
-    dest = target_dir / f"cdid-freecam-setup-{info.version}.exe"
-    tmp = dest.with_suffix(".exe.part")
+    clean_path = info.url.split("?", 1)[0].lower()
+    if clean_path.endswith(".tar.gz"):
+        ext = ".tar.gz"
+    elif clean_path.endswith(".zip"):
+        ext = ".zip"
+    else:
+        ext = ".exe"
+    dest = target_dir / f"cdid-freecam-setup-{info.version}{ext}"
+    tmp = dest.with_name(dest.name + ".part")
 
     req = urllib.request.Request(
         info.url,
