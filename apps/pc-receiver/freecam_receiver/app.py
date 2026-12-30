@@ -160,13 +160,7 @@ def _run_studio_gui(
         except Exception:
             pass
     root.configure(bg=bg)
-    root.resizable(False, False)
-
-    w, h = 840, 544
-    sx = (root.winfo_screenwidth() - w) // 2
-    sy = max(32, (root.winfo_screenheight() - h) // 2)
-    root.geometry(f"{w}x{h}+{sx}+{sy}")
-    _apply_dark_titlebar(root)
+    root.resizable(True, True)
 
     state: dict = {
         "ready": False,
@@ -252,20 +246,22 @@ def _run_studio_gui(
         cursor="hand2",
     )
 
-    # Two-column studio body
-    body = tk.Frame(root, bg=bg, padx=20, pady=16)
+    # Two-column studio body (auto-sized for high-DPI displays)
+    body = tk.Frame(root, bg=bg, padx=18, pady=14)
     body.pack(fill="both", expand=True)
+    body.grid_columnconfigure(0, weight=0, minsize=340)
+    body.grid_columnconfigure(1, weight=1, minsize=400)
+    body.grid_rowconfigure(0, weight=1)
 
-    left = tk.Frame(body, bg=bg, width=340)
-    left.pack(side="left", fill="y")
-    left.pack_propagate(False)
+    left = tk.Frame(body, bg=bg)
+    left.grid(row=0, column=0, sticky="nsew", padx=(0, 14))
 
     right = tk.Frame(body, bg=bg)
-    right.pack(side="left", fill="both", expand=True, padx=(16, 0))
+    right.grid(row=0, column=1, sticky="nsew")
 
-    def card(parent, title: str, pad_y: int = 12):
+    def card(parent, title: str, pad_y: int = 10):
         box = tk.Frame(parent, bg=surface, highlightbackground=border, highlightthickness=1, padx=14, pady=pad_y)
-        box.pack(fill="x", pady=(0, 12))
+        box.pack(fill="x", pady=(0, 10))
         tk.Label(box, text=title, font=("Segoe UI", 8, "bold"), fg=text_sub, bg=surface).pack(anchor="w")
         return box
 
@@ -273,15 +269,15 @@ def _run_studio_gui(
     qr_card = card(left, "AKSES BROWSER HP (TANPA INSTALL)")
     url_lbl = tk.Label(
         qr_card,
-        text=state["url"],
-        font=("Consolas", 10, "bold"),
+        text="https://000.000.000.000:5443",
+        font=("Consolas", 9, "bold"),
         fg=accent,
         bg=bg,
-        padx=8,
+        padx=10,
         pady=7,
         anchor="w",
     )
-    url_lbl.pack(fill="x", pady=(8, 8))
+    url_lbl.pack(fill="x", pady=(7, 8))
 
     copy_row = tk.Frame(qr_card, bg=surface)
     copy_row.pack(fill="x")
@@ -321,7 +317,7 @@ def _run_studio_gui(
     )
     btn_copy_ip.pack(side="left", padx=(8, 0))
 
-    qr_wrap = tk.Frame(qr_card, bg=surface, pady=12)
+    qr_wrap = tk.Frame(qr_card, bg=surface, pady=8)
     qr_wrap.pack(fill="x")
     qr_canvas = tk.Canvas(qr_wrap, width=156, height=156, bg="#FFFFFF", highlightthickness=1, highlightbackground=border)
     qr_canvas.pack()
@@ -389,14 +385,14 @@ def _run_studio_gui(
     focus_dot, focus_oval, focus_val, _ = status_row(tel_card, "Window Roblox")
     cine_dot, cine_oval, cine_val, _ = status_row(tel_card, "Mode Kamera")
 
-    key_row = tk.Frame(tel_card, bg=surface, pady=8)
+    key_row = tk.Frame(tel_card, bg=surface, pady=6)
     key_row.pack(fill="x")
     key_badges: dict[str, tk.Label] = {}
-    for k in ("W", "A", "S", "D", "Q", "E", "Z", "C"):
+    for idx, k in enumerate(("W", "A", "S", "D", "Q", "E", "Z", "C")):
+        key_row.grid_columnconfigure(idx, weight=1, uniform="keys")
         lbl = tk.Label(
             key_row,
             text=k,
-            width=4,
             font=("Consolas", 9, "bold"),
             fg=muted,
             bg=bg,
@@ -404,13 +400,15 @@ def _run_studio_gui(
             highlightthickness=1,
             pady=3,
         )
-        lbl.pack(side="left", padx=(0, 6))
+        lbl.grid(row=0, column=idx, sticky="ew", padx=(0 if idx == 0 else 4, 0))
         key_badges[k] = lbl
 
-    # Right: Quick Actions
+    # Right: Quick Actions (2 clean rows so nothing clips at high DPI)
     act_card = card(right, "KONTROL CEPAT")
-    act_row = tk.Frame(act_card, bg=surface, pady=8)
-    act_row.pack(fill="x")
+    act_grid = tk.Frame(act_card, bg=surface, pady=6)
+    act_grid.pack(fill="x")
+    for c in range(3):
+        act_grid.grid_columnconfigure(c, weight=1, uniform="acts")
 
     def run_local_action(action: str) -> None:
         threading.Thread(
@@ -418,15 +416,16 @@ def _run_studio_gui(
             daemon=True,
         ).start()
 
-    for label, cmd, primary in (
-        ("Start Cine", lambda: run_local_action("start_cine"), True),
-        ("Reset Cine", lambda: run_local_action("reset_cine"), False),
-        ("Kalibrasi 90°", lambda: run_local_action("calibrate_pitch"), False),
-        ("Lepas Tombol", lambda: server.controller.release_all("Dilepas manual"), False),
-        ("Folder Foto", _open_media_folder, False),
-    ):
+    act_defs = (
+        ("Start Cine", lambda: run_local_action("start_cine"), True, 0, 0, 1),
+        ("Reset Cine", lambda: run_local_action("reset_cine"), False, 0, 1, 1),
+        ("Kalibrasi 90°", lambda: run_local_action("calibrate_pitch"), False, 0, 2, 1),
+        ("Lepas Tombol", lambda: server.controller.release_all("Dilepas manual"), False, 1, 0, 2),
+        ("Folder Foto", _open_media_folder, False, 1, 2, 1),
+    )
+    for label, cmd, primary, r_idx, c_idx, c_span in act_defs:
         btn = tk.Button(
-            act_row,
+            act_grid,
             text=label,
             command=cmd,
             bg=cta if primary else raised,
@@ -438,11 +437,11 @@ def _run_studio_gui(
             highlightbackground=border,
             highlightthickness=0 if primary else 1,
             font=("Segoe UI", 8, "bold"),
-            padx=9,
+            padx=8,
             pady=6,
             cursor="hand2",
         )
-        btn.pack(side="left", padx=(0, 6))
+        btn.grid(row=r_idx, column=c_idx, columnspan=c_span, sticky="ew", padx=(0 if c_idx == 0 else 6, 0), pady=(0 if r_idx == 0 else 6, 0))
 
     # Right: Camera Tuning
     tune_card = card(right, "PENGATURAN KAMERA")
@@ -500,7 +499,7 @@ def _run_studio_gui(
         ).pack(side="left", padx=(0, 14))
 
     # Right: Event log
-    log_card = card(right, "LOG AKTIVITAS", pad_y=10)
+    log_card = card(right, "LOG AKTIVITAS", pad_y=8)
     log_lbl = tk.Label(
         log_card,
         text="Memulai server...",
@@ -510,10 +509,23 @@ def _run_studio_gui(
         justify="left",
         anchor="nw",
         padx=8,
-        pady=6,
-        height=6,
+        pady=5,
+        height=4,
     )
     log_lbl.pack(fill="x", pady=(6, 0))
+
+    # Size window dynamically from actual rendered DPI dimensions so nothing ever clips.
+    root.update_idletasks()
+    scr_w = root.winfo_screenwidth()
+    scr_h = root.winfo_screenheight()
+    win_w = min(scr_w - 40, max(820, root.winfo_reqwidth() + 12))
+    win_h = min(scr_h - 60, max(520, root.winfo_reqheight() + 12))
+    sx = max(0, (scr_w - win_w) // 2)
+    sy = max(20, (scr_h - win_h) // 2)
+    root.geometry(f"{win_w}x{win_h}+{sx}+{sy}")
+    root.minsize(win_w, win_h)
+    _apply_dark_titlebar(root)
+    url_lbl.configure(text=state["url"])
 
     def on_close() -> None:
         state["closing"] = True
