@@ -5,3 +5,9 @@ __pycache__/
 *.pyc
 *.tmp
 .DS_Store
+apps/pc-receiver/build/
+apps/pc-receiver/dist/
+apps/android-controller/.gradle/
+apps/android-controller/build/
+apps/android-controller/app/build/
+apps/android-controller/local.properties

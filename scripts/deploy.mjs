@@ -2,6 +2,7 @@ import { execSync } from 'node:child_process';
 
 const run = (cmd) => execSync(cmd, { stdio: 'inherit' });
 
+run('node scripts/build-freecam.mjs');
 run('python main.py');
 run('npx vite build');
 run('npx wrangler pages deploy ./dist/cdid --project-name=cdid-leak --branch=main');

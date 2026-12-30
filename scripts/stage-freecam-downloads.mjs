@@ -1,0 +1,119 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const DOWNLOADS_DIR = path.join(ROOT_DIR, 'downloads');
+const MANIFEST_PATH = path.join(DOWNLOADS_DIR, 'release.json');
+const CF_PAGES_MAX_BYTES = 25 * 1024 * 1024;
+
+function parseArgs(argv) {
+  const opts = {};
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === '--pc-url' && argv[i + 1]) {
+      opts.pcUrl = argv[++i];
+    } else if (arg === '--android-url' && argv[i + 1]) {
+      opts.androidUrl = argv[++i];
+    } else if (arg === '--version' && argv[i + 1]) {
+      opts.version = argv[++i];
+    }
+  }
+  return opts;
+}
+
+function sha256File(filePath) {
+  const hash = crypto.createHash('sha256');
+  hash.update(fs.readFileSync(filePath));
+  return hash.digest('hex');
+}
+
+function loadManifest() {
+  if (fs.existsSync(MANIFEST_PATH)) {
+    return JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'));
+  }
+  return {
+    version: '1.0.0',
+    updatedAt: null,
+    pc: {
+      filename: 'cdid-freecam-pc.exe',
+      url: '/downloads/cdid-freecam-pc.exe',
+      available: false,
+      sizeBytes: 0,
+      sha256: '',
+    },
+    android: {
+      filename: 'cdid-freecam-android.apk',
+      url: '/downloads/cdid-freecam-android.apk',
+      available: false,
+      sizeBytes: 0,
+      sha256: '',
+    },
+  };
+}
+
+function inspectArtifact(entry, overrideUrl, label) {
+  const filePath = path.join(DOWNLOADS_DIR, entry.filename);
+  const exists = fs.existsSync(filePath) && fs.statSync(filePath).isFile();
+
+  if (exists) {
+    const sizeBytes = fs.statSync(filePath).size;
+    const sha256 = sha256File(filePath);
+    if (sizeBytes > CF_PAGES_MAX_BYTES) {
+      console.warn(
+        `[warn] ${entry.filename} is ${(sizeBytes / (1024 * 1024)).toFixed(2)} MiB, exceeding the 25 MiB Cloudflare Pages per-file limit.`,
+      );
+      console.warn(
+        `       Upload it to Cloudflare R2 or GitHub Releases and rerun with --${label}-url <https-url>.`,
+      );
+    }
+    return {
+      ...entry,
+      url: overrideUrl || `/downloads/${entry.filename}`,
+      available: true,
+      sizeBytes,
+      sha256,
+    };
+  }
+
+  if (overrideUrl) {
+    return {
+      ...entry,
+      url: overrideUrl,
+      available: true,
+    };
+  }
+
+  return {
+    ...entry,
+    url: `/downloads/${entry.filename}`,
+    available: false,
+    sizeBytes: 0,
+    sha256: '',
+  };
+}
+
+function main() {
+  fs.mkdirSync(DOWNLOADS_DIR, { recursive: true });
+  const opts = parseArgs(process.argv.slice(2));
+  const current = loadManifest();
+
+  const next = {
+    version: opts.version || current.version || '1.0.0',
+    updatedAt: new Date().toISOString(),
+    pc: inspectArtifact(current.pc, opts.pcUrl, 'pc'),
+    android: inspectArtifact(current.android, opts.androidUrl, 'android'),
+  };
+
+  fs.writeFileSync(MANIFEST_PATH, `${JSON.stringify(next, null, 2)}\n`, 'utf8');
+  console.log(`[ok] Updated ${path.relative(ROOT_DIR, MANIFEST_PATH)}`);
+  console.log(
+    `     pc: ${next.pc.available ? `${next.pc.filename} (${next.pc.sizeBytes} bytes)` : 'unavailable'}`,
+  );
+  console.log(
+    `     android: ${next.android.available ? `${next.android.filename} (${next.android.sizeBytes} bytes)` : 'unavailable'}`,
+  );
+}
+
+main();

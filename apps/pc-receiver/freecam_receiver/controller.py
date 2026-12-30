@@ -1,0 +1,339 @@
+"""Stateful freecam controller enforcing Roblox focus isolation and heartbeat safety."""
+
+from __future__ import annotations
+
+import threading
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Callable
+
+from .capture import capture_roblox_photo
+from .protocol import HEARTBEAT_TIMEOUT_SEC
+from .win32_input import InputDriver
+from .window_focus import FocusInfo
+
+MOVEMENT_KEYS = frozenset({"W", "A", "S", "D", "Q", "E"})
+SPEED_GYRO_SCALE: dict[str, float] = {
+    "slow": 0.45,
+    "normal": 1.0,
+    "fast": 1.65,
+}
+RMB_IDLE_RELEASE_SEC = 0.18
+CHORD_HOLD_SEC = 0.035
+
+
+@dataclass(frozen=True)
+class ControllerSnapshot:
+    connected: bool
+    client_id: str
+    client_ip: str
+    roblox_focused: bool
+    active_window: str
+    active_keys: tuple[str, ...]
+    auto_freecam_enabled: bool
+    look_hold_rmb: bool
+    auto_freecam_triggered: bool
+    recording: bool
+    last_message: str
+
+
+class FreecamController:
+    def __init__(
+        self,
+        driver: InputDriver,
+        focus_checker: Callable[[], FocusInfo],
+        auto_freecam_enabled: bool = True,
+        look_hold_rmb: bool = True,
+        sleep_fn: Callable[[float], None] = time.sleep,
+        clock_fn: Callable[[], float] = time.monotonic,
+        photo_capturer: Callable[[str], Path | None] = capture_roblox_photo,
+    ) -> None:
+        self._driver = driver
+        self._focus_checker = focus_checker
+        self._sleep = sleep_fn
+        self._clock = clock_fn
+        self._photo_capturer = photo_capturer
+        self._lock = threading.RLock()
+
+        self._auto_freecam_enabled = auto_freecam_enabled
+        self._look_hold_rmb = look_hold_rmb
+
+        self._connected = False
+        self._client_id = ""
+        self._client_addr: tuple[str, int] | None = None
+        self._last_packet_at = 0.0
+        self._last_seq = -1
+        self._session_auto_triggered = False
+        self._recording = False
+
+        self._held_keys: set[str] = set()
+        self._rmb_held = False
+        self._last_gyro_move_at = 0.0
+        self._acc_dx = 0.0
+        self._acc_dy = 0.0
+
+        self._last_focus = FocusInfo(is_roblox=False, title="", process_name="")
+        self._last_message = "Menunggu koneksi dari HP"
+
+    def set_auto_freecam(self, enabled: bool) -> None:
+        with self._lock:
+            self._auto_freecam_enabled = bool(enabled)
+
+    def set_look_hold_rmb(self, enabled: bool) -> None:
+        with self._lock:
+            self._look_hold_rmb = bool(enabled)
+            if not enabled and self._rmb_held:
+                self._driver.mouse_right_up()
+                self._rmb_held = False
+
+    def _release_all_locked(self, reason: str = "") -> None:
+        self._driver.release_all()
+        self._held_keys.clear()
+        self._rmb_held = False
+        self._acc_dx = 0.0
+        self._acc_dy = 0.0
+        if reason:
+            self._last_message = reason
+
+    def release_all(self, reason: str = "Semua tombol dilepas") -> None:
+        with self._lock:
+            self._release_all_locked(reason)
+
+    def _trigger_freecam_chord_locked(self) -> None:
+        self._driver.key_down("LSHIFT")
+        self._driver.key_down("P")
+        self._sleep(CHORD_HOLD_SEC)
+        self._driver.key_up("P")
+        self._driver.key_up("LSHIFT")
+
+    def _tap_key_locked(self, key: str) -> None:
+        self._driver.key_down(key)
+        self._sleep(CHORD_HOLD_SEC)
+        self._driver.key_up(key)
+
+    def _update_focus_locked(self) -> bool:
+        info = self._focus_checker()
+        self._last_focus = info
+        if not info.is_roblox:
+            if self._held_keys or self._rmb_held:
+                self._release_all_locked("Roblox tidak fokus, input ditahan")
+            else:
+                self._last_message = "Roblox tidak fokus"
+        return info.is_roblox
+
+    def _reconcile_keys_locked(self, desired: set[str]) -> None:
+        for key in list(self._held_keys - desired):
+            self._driver.key_up(key)
+            self._held_keys.discard(key)
+        for key in desired - self._held_keys:
+            self._driver.key_down(key)
+            self._held_keys.add(key)
+
+    def handle_hello(self, pkt: dict[str, Any], addr: tuple[str, int]) -> dict[str, Any]:
+        with self._lock:
+            now = self._clock()
+            client_id = pkt["client_id"]
+            is_new_session = (not self._connected) or (self._client_id != client_id)
+
+            self._connected = True
+            self._client_id = client_id
+            self._client_addr = addr
+            self._last_packet_at = now
+            if is_new_session:
+                self._last_seq = -1
+                self._session_auto_triggered = False
+
+            if "auto_freecam" in pkt:
+                self._auto_freecam_enabled = pkt["auto_freecam"]
+            if "look_hold_rmb" in pkt:
+                self._look_hold_rmb = pkt["look_hold_rmb"]
+
+            focused = self._update_focus_locked()
+            if focused and self._auto_freecam_enabled and not self._session_auto_triggered:
+                self._trigger_freecam_chord_locked()
+                self._session_auto_triggered = True
+                self._last_message = "Terhubung, Shift+P dikirim sekali"
+            elif focused:
+                self._last_message = "Terhubung dan siap mengontrol"
+            else:
+                self._last_message = "Terhubung, fokuskan window Roblox"
+
+            return self._status_dict_locked()
+
+    def handle_input(self, pkt: dict[str, Any], addr: tuple[str, int]) -> dict[str, Any] | None:
+        with self._lock:
+            now = self._clock()
+            seq = pkt["seq"]
+            if self._connected and self._client_addr == addr and seq <= self._last_seq:
+                if self._last_seq - seq < 1000:
+                    return None
+            self._last_seq = seq
+            self._connected = True
+            self._client_addr = addr
+            self._last_packet_at = now
+
+            if not self._update_focus_locked():
+                return self._status_dict_locked()
+
+            self._last_message = "Mengontrol Roblox"
+            speed = pkt["speed"]
+            desired = set(pkt["keys"])
+            # Holding Left Shift slows Roblox Freecam movement for cinematic dolly shots.
+            if speed == "slow" and (desired & MOVEMENT_KEYS):
+                desired.add("LSHIFT")
+            self._reconcile_keys_locked(desired)
+
+            zoom_delta = pkt.get("zoom_delta", 0)
+            if zoom_delta:
+                self._driver.mouse_wheel(zoom_delta)
+
+            gyro_on = pkt["gyro_on"]
+            use_rmb = self._look_hold_rmb and pkt["look_hold_rmb"]
+            if gyro_on:
+                scale = SPEED_GYRO_SCALE.get(speed, 1.0)
+                dx = pkt["gyro_dx"] * scale
+                dy = pkt["gyro_dy"] * scale
+                if dx != 0.0 or dy != 0.0:
+                    self._last_gyro_move_at = now
+                    if use_rmb and not self._rmb_held:
+                        self._driver.mouse_right_down()
+                        self._rmb_held = True
+                    self._acc_dx += dx
+                    self._acc_dy += dy
+                    ix = int(self._acc_dx)
+                    iy = int(self._acc_dy)
+                    if ix != 0 or iy != 0:
+                        self._acc_dx -= ix
+                        self._acc_dy -= iy
+                        self._driver.mouse_move_relative(ix, iy)
+                elif self._rmb_held and (now - self._last_gyro_move_at) > RMB_IDLE_RELEASE_SEC:
+                    self._driver.mouse_right_up()
+                    self._rmb_held = False
+            elif self._rmb_held:
+                self._driver.mouse_right_up()
+                self._rmb_held = False
+                self._acc_dx = 0.0
+                self._acc_dy = 0.0
+
+            return self._status_dict_locked()
+
+    def handle_action(self, pkt: dict[str, Any], addr: tuple[str, int]) -> dict[str, Any]:
+        with self._lock:
+            now = self._clock()
+            self._connected = True
+            self._client_addr = addr
+            self._last_packet_at = now
+            action = pkt["action"]
+
+            if action == "release_all":
+                self._release_all_locked("Semua tombol dilepas")
+                return self._status_dict_locked()
+
+            if not self._update_focus_locked():
+                return self._status_dict_locked()
+
+            if action == "toggle_freecam":
+                self._trigger_freecam_chord_locked()
+                self._session_auto_triggered = True
+                self._last_message = "Toggle freecam (Shift+P)"
+            elif action == "reset_roll_r":
+                self._tap_key_locked("R")
+                self._last_message = "Reset roll (R)"
+            elif action == "reset_roll_x":
+                self._tap_key_locked("X")
+                self._last_message = "Reset roll (X)"
+            elif action == "speed_step_up":
+                self._driver.mouse_wheel(1)
+                self._last_message = "Kecepatan naik"
+            elif action == "speed_step_down":
+                self._driver.mouse_wheel(-1)
+                self._last_message = "Kecepatan turun"
+            elif action == "capture_photo":
+                aspect = str(pkt.get("aspect", "16:9"))
+                saved = self._photo_capturer(aspect)
+                if saved is not None:
+                    self._last_message = f"Foto: {saved.name}"
+                else:
+                    self._last_message = "Gagal ambil foto"
+            elif action == "toggle_video":
+                self._driver.send_win_alt_r()
+                self._recording = not self._recording
+                self._last_message = "Merekam video" if self._recording else "Video berhenti"
+
+            return self._status_dict_locked()
+
+    def handle_ping(self, pkt: dict[str, Any], addr: tuple[str, int]) -> dict[str, Any]:
+        with self._lock:
+            if self._connected and self._client_addr == addr:
+                self._last_packet_at = self._clock()
+            self._update_focus_locked()
+            status = self._status_dict_locked()
+            status["ping_ts"] = pkt["ts"]
+            return status
+
+    def handle_bye(self, addr: tuple[str, int]) -> dict[str, Any]:
+        with self._lock:
+            if self._client_addr == addr or self._client_addr is None:
+                self._release_all_locked("HP terputus, semua tombol dilepas")
+                self._connected = False
+                self._client_id = ""
+                self._client_addr = None
+                self._session_auto_triggered = False
+            return self._status_dict_locked()
+
+    def tick_watchdog(self) -> bool:
+        """Release all keys on timeout or lost Roblox focus; returns True if state changed."""
+        with self._lock:
+            now = self._clock()
+            changed = False
+            if self._connected and (now - self._last_packet_at) > HEARTBEAT_TIMEOUT_SEC:
+                self._release_all_locked("Timeout > 1 detik, semua tombol dilepas")
+                self._connected = False
+                self._client_id = ""
+                self._client_addr = None
+                self._session_auto_triggered = False
+                return True
+
+            if self._held_keys or self._rmb_held:
+                prev_focused = self._last_focus.is_roblox
+                now_focused = self._update_focus_locked()
+                if prev_focused and not now_focused:
+                    changed = True
+                elif self._rmb_held and (now - self._last_gyro_move_at) > RMB_IDLE_RELEASE_SEC:
+                    self._driver.mouse_right_up()
+                    self._rmb_held = False
+            else:
+                prev_focused = self._last_focus.is_roblox
+                info = self._focus_checker()
+                self._last_focus = info
+                if prev_focused != info.is_roblox:
+                    changed = True
+            return changed
+
+    def _status_dict_locked(self) -> dict[str, Any]:
+        return {
+            "roblox_focused": self._last_focus.is_roblox,
+            "connected": self._connected,
+            "auto_freecam_triggered": self._session_auto_triggered,
+            "recording": self._recording,
+            "keys": sorted(self._held_keys),
+            "message": self._last_message,
+        }
+
+    def snapshot(self) -> ControllerSnapshot:
+        with self._lock:
+            client_ip = self._client_addr[0] if self._client_addr else ""
+            return ControllerSnapshot(
+                connected=self._connected,
+                client_id=self._client_id,
+                client_ip=client_ip,
+                roblox_focused=self._last_focus.is_roblox,
+                active_window=self._last_focus.process_name or self._last_focus.title or "-",
+                active_keys=tuple(sorted(self._held_keys)),
+                auto_freecam_enabled=self._auto_freecam_enabled,
+                look_hold_rmb=self._look_hold_rmb,
+                auto_freecam_triggered=self._session_auto_triggered,
+                recording=self._recording,
+                last_message=self._last_message,
+            )

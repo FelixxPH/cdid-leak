@@ -9,6 +9,8 @@
     "data:sync": "python main.py",
     "build": "python main.py --no-download && vite build",
     "build:web": "vite build",
+    "build:freecam": "node scripts/build-freecam.mjs",
+    "build:all": "node scripts/build-freecam.mjs && npm run build",
     "preview": "vite preview --outDir dist/cdid",
     "deploy": "node scripts/deploy.mjs",
     "deploy:dev": "python main.py && vite build && npx wrangler pages deploy ./dist/cdid --project-name=cdid-leak --branch=dev"

@@ -3,6 +3,7 @@ import { loadCatalog, loadGameData } from './catalog';
 export const loadCarDetailPage = () => import('../pages/CarDetailPage');
 export const loadBoxesPage = () => import('../pages/BoxesPage');
 export const loadComparePage = () => import('../pages/ComparePage');
+export const loadFreecamPage = () => import('../pages/FreecamPage');
 
 export function prefetchRoute(path: string): void {
   if (path === '/') {
@@ -18,5 +19,9 @@ export function prefetchRoute(path: string): void {
     void loadComparePage();
     void loadCatalog().catch(() => {});
     void loadGameData().catch(() => {});
+    return;
+  }
+  if (path.startsWith('/freecam')) {
+    void loadFreecamPage();
   }
 }

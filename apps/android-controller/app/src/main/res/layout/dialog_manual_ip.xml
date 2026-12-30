@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="@color/fc_surface"
+    android:orientation="vertical"
+    android:padding="20dp">
+
+    <EditText
+        android:id="@+id/etHost"
+        android:layout_width="match_parent"
+        android:layout_height="48dp"
+        android:hint="IP PC (192.168.1.10)"
+        android:inputType="text"
+        android:textColor="@color/fc_text"
+        android:textColorHint="@color/fc_muted" />
+
+    <EditText
+        android:id="@+id/etPort"
+        android:layout_width="match_parent"
+        android:layout_height="48dp"
+        android:layout_marginTop="8dp"
+        android:hint="Port (5006)"
+        android:inputType="number"
+        android:textColor="@color/fc_text"
+        android:textColorHint="@color/fc_muted" />
+</LinearLayout>

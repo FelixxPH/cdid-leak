@@ -15,6 +15,7 @@ const NAV_ITEMS = [
   { to: '/', label: 'Mobil', end: true },
   { to: '/boxes', label: 'Box', end: false },
   { to: '/compare', label: 'Bandingkan', end: false },
+  { to: '/freecam', label: 'Freecam', end: false },
 ] as const;
 
 export function Header({ theme, onToggleTheme }: HeaderProps) {

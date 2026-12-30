@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">CDID Freecam</string>
+    <string name="status_searching">Mencari...</string>
+    <string name="focus_waiting">-</string>
+    <string name="focus_ok">Roblox</string>
+    <string name="focus_lost">Buka Roblox</string>
+    <string name="recenter">Reset</string>
+    <string name="btn_grid">Grid</string>
+    <string name="btn_freecam">P</string>
+    <string name="btn_ip">IP</string>
+    <string name="mode_photo">FOTO</string>
+    <string name="mode_video">VIDEO</string>
+    <string name="zoom_05">0.5x</string>
+    <string name="zoom_1">1x</string>
+    <string name="zoom_2">2x</string>
+    <string name="zoom_3">3x</string>
+    <string name="cd_shutter">Ambil Foto atau Rekam Video</string>
+</resources>

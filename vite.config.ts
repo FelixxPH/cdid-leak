@@ -14,6 +14,8 @@ const MIME_TYPES: Record<string, string> = {
   '.json': 'application/json; charset=utf-8',
   '.xml': 'application/xml; charset=utf-8',
   '.txt': 'text/plain; charset=utf-8',
+  '.exe': 'application/vnd.microsoft.portable-executable',
+  '.apk': 'application/vnd.android.package-archive',
 };
 
 function cleanAppDir(): Plugin {
@@ -37,6 +39,7 @@ function serveCompiledAssets(): Plugin {
         const isStatic =
           rawUrl.startsWith('/assets/') ||
           rawUrl.startsWith('/data/') ||
+          rawUrl.startsWith('/downloads/') ||
           rawUrl === '/logo-text.png' ||
           rawUrl === '/robots.txt' ||
           rawUrl === '/sitemap.xml';

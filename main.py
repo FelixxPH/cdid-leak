@@ -82,6 +82,18 @@ CF_HEADERS = """/*
 /compare/*
   Cache-Control: public, max-age=0, must-revalidate
 
+/freecam
+  Cache-Control: public, max-age=0, must-revalidate
+
+/freecam/*
+  Cache-Control: public, max-age=0, must-revalidate
+
+/downloads/release.json
+  Cache-Control: public, max-age=0, must-revalidate
+
+/downloads/*
+  Cache-Control: public, max-age=3600
+
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
 
@@ -1007,7 +1019,7 @@ def tulis_sitemap(daftar_mobil: list[dict], mtime: float) -> None:
         f"<url><loc>{CANONICAL_BASE}/</loc><lastmod>{day}</lastmod></url>",
         f"<url><loc>{CANONICAL_BASE}/boxes</loc><lastmod>{day}</lastmod></url>",
         f"<url><loc>{CANONICAL_BASE}/compare</loc><lastmod>{day}</lastmod></url>",
-        f"<url><loc>{CANONICAL_BASE}/guide</loc><lastmod>{day}</lastmod></url>",
+        f"<url><loc>{CANONICAL_BASE}/freecam</loc><lastmod>{day}</lastmod></url>",
     ]
     entri.extend(
         f"<url><loc>{CANONICAL_BASE}/car/{m['slug']}</loc><lastmod>{day}</lastmod></url>"
@@ -1020,6 +1032,17 @@ def tulis_sitemap(daftar_mobil: list[dict], mtime: float) -> None:
         + "</urlset>"
     )
     (OUT / "sitemap.xml").write_text(xml, encoding="utf-8")
+
+
+def salin_downloads() -> None:
+    sumber = BASE_DIR / "downloads"
+    tujuan = OUT / "downloads"
+    tujuan.mkdir(parents=True, exist_ok=True)
+    if not sumber.is_dir():
+        return
+    for item in sumber.iterdir():
+        if item.is_file() and item.suffix.lower() in {".json", ".exe", ".apk"}:
+            shutil.copy2(item, tujuan / item.name)
 
 
 def cari_logo() -> Path:
@@ -1105,6 +1128,7 @@ def main() -> None:
         bucket_ditulis = tulis_bucket_detail(daftar_mobil, enrichment, odo_map)
         path_game = tulis_game_data(game_data, key_to_slug, aset_tersedia, mtime)
         tulis_sitemap(daftar_mobil, mtime)
+        salin_downloads()
 
         (OUT / "_headers").write_text(CF_HEADERS, encoding="utf-8")
         (OUT / "_redirects").write_text(CF_REDIRECTS, encoding="utf-8")
