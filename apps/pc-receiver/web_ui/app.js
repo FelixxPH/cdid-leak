@@ -34,6 +34,8 @@
   const btnFull = document.getElementById('btnFull');
   const joystick = document.getElementById('joystick');
   const joyKnob = document.getElementById('joyKnob');
+  const btnAltUp = document.getElementById('btnAltUp');
+  const btnAltDown = document.getElementById('btnAltDown');
   const zoomReadout = document.getElementById('zoomReadout');
   const zoomSlider = document.getElementById('zoomSlider');
   const lensBtns = Array.from(document.querySelectorAll('.lens-btn'));
@@ -108,6 +110,7 @@
   let wasTilted = false;
 
   let joyKeys = new Set();
+  let altKeys = new Set();
   let latestMedia = null;
   let previewImgBmp = null;
   let frameInFlight = false;
@@ -407,6 +410,9 @@
     if (document.hidden) {
       resetMotionState();
       joyKeys = new Set();
+      altKeys = new Set();
+      btnAltUp.classList.remove('is-active');
+      btnAltDown.classList.remove('is-active');
     }
   });
 
@@ -717,6 +723,24 @@
   joystick.addEventListener('pointerup', resetJoystick);
   joystick.addEventListener('pointercancel', resetJoystick);
 
+  function bindAltButton(btn, key) {
+    const down = (e) => {
+      e.preventDefault();
+      altKeys.add(key);
+      btn.classList.add('is-active');
+    };
+    const up = () => {
+      altKeys.delete(key);
+      btn.classList.remove('is-active');
+    };
+    btn.addEventListener('pointerdown', down);
+    btn.addEventListener('pointerup', up);
+    btn.addEventListener('pointercancel', up);
+    btn.addEventListener('pointerleave', up);
+  }
+  bindAltButton(btnAltUp, 'E');
+  bindAltButton(btnAltDown, 'Q');
+
   // Touch drag look fallback + pinch-to-zoom on viewfinder
   canvas.addEventListener('pointerdown', (e) => {
     touchPoints.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -778,7 +802,7 @@
     // Map continuous joystick speed slider to LSHIFT slow/normal/fast + smooth duty cycle below 0.9x.
     const speedMode = joySpeed < 0.7 ? 'slow' : (joySpeed > 1.35 ? 'fast' : 'normal');
     const allowJoy = joySpeed >= 0.95 || ((performance.now() % 120) < Math.max(24, (joySpeed / 0.95) * 120));
-    const activeJoy = allowJoy ? [...joyKeys] : [];
+    const activeJoy = allowJoy ? [...joyKeys, ...altKeys] : [...altKeys];
     const keys = cineStarted && calStage !== 1 && !document.hidden
       ? Array.from(new Set(activeRollKey ? [...activeJoy, activeRollKey] : activeJoy))
       : [];

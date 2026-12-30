@@ -204,6 +204,35 @@ body {
   z-index: 10;
   display: flex;
   align-items: flex-end;
+  gap: 10px;
+}
+
+.alt-btns {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.alt-btn {
+  width: 44px;
+  height: 44px;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: rgba(20, 22, 25, 0.78);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  touch-action: none;
+  transition: transform 140ms var(--ease), background-color 160ms var(--ease), border-color 160ms var(--ease), color 160ms var(--ease);
+}
+
+.alt-btn:active,
+.alt-btn.is-active {
+  border-color: var(--accent);
+  background: var(--cta);
+  color: #FFFFFF;
+  transform: scale(0.93);
 }
 
 .joystick {
