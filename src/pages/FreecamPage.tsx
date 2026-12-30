@@ -100,7 +100,7 @@ export function FreecamPage() {
         </header>
 
         <section className="fc-grid" aria-label="Unduhan">
-          {renderDownload('pc', 'Windows PC', 'Windows 64-bit', 'Unduh .exe', manifest?.pc)}
+          {renderDownload('pc', 'Windows PC', 'Windows Setup · 64-bit', 'Unduh Installer', manifest?.pc)}
           {renderDownload('android', 'Android', 'Android 7.0+', 'Unduh .apk', manifest?.android)}
         </section>
 

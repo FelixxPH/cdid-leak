@@ -37,8 +37,8 @@ function loadManifest() {
     version: '1.0.0',
     updatedAt: null,
     pc: {
-      filename: 'cdid-freecam-pc.exe',
-      url: '/downloads/cdid-freecam-pc.exe',
+      filename: 'cdid-freecam-setup.exe',
+      url: '/downloads/cdid-freecam-setup.exe',
       available: false,
       sizeBytes: 0,
       sha256: '',

@@ -310,9 +310,14 @@ class FreecamController:
 
     def tick_watchdog(self) -> bool:
         """Release all keys on timeout or lost Roblox focus; returns True if state changed."""
+        # Query Win32 foreground process outside _lock so GUI snapshot() never stalls.
+        info = self._focus_checker()
         with self._lock:
             now = self._clock()
             changed = False
+            prev_focused = self._last_focus.is_roblox
+            self._last_focus = info
+
             if self._connected and (now - self._last_packet_at) > HEARTBEAT_TIMEOUT_SEC:
                 self._release_all_locked("Timeout > 1 detik, semua tombol dilepas")
                 self._connected = False
@@ -322,19 +327,14 @@ class FreecamController:
                 return True
 
             if self._held_keys or self._rmb_held:
-                prev_focused = self._last_focus.is_roblox
-                now_focused = self._update_focus_locked()
-                if prev_focused and not now_focused:
+                if not info.is_roblox:
+                    self._release_all_locked("Roblox tidak fokus, input ditahan")
                     changed = True
                 elif self._rmb_held and (now - self._last_gyro_move_at) > RMB_IDLE_RELEASE_SEC:
                     self._driver.mouse_right_up()
                     self._rmb_held = False
-            else:
-                prev_focused = self._last_focus.is_roblox
-                info = self._focus_checker()
-                self._last_focus = info
-                if prev_focused != info.is_roblox:
-                    changed = True
+            elif prev_focused != info.is_roblox:
+                changed = True
             return changed
 
     def _status_dict_locked(self) -> dict[str, Any]:
