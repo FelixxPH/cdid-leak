@@ -53,6 +53,8 @@
   let aspectIdx = window.innerHeight > window.innerWidth ? 1 : 0;
   let isVideoMode = false;
   let isRecording = false;
+  let recPending = false;
+  let recPendingTimer = null;
   let recStartedAt = 0;
   let targetZoom = 0;
   let sentZoom = 0;
@@ -126,11 +128,22 @@
       focusText.className = 'focus-text is-warn';
     }
 
-    if (Boolean(st.recording) !== isRecording) {
-      isRecording = Boolean(st.recording);
+    const serverRec = Boolean(st.recording);
+    const serverBusy = Boolean(st.recording_busy);
+    if (serverRec !== isRecording) {
+      isRecording = serverRec;
       if (isRecording) recStartedAt = Date.now();
-      renderModeUi();
     }
+    if (!serverBusy && recPending) {
+      recPending = false;
+      if (recPendingTimer) {
+        clearTimeout(recPendingTimer);
+        recPendingTimer = null;
+      }
+    }
+    btnShutter.disabled = serverBusy || recPending;
+    btnShutter.classList.toggle('is-busy', serverBusy || recPending);
+    renderModeUi();
 
     if (st.last_media && (!latestMedia || st.last_media.id !== latestMedia.id)) {
       latestMedia = st.last_media;
@@ -489,9 +502,17 @@
       flashAlpha = 0.85;
       sendAction('capture_photo', aspect);
     } else {
-      isRecording = !isRecording;
-      if (isRecording) recStartedAt = Date.now();
-      renderModeUi();
+      // Wait for authoritative PC status instead of optimistically flipping recording state.
+      if (recPending || btnShutter.disabled) return;
+      recPending = true;
+      btnShutter.disabled = true;
+      btnShutter.classList.add('is-busy');
+      if (recPendingTimer) clearTimeout(recPendingTimer);
+      recPendingTimer = setTimeout(() => {
+        recPending = false;
+        btnShutter.disabled = false;
+        btnShutter.classList.remove('is-busy');
+      }, 4000);
       sendAction('toggle_video', aspect);
     }
   });

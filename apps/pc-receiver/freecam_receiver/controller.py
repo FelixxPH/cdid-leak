@@ -23,6 +23,7 @@ SPEED_GYRO_SCALE: dict[str, float] = {
 }
 RMB_IDLE_RELEASE_SEC = 0.18
 CHORD_HOLD_SEC = 0.035
+REC_COOLDOWN_SEC = 1.5
 
 
 @dataclass(frozen=True)
@@ -42,6 +43,7 @@ class ControllerSnapshot:
     gyro_sensitivity: float = 1.0
     transport: str = "Idle"
     event_log: tuple[str, ...] = ()
+    recording_busy: bool = False
 
 
 class FreecamController:
@@ -79,6 +81,8 @@ class FreecamController:
         self._last_seq = -1
         self._session_auto_triggered = False
         self._recording = False
+        self._recording_busy = False
+        self._last_rec_toggle_at = -10.0
         self._rec_started_at = 0.0
         self._cine_active = False
 
@@ -359,9 +363,15 @@ class FreecamController:
                     self._last_message = "Gagal ambil foto"
                     self._record_event_locked("Gagal ambil foto")
             elif action == "toggle_video":
+                if self._recording_busy or (now - self._last_rec_toggle_at) < REC_COOLDOWN_SEC:
+                    self._last_message = "Tunggu status rekam..."
+                    return self._status_dict_locked()
+                self._last_rec_toggle_at = now
+                self._recording_busy = True
+                target_rec = not self._recording
                 self._driver.send_win_alt_r()
-                self._recording = not self._recording
-                if self._recording:
+                self._recording = target_rec
+                if target_rec:
                     self._rec_started_at = time.time()
                     self._last_message = "Merekam video"
                     self._record_event_locked("Mulai rekam video")
@@ -378,6 +388,21 @@ class FreecamController:
                                 cb()
 
                         hub.watch_new_video(self._rec_started_at, _on_found)
+
+                # Clear busy flag after Game Bar settles so rapid spam cannot desync state.
+                def _release_rec_busy() -> None:
+                    self._sleep(REC_COOLDOWN_SEC)
+                    with self._lock:
+                        self._recording_busy = False
+                        self._cached_snapshot = self._build_snapshot_locked()
+                    cb_done = self._on_media_ready
+                    if cb_done is not None:
+                        cb_done()
+
+                if self._sleep is time.sleep:
+                    threading.Thread(target=_release_rec_busy, name="fc-rec-settle", daemon=True).start()
+                else:
+                    self._recording_busy = False
 
             return self._status_dict_locked()
 
@@ -438,6 +463,7 @@ class FreecamController:
             "connected": self._connected,
             "auto_freecam_triggered": self._session_auto_triggered,
             "recording": self._recording,
+            "recording_busy": self._recording_busy,
             "keys": sorted(self._held_keys),
             "message": self._last_message,
         }
@@ -460,6 +486,7 @@ class FreecamController:
             gyro_sensitivity=self._gyro_sensitivity,
             transport=self._last_transport,
             event_log=tuple(self._event_log),
+            recording_busy=self._recording_busy,
         )
 
     def snapshot(self) -> ControllerSnapshot:

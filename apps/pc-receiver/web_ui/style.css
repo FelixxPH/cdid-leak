@@ -319,6 +319,11 @@ body {
   border-color: #F8FAFC;
 }
 
+.shutter-btn.is-busy {
+  opacity: 0.45;
+  pointer-events: none;
+}
+
 .gallery-btn {
   position: relative;
   width: 46px;

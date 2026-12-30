@@ -293,6 +293,7 @@ class _WebRequestHandler(socketserver.BaseRequestHandler):
             last_media=last_media,
             preview_url="/frame.jpg",
             roblox_running=status["roblox_focused"] or ws.roblox_running,
+            recording_busy=status.get("recording_busy", False),
         )
         return raw.decode("utf-8")
 
@@ -321,6 +322,7 @@ class _WebRequestHandler(socketserver.BaseRequestHandler):
                 "connected": snap.connected,
                 "auto_freecam_triggered": snap.auto_freecam_triggered,
                 "recording": snap.recording,
+                "recording_busy": snap.recording_busy,
                 "keys": list(snap.active_keys),
                 "message": snap.last_message,
             }

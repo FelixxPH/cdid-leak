@@ -374,11 +374,13 @@ class CaptureTests(unittest.TestCase):
             return Path("CDID_test.png")
 
         focused = {"value": True}
+        now = {"t": 10.0}
         ctrl = FreecamController(
             driver=driver,
             focus_checker=lambda: FocusInfo(focused["value"], "Roblox", "RobloxPlayerBeta.exe"),
             auto_freecam_enabled=False,
             sleep_fn=lambda _s: None,
+            clock_fn=lambda: now["t"],
             photo_capturer=fake_capture,
         )
         addr = ("127.0.0.1", 5006)
@@ -390,6 +392,12 @@ class CaptureTests(unittest.TestCase):
         self.assertTrue(st_rec_on["recording"])
         self.assertEqual(driver.events, [("win_alt_r",)])
 
+        # Rapid spam inside cooldown must be ignored.
+        st_spam = ctrl.handle_action({"action": "toggle_video"}, addr)
+        self.assertTrue(st_spam["recording"])
+        self.assertEqual(len(driver.events), 1)
+
+        now["t"] += 2.0
         st_rec_off = ctrl.handle_action({"action": "toggle_video"}, addr)
         self.assertFalse(st_rec_off["recording"])
 

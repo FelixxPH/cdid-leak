@@ -403,46 +403,6 @@ def _run_studio_gui(
         lbl.grid(row=0, column=idx, sticky="ew", padx=(0 if idx == 0 else 4, 0))
         key_badges[k] = lbl
 
-    # Right: Quick Actions (2 clean rows so nothing clips at high DPI)
-    act_card = card(right, "KONTROL CEPAT")
-    act_grid = tk.Frame(act_card, bg=surface, pady=6)
-    act_grid.pack(fill="x")
-    for c in range(3):
-        act_grid.grid_columnconfigure(c, weight=1, uniform="acts")
-
-    def run_local_action(action: str) -> None:
-        threading.Thread(
-            target=lambda: server.controller.handle_action({"action": action}, ("127.0.0.1", 0)),
-            daemon=True,
-        ).start()
-
-    act_defs = (
-        ("Start Cine", lambda: run_local_action("start_cine"), True, 0, 0, 1),
-        ("Reset Cine", lambda: run_local_action("reset_cine"), False, 0, 1, 1),
-        ("Kalibrasi 90°", lambda: run_local_action("calibrate_pitch"), False, 0, 2, 1),
-        ("Lepas Tombol", lambda: server.controller.release_all("Dilepas manual"), False, 1, 0, 2),
-        ("Folder Foto", _open_media_folder, False, 1, 2, 1),
-    )
-    for label, cmd, primary, r_idx, c_idx, c_span in act_defs:
-        btn = tk.Button(
-            act_grid,
-            text=label,
-            command=cmd,
-            bg=cta if primary else raised,
-            fg="#FFFFFF" if primary else text_primary,
-            activebackground="#2D7BEF" if primary else border,
-            activeforeground="#FFFFFF",
-            relief="flat",
-            bd=0,
-            highlightbackground=border,
-            highlightthickness=0 if primary else 1,
-            font=("Segoe UI", 8, "bold"),
-            padx=8,
-            pady=6,
-            cursor="hand2",
-        )
-        btn.grid(row=r_idx, column=c_idx, columnspan=c_span, sticky="ew", padx=(0 if c_idx == 0 else 6, 0), pady=(0 if r_idx == 0 else 6, 0))
-
     # Right: Camera Tuning
     tune_card = card(right, "PENGATURAN KAMERA")
     slider_row = tk.Frame(tune_card, bg=surface, pady=4)

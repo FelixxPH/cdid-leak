@@ -206,6 +206,7 @@ def encode_status(
     last_media: dict[str, Any] | None = None,
     preview_url: str = "",
     roblox_running: bool = False,
+    recording_busy: bool = False,
 ) -> bytes:
     payload: dict[str, Any] = {
         "v": PROTOCOL_VERSION,
@@ -215,6 +216,7 @@ def encode_status(
         "connected": bool(connected),
         "auto_freecam_triggered": bool(auto_freecam_triggered),
         "recording": bool(recording),
+        "recording_busy": bool(recording_busy),
         "keys": active_keys,
     }
     if ping_ts is not None:

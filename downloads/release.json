@@ -1,13 +1,13 @@
 {
-  "version": "2.0.4",
-  "updatedAt": "2026-12-30T11:54:25.039Z",
+  "version": "2.0.5",
+  "updatedAt": "2026-12-30T11:57:01.159Z",
   "webController": true,
   "pc": {
     "filename": "cdid-freecam-setup.exe",
-    "url": "/downloads/cdid-freecam-setup.exe?v=2.0.4&h=5fdc4f15",
+    "url": "/downloads/cdid-freecam-setup.exe?v=2.0.5&h=8cc3ea90",
     "available": true,
-    "sizeBytes": 16109824,
-    "sha256": "5fdc4f15c6e3ea39738563079651176d2273f2d151542638167b0b7021b6fcb9"
+    "sizeBytes": 16110712,
+    "sha256": "8cc3ea90a031dcf951be3883cec27a6de547a44da3e109d88fae238a269c6272"
   },
   "android": {
     "filename": "cdid-freecam-android.apk",
