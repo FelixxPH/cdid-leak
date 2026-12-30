@@ -243,6 +243,7 @@ def encode_status(
     recording_busy: bool = False,
     rejected: str = "",
     ui_state: str = "",
+    cam_rot: dict[str, float] | None = None,
 ) -> bytes:
     payload: dict[str, Any] = {
         "v": PROTOCOL_VERSION,
@@ -267,4 +268,6 @@ def encode_status(
         payload["rejected"] = rejected[:32]
     if ui_state:
         payload["ui_state"] = ui_state[:24]
+    if cam_rot is not None:
+        payload["cam_rot"] = cam_rot
     return json.dumps(payload, separators=(",", ":")).encode("utf-8")

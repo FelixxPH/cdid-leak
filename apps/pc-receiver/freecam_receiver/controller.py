@@ -13,6 +13,7 @@ from typing import Any, Callable
 from .capture import capture_roblox_photo
 from .media_hub import MediaHub
 from .protocol import HEARTBEAT_TIMEOUT_SEC, generate_access_code
+from .rotation_tracker import CameraRotationTracker
 from .win32_input import InputDriver
 from .window_focus import FocusInfo
 
@@ -25,7 +26,8 @@ SPEED_GYRO_SCALE: dict[str, float] = {
 RMB_IDLE_RELEASE_SEC = 0.18
 CHORD_HOLD_SEC = 0.035
 REC_COOLDOWN_SEC = 1.5
-ROLL_DOUBLE_TAP_GUARD_SEC = 0.85
+ROLL_DOUBLE_TAP_GUARD_SEC = 0.55
+ROTATION_POLL_SEC = 0.16
 AUTO_UI_POLL_SEC = 0.85
 AUTO_UI_FIX_COOLDOWN_SEC = 1.6
 
@@ -50,6 +52,7 @@ class ControllerSnapshot:
     recording_busy: bool = False
     access_code: str = ""
     ui_state: str = "unknown"
+    cam_rot: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 0.0)
 
 
 class FreecamController:
@@ -66,6 +69,8 @@ class FreecamController:
         on_media_ready: Callable[[], None] | None = None,
         access_code: str | None = None,
         ui_state_detector: Callable[[], str] | None = None,
+        topmost_setter: Callable[[bool], bool] | None = None,
+        frame_capturer: Callable[[], tuple[int, int, bytes] | None] | None = None,
     ) -> None:
         self._driver = driver
         self._focus_checker = focus_checker
@@ -76,6 +81,11 @@ class FreecamController:
         self._on_media_ready = on_media_ready
         self._access_code = (access_code or "").strip().upper()
         self._ui_state_detector = ui_state_detector
+        self._topmost_setter = topmost_setter
+        self._frame_capturer = frame_capturer
+        self._topmost_applied = False
+        self._rot_tracker = CameraRotationTracker()
+        self._last_rot_poll_at = -10.0
         self._ui_state = "unknown"
         self._last_ui_poll_at = -10.0
         self._last_ui_fix_at = -10.0
@@ -127,8 +137,15 @@ class FreecamController:
             return False
         return hmac.compare_digest(candidate.encode("utf-8"), expected.encode("utf-8"))
 
+    def _set_topmost_locked(self, enabled: bool) -> None:
+        if self._topmost_setter is None or self._topmost_applied == enabled:
+            return
+        self._topmost_applied = enabled
+        self._topmost_setter(enabled)
+
     def force_disconnect(self, reason: str = "Sesi diputus dari PC") -> None:
         with self._lock:
+            self._set_topmost_locked(False)
             if self._connected or self._held_keys or self._rmb_held:
                 self._release_all_locked(reason)
                 self._record_event_locked(reason)
@@ -141,6 +158,7 @@ class FreecamController:
 
     def rotate_access_code(self) -> str:
         with self._lock:
+            self._set_topmost_locked(False)
             new_code = generate_access_code()
             self._access_code = new_code
             self._release_all_locked("Kode akses diperbarui")
@@ -283,6 +301,7 @@ class FreecamController:
 
     def _reconcile_keys_locked(self, desired: set[str]) -> None:
         now = self._clock()
+        self._rot_tracker.on_roll_keys(self._held_keys, now)
         for key in list(self._held_keys - desired):
             self._driver.key_up(key)
             self._held_keys.discard(key)
@@ -295,6 +314,7 @@ class FreecamController:
                     continue
             self._driver.key_down(key)
             self._held_keys.add(key)
+        self._rot_tracker.on_roll_keys(self._held_keys, now)
 
     def handle_hello(self, pkt: dict[str, Any], addr: tuple[str, int]) -> dict[str, Any]:
         info = self._focus_checker()
@@ -388,6 +408,7 @@ class FreecamController:
                         self._acc_dx -= ix
                         self._acc_dy -= iy
                         self._driver.mouse_move_relative(ix, iy)
+                        self._rot_tracker.on_mouse_delta(ix, iy)
             elif self._rmb_held:
                 self._driver.mouse_right_up()
                 self._rmb_held = False
@@ -422,6 +443,7 @@ class FreecamController:
 
             if action == "stop_cine":
                 self._release_all_locked("Cine dihentikan")
+                self._set_topmost_locked(False)
                 if self._cine_active and info is not None and info.is_roblox:
                     should_toggle = True
                     if self._ui_state_detector is not None:
@@ -438,6 +460,8 @@ class FreecamController:
                 return self._status_dict_locked()
 
             if action == "start_cine":
+                self._rot_tracker.reset()
+                self._set_topmost_locked(True)
                 if self._ui_state_detector is not None:
                     st_now = self._ui_state_detector()
                     self._ui_state = st_now
@@ -466,6 +490,8 @@ class FreecamController:
                     self._record_event_locked("Cine aktif (Shift+L)")
             elif action == "reset_cine":
                 self._release_all_locked("Reset Cine (Shift+L x2)")
+                self._rot_tracker.reset()
+                self._set_topmost_locked(True)
                 self._trigger_cine_chord_locked()
                 self._sleep(0.18)
                 self._trigger_cine_chord_locked()
@@ -477,6 +503,7 @@ class FreecamController:
                     self._run_pitch_calibration_locked()
                 finally:
                     self._calibrating = False
+                self._rot_tracker.reset()
                 self._last_message = "Kalibrasi 90° selesai"
                 self._record_event_locked("Kalibrasi 90° selesai")
             elif action == "toggle_freecam":
@@ -486,9 +513,11 @@ class FreecamController:
                 self._record_event_locked("Toggle Freecam (Shift+P)")
             elif action == "reset_roll_r":
                 self._tap_key_locked("R")
+                self._rot_tracker.reset(yaw=False, pitch=False, roll=True)
                 self._last_message = "Reset roll (R)"
             elif action == "reset_roll_x":
                 self._tap_key_locked("X")
+                self._rot_tracker.reset(yaw=False, pitch=False, roll=True)
                 self._last_message = "Reset roll (X)"
             elif action == "speed_step_up":
                 self._driver.mouse_wheel(1)
@@ -569,6 +598,7 @@ class FreecamController:
     def handle_bye(self, addr: tuple[str, int]) -> dict[str, Any]:
         with self._lock:
             if self._client_addr == addr or self._client_addr is None:
+                self._set_topmost_locked(False)
                 self._release_all_locked("HP terputus, semua tombol dilepas")
                 self._connected = False
                 self._client_id = ""
@@ -591,6 +621,17 @@ class FreecamController:
             self._last_ui_poll_at = now_pre
             polled_ui = self._ui_state_detector()
 
+        polled_frame: tuple[int, int, bytes] | None = None
+        if (
+            self._frame_capturer is not None
+            and info.is_roblox
+            and self._cine_active
+            and not self._calibrating
+            and (now_pre - self._last_rot_poll_at) >= ROTATION_POLL_SEC
+        ):
+            self._last_rot_poll_at = now_pre
+            polled_frame = self._frame_capturer()
+
         with self._lock:
             now = self._clock()
             changed = False
@@ -601,7 +642,16 @@ class FreecamController:
                 self._ui_state = polled_ui
                 changed = True
 
+            if polled_frame is not None:
+                fw, fh, frgb = polled_frame
+                prev_rot = self._rot_tracker.snapshot()
+                self._rot_tracker.on_roll_keys(self._held_keys, now)
+                new_rot = self._rot_tracker.analyze_rgb_frame(fw, fh, frgb, now)
+                if new_rot != prev_rot:
+                    changed = True
+
             if self._connected and (now - self._last_packet_at) > HEARTBEAT_TIMEOUT_SEC:
+                self._set_topmost_locked(False)
                 self._release_all_locked("Timeout > 1 detik, semua tombol dilepas")
                 self._record_event_locked("Timeout, semua tombol dilepas")
                 self._connected = False
@@ -611,6 +661,9 @@ class FreecamController:
                 self._session_auto_triggered = False
                 self._cached_snapshot = self._build_snapshot_locked()
                 return True
+
+            if self._cine_active and self._connected and info.is_roblox and not self._topmost_applied:
+                self._set_topmost_locked(True)
 
             if self._held_keys or self._rmb_held:
                 if not info.is_roblox:
@@ -657,10 +710,12 @@ class FreecamController:
             "keys": sorted(self._held_keys),
             "message": self._last_message,
             "ui_state": self._ui_state,
+            "cam_rot": self._rot_tracker.snapshot(),
         }
 
     def _build_snapshot_locked(self) -> ControllerSnapshot:
         client_ip = self._client_addr[0] if self._client_addr else ""
+        rot = self._rot_tracker.snapshot()
         return ControllerSnapshot(
             connected=self._connected,
             client_id=self._client_id,
@@ -680,6 +735,7 @@ class FreecamController:
             recording_busy=self._recording_busy,
             access_code=self._access_code,
             ui_state=self._ui_state,
+            cam_rot=(rot["yaw"], rot["pitch"], rot["roll"], rot["conf"]),
         )
 
     def snapshot(self) -> ControllerSnapshot:

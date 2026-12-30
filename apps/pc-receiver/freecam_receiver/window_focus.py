@@ -183,6 +183,36 @@ def focus_roblox_window() -> bool:
     return True
 
 
+def set_roblox_topmost(enabled: bool) -> bool:
+    """Keep the Roblox window above other windows while Cine mode is active (Windows)."""
+    if sys.platform != "win32":
+        return False
+    hwnd = find_roblox_hwnd()
+    if not hwnd:
+        return False
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    user32.SetWindowPos.argtypes = [
+        wintypes.HWND,
+        wintypes.HWND,
+        ctypes.c_int,
+        ctypes.c_int,
+        ctypes.c_int,
+        ctypes.c_int,
+        wintypes.UINT,
+    ]
+    user32.SetWindowPos.restype = wintypes.BOOL
+    HWND_TOPMOST = wintypes.HWND(-1)
+    HWND_NOTOPMOST = wintypes.HWND(-2)
+    SWP_NOMOVE = 0x0002
+    SWP_NOSIZE = 0x0001
+    SWP_NOACTIVATE = 0x0010
+    insert_after = HWND_TOPMOST if enabled else HWND_NOTOPMOST
+    return bool(user32.SetWindowPos(hwnd, insert_after, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE))
+
+
 class WindowFocusChecker:
     def __init__(self) -> None:
         self._is_windows = sys.platform == "win32"

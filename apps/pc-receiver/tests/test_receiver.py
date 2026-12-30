@@ -1243,6 +1243,107 @@ class V2StudioTests(unittest.TestCase):
         ctrl.handle_action({"action": "stop_cine"}, addr)
         self.assertEqual(driver.events, [("release_all",)])
 
+    def test_topmost_enabled_during_cine_and_restored_on_stop_and_disconnect(self) -> None:
+        driver = FakeDriver()
+        topmost_calls: list[bool] = []
+        ctrl = FreecamController(
+            driver=driver,
+            focus_checker=lambda: FocusInfo(True, "Roblox", "RobloxPlayerBeta.exe"),
+            auto_freecam_enabled=False,
+            sleep_fn=lambda _s: None,
+            topmost_setter=lambda enabled: (topmost_calls.append(enabled) or True),
+        )
+        addr = ("127.0.0.1", 5006)
+        with patch("freecam_receiver.window_focus.focus_roblox_window", return_value=True):
+            ctrl.handle_action({"action": "start_cine"}, addr)
+        self.assertEqual(topmost_calls, [True])
+
+        ctrl.handle_action({"action": "stop_cine"}, addr)
+        self.assertEqual(topmost_calls, [True, False])
+
+        with patch("freecam_receiver.window_focus.focus_roblox_window", return_value=True):
+            ctrl.handle_action({"action": "start_cine"}, addr)
+        self.assertEqual(topmost_calls, [True, False, True])
+
+        ctrl.handle_bye(addr)
+        self.assertEqual(topmost_calls, [True, False, True, False])
+
+    def test_roll_allows_instant_z_to_c_switch_while_blocking_same_key_double_tap(self) -> None:
+        driver = FakeDriver()
+        now = {"t": 10.0}
+        ctrl = FreecamController(
+            driver=driver,
+            focus_checker=lambda: FocusInfo(True, "Roblox", "RobloxPlayerBeta.exe"),
+            auto_freecam_enabled=False,
+            sleep_fn=lambda _s: None,
+            clock_fn=lambda: now["t"],
+        )
+        addr = ("127.0.0.1", 5006)
+        base_pkt = {
+            "ts": 1,
+            "gyro_dx": 0.0,
+            "gyro_dy": 0.0,
+            "gyro_on": False,
+            "speed": "normal",
+            "look_hold_rmb": True,
+            "zoom_delta": 0,
+        }
+        # Press Z -> immediately switch to C (allowed with 0ms delay).
+        ctrl.handle_input({**base_pkt, "seq": 1, "keys": frozenset({"Z"})}, addr)
+        self.assertEqual(driver.held_keys, {"Z"})
+        now["t"] += 0.05
+        ctrl.handle_input({**base_pkt, "seq": 2, "keys": frozenset({"C"})}, addr)
+        self.assertEqual(driver.held_keys, {"C"})
+        # Switch straight back to Z within 550ms -> Z is blocked (same-key double-tap guard).
+        now["t"] += 0.1
+        ctrl.handle_input({**base_pkt, "seq": 3, "keys": frozenset({"Z"})}, addr)
+        self.assertEqual(driver.held_keys, set())
+        # After 550ms from Z's release, Z is allowed again.
+        now["t"] += 0.5
+        ctrl.handle_input({**base_pkt, "seq": 4, "keys": frozenset({"Z"})}, addr)
+        self.assertEqual(driver.held_keys, {"Z"})
+
+    def test_camera_rotation_tracker_detects_roll_and_optical_flow(self) -> None:
+        import math
+        from freecam_receiver.rotation_tracker import CameraRotationTracker
+
+        tracker = CameraRotationTracker()
+        w, h = 96, 64
+
+        def _horizon_frame(tilt_deg: float, shift_x: float = 0.0, shift_y: float = 0.0) -> bytes:
+            # Tilted horizon + vertical stripe pattern so roll & 1D flow are both clear.
+            rad = math.radians(-tilt_deg)
+            ca, sa = math.cos(rad), math.sin(rad)
+            cx, cy = w / 2.0, h / 2.0
+            buf = bytearray(w * h * 3)
+            for y in range(h):
+                for x in range(w):
+                    u = (x - cx - shift_x) * ca + (y - cy - shift_y) * sa
+                    v = -(x - cx - shift_x) * sa + (y - cy - shift_y) * ca
+                    lum = 210 if v < 0 else 45
+                    if abs(u) < 4 or abs(u - 22) < 3 or abs(u + 22) < 3:
+                        lum = 128 if v < 0 else 180
+                    i = (y * w + x) * 3
+                    buf[i] = lum
+                    buf[i + 1] = lum
+                    buf[i + 2] = lum
+            return bytes(buf)
+
+        # 1. Visual roll detection on a +15 deg clockwise roll frame.
+        frame_tilted = _horizon_frame(15.0)
+        est_roll, conf = tracker.detect_roll_from_rgb(w, h, frame_tilted)
+        self.assertGreater(conf, 0.4)
+        self.assertAlmostEqual(est_roll, 15.0, delta=3.0)
+
+        # 2. 1D optical flow detects horizontal shift -> yaw change.
+        t2 = CameraRotationTracker()
+        f1 = _horizon_frame(0.0, shift_x=0.0, shift_y=0.0)
+        f2 = _horizon_frame(0.0, shift_x=-4.0, shift_y=0.0)
+        t2.analyze_rgb_frame(w, h, f1, 0.0)
+        rot = t2.analyze_rgb_frame(w, h, f2, 0.2)
+        self.assertGreater(rot["yaw"], 0.5)
+        self.assertGreaterEqual(rot["conf"], 0.35)
+
 
 if __name__ == "__main__":
     unittest.main()

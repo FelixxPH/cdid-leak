@@ -731,10 +731,10 @@ def classify_roblox_ui_rgb(width: int, height: int, rgb: bytes) -> str:
     return "freecam_off" if hud_score >= 3 else "freecam_on"
 
 
-def capture_roblox_ui_state(max_width: int = 320) -> str:
-    """Capture a small frame of Roblox on Windows and return its classified UI state."""
+def capture_roblox_rgb(max_width: int = 128) -> tuple[int, int, bytes] | None:
+    """Capture a small downscaled RGB frame of the Roblox window on Windows."""
     if sys.platform != "win32":
-        return "unknown"
+        return None
     import ctypes
     from ctypes import wintypes
 
@@ -745,15 +745,15 @@ def capture_roblox_ui_state(max_width: int = 320) -> str:
 
     hwnd = find_roblox_hwnd()
     if not hwnd:
-        return "unknown"
+        return None
 
     rect = wintypes.RECT()
     if not user32.GetWindowRect(hwnd, ctypes.byref(rect)):
-        return "unknown"
+        return None
     src_w = rect.right - rect.left
     src_h = rect.bottom - rect.top
     if src_w < 64 or src_h < 48:
-        return "unknown"
+        return None
 
     scale = min(1.0, max_width / float(src_w))
     dst_w = max(64, int(round(src_w * scale)))
@@ -761,7 +761,7 @@ def capture_roblox_ui_state(max_width: int = 320) -> str:
 
     screen_dc = user32.GetDC(0)
     if not screen_dc:
-        return "unknown"
+        return None
     mem_dc = gdi32.CreateCompatibleDC(screen_dc)
     bmp = gdi32.CreateCompatibleBitmap(screen_dc, dst_w, dst_h)
     if not mem_dc or not bmp:
@@ -770,14 +770,14 @@ def capture_roblox_ui_state(max_width: int = 320) -> str:
         if mem_dc:
             gdi32.DeleteDC(mem_dc)
         user32.ReleaseDC(0, screen_dc)
-        return "unknown"
+        return None
 
     old_bmp = gdi32.SelectObject(mem_dc, bmp)
     try:
         gdi32.SetStretchBltMode(mem_dc, 3)  # COLORONCOLOR
         SRCCOPY = 0x00CC0020
         if not gdi32.StretchBlt(mem_dc, 0, 0, dst_w, dst_h, screen_dc, rect.left, rect.top, src_w, src_h, SRCCOPY):
-            return "unknown"
+            return None
 
         class _BITMAPINFOHEADER(ctypes.Structure):
             _fields_ = [
@@ -810,17 +810,26 @@ def capture_roblox_ui_state(max_width: int = 320) -> str:
 
         buf = ctypes.create_string_buffer(dst_w * dst_h * 4)
         if gdi32.GetDIBits(mem_dc, bmp, 0, dst_h, buf, ctypes.byref(bmi), 0) != dst_h:
-            return "unknown"
+            return None
 
         bgra = memoryview(buf.raw)
         rgb = bytearray(dst_w * dst_h * 3)
         rgb[0::3] = bgra[2::4]
         rgb[1::3] = bgra[1::4]
         rgb[2::3] = bgra[0::4]
-        return classify_roblox_ui_rgb(dst_w, dst_h, bytes(rgb))
+        return (dst_w, dst_h, bytes(rgb))
     finally:
         if old_bmp:
             gdi32.SelectObject(mem_dc, old_bmp)
         gdi32.DeleteObject(bmp)
         gdi32.DeleteDC(mem_dc)
         user32.ReleaseDC(0, screen_dc)
+
+
+def capture_roblox_ui_state(max_width: int = 320) -> str:
+    """Capture a small frame of Roblox on Windows and return its classified UI state."""
+    frame = capture_roblox_rgb(max_width)
+    if frame is None:
+        return "unknown"
+    dst_w, dst_h, rgb = frame
+    return classify_roblox_ui_rgb(dst_w, dst_h, rgb)
