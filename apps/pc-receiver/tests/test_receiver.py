@@ -1519,6 +1519,54 @@ class V2StudioTests(unittest.TestCase):
         self.assertEqual(len(l_downs), 2)
         self.assertFalse(ctrl.snapshot().cine_active)
 
+    def test_visual_target_tracker_survives_lighting_shift_and_occlusion(self) -> None:
+        from freecam_receiver.target_tracker import VisualTargetTracker
+
+        w, h = 96, 64
+
+        def _make_scene(cx: int, cy: int, delta_luma: int = 0) -> bytes:
+            def _c(v: int) -> int:
+                return max(0, min(255, v + delta_luma))
+
+            bg = (_c(55), _c(58), _c(64))
+            buf = bytearray(bg * (w * h))
+            for y in range(max(0, cy - 6), min(h, cy + 7)):
+                for x in range(max(0, cx - 8), min(w, cx + 9)):
+                    i = (y * w + x) * 3
+                    buf[i] = _c(215)
+                    buf[i + 1] = _c(165)
+                    buf[i + 2] = _c(65)
+            return bytes(buf)
+
+        tracker = VisualTargetTracker()
+        f0 = _make_scene(w // 2, h // 2, delta_luma=0)
+        self.assertTrue(tracker.lock_on_rgb(w, h, f0, 0.5, 0.5))
+
+        # 1. Shadow (-45 brightness) and bright light (+35 brightness) stay locked and track accurately.
+        f_dark = _make_scene(w // 2 + 8, h // 2, delta_luma=-45)
+        err_x, _err_y, conf_d, active_d = tracker.update_rgb(w, h, f_dark)
+        self.assertTrue(active_d)
+        self.assertGreater(conf_d, 0.55)
+        self.assertGreater(err_x, 0.03)
+
+        f_bright = _make_scene(w // 2 + 12, h // 2, delta_luma=35)
+        _err_x2, _err_y2, conf_b, active_b = tracker.update_rgb(w, h, f_bright)
+        self.assertTrue(active_b)
+        self.assertGreater(conf_b, 0.55)
+
+        # 2. Survives 10 frames of full occlusion without unlocking, then re-acquires shifted subject.
+        occluded = bytes([18, 18, 20] * (w * h))
+        for _ in range(10):
+            _ex, _ey, _c, active_o = tracker.update_rgb(w, h, occluded)
+            self.assertTrue(active_o)
+            self.assertTrue(tracker.locked)
+
+        f_reappear = _make_scene(w // 2 + 26, h // 2 + 2, delta_luma=0)
+        err_xr, _err_yr, conf_r, active_r = tracker.update_rgb(w, h, f_reappear)
+        self.assertTrue(active_r)
+        self.assertGreater(conf_r, 0.5)
+        self.assertGreater(err_xr, 0.10)
+
 
 if __name__ == "__main__":
     unittest.main()

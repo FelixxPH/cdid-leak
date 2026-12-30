@@ -29,7 +29,7 @@ CHORD_HOLD_SEC = 0.035
 REC_COOLDOWN_SEC = 1.5
 ROLL_DOUBLE_TAP_GUARD_SEC = 0.55
 ROTATION_POLL_SEC = 0.12
-TARGET_POLL_SEC = 0.065
+TARGET_POLL_SEC = 0.05
 AUTO_UI_POLL_SEC = 0.85
 AUTO_UI_FIX_COOLDOWN_SEC = 1.6
 
@@ -715,14 +715,14 @@ class FreecamController:
                 elif self._target_tracker.locked and info.is_roblox and self._cine_active and not self._calibrating:
                     prev_tgt = self._target_tracker.snapshot()
                     err_x, err_y, conf, active_lock = self._target_tracker.update_rgb(fw, fh, frgb)
-                    if active_lock and conf >= 0.30 and (abs(err_x) > 0.018 or abs(err_y) > 0.018):
+                    if active_lock and conf >= 0.24 and (abs(err_x) > 0.014 or abs(err_y) > 0.014):
                         if self._look_hold_rmb and not self._rmb_held:
                             if self._cursor_centerer is not None:
                                 self._cursor_centerer()
                             self._driver.mouse_right_down()
                             self._rmb_held = True
-                        ix = int(max(-14.0, min(14.0, err_x * 110.0)))
-                        iy = int(max(-12.0, min(12.0, err_y * 95.0)))
+                        ix = int(max(-22.0, min(22.0, err_x * 145.0)))
+                        iy = int(max(-18.0, min(18.0, err_y * 120.0)))
                         if ix != 0 or iy != 0:
                             self._driver.mouse_move_relative(ix, iy)
                             self._rot_tracker.on_mouse_delta(ix, iy)

@@ -238,6 +238,9 @@
   let activeRollKey = null;
   let lastRollReleaseByKey = { Z: 0, C: 0 };
   let rollFlatSince = 0;
+  let rollArmedAt = 0;
+  let activeRollSince = 0;
+  let lastRollDir = null;
   let wasTilted = false;
   let wasLevelSnapped = true;
   let inGameRot = { yaw: 0, pitch: 0, roll: 0, conf: 0 };
@@ -577,8 +580,8 @@
       if (Number.isFinite(nextPitch)) inGameRot.pitch = nextPitch;
       if (Number.isFinite(nextRoll)) inGameRot.roll = nextRoll;
       if (Number.isFinite(nextConf)) inGameRot.conf = nextConf;
-      if (inGameRot.conf >= 0.35) {
-        virtualRollDeg += 0.45 * (inGameRot.roll - virtualRollDeg);
+      if (activeRollKey === null && inGameRot.conf >= 0.55) {
+        virtualRollDeg += 0.25 * (inGameRot.roll - virtualRollDeg);
       }
       if (rotBadge) {
         if (cineStarted) {
@@ -630,10 +633,13 @@
     neutralGravityPitchDeg = null;
     phoneEstYawDeg = 0;
     phoneEstPitchDeg = 0;
-    neutralRollDeg = latestRollDeg;
+    neutralRollDeg = null;
     targetRollDeg = 0;
     virtualRollDeg = 0;
     activeRollKey = null;
+    activeRollSince = 0;
+    lastRollDir = null;
+    rollArmedAt = performance.now() + 650;
     lastRollReleaseByKey = { Z: 0, C: 0 };
     rollFlatSince = 0;
     wasTilted = false;
@@ -967,15 +973,45 @@
     if (neutralGravityPitchDeg === null) neutralGravityPitchDeg = gravPitchDeg;
     phoneEstPitchDeg = Math.max(-85, Math.min(85, gravPitchDeg - neutralGravityPitchDeg));
 
+    // Never run roll logic during calibration stages 2 & 3 (±90° tilts).
+    if (calStage !== 0) {
+      if (activeRollKey !== null) {
+        lastRollReleaseByKey[activeRollKey] = nowMs;
+        activeRollKey = null;
+      }
+      targetRollDeg = 0;
+      virtualRollDeg = 0;
+      neutralRollDeg = null;
+      wasTilted = false;
+      activeRollSince = 0;
+      lastRollDir = null;
+      return;
+    }
+
     // 60Hz gravity-driven roll (true dt integration, instant Z<->C, 550ms same-key guard).
-    if (Math.abs(gravPitchDeg) < 76) {
+    if (Math.abs(gravPitchDeg) < 70) {
       latestRollDeg = Math.atan2(-ux, uy) * (180 / Math.PI);
     }
-    if (neutralRollDeg === null) neutralRollDeg = latestRollDeg;
+
+    // Startup/post-cal grace period: anchor neutral angle cleanly from live gravity.
+    if (nowMs < rollArmedAt || neutralRollDeg === null) {
+      if (activeRollKey !== null) {
+        lastRollReleaseByKey[activeRollKey] = nowMs;
+        activeRollKey = null;
+      }
+      neutralRollDeg = latestRollDeg;
+      targetRollDeg = 0;
+      virtualRollDeg = 0;
+      activeRollSince = 0;
+      lastRollDir = null;
+      return;
+    }
+
     let relRoll = latestRollDeg - neutralRollDeg;
     while (relRoll > 180) relRoll -= 360;
     while (relRoll < -180) relRoll += 360;
     targetRollDeg += Math.min(0.6, dt * 14) * (relRoll - targetRollDeg);
+    targetRollDeg = Math.max(-55, Math.min(55, targetRollDeg));
 
     if (Math.abs(targetRollDeg) <= 1.5) {
       if (!wasLevelSnapped) {
@@ -991,6 +1027,8 @@
         lastRollReleaseByKey[activeRollKey] = nowMs;
         activeRollKey = null;
       }
+      activeRollSince = 0;
+      lastRollDir = null;
       return;
     }
 
@@ -999,6 +1037,8 @@
         lastRollReleaseByKey[activeRollKey] = nowMs;
         activeRollKey = null;
       }
+      activeRollSince = 0;
+      lastRollDir = null;
       if (wasTilted) {
         if (!rollFlatSince) rollFlatSince = nowMs;
         if (nowMs - rollFlatSince >= 200) {
@@ -1017,6 +1057,8 @@
         lastRollReleaseByKey[activeRollKey] = nowMs;
         activeRollKey = null;
       }
+      activeRollSince = 0;
+      lastRollDir = null;
       return;
     }
 
@@ -1029,6 +1071,8 @@
         lastRollReleaseByKey[activeRollKey] = nowMs;
         activeRollKey = null;
       }
+      activeRollSince = 0;
+      lastRollDir = null;
       return;
     }
 
@@ -1038,8 +1082,23 @@
     }
     if (activeRollKey !== null && activeRollKey !== desiredDir) {
       lastRollReleaseByKey[activeRollKey] = nowMs;
+      activeRollSince = nowMs;
+    } else if (activeRollKey === null || lastRollDir !== desiredDir) {
+      activeRollSince = nowMs;
     }
+
+    // Hard anti-loop safety cap: never hold the same roll key continuously beyond 2200ms.
+    if (activeRollSince > 0 && (nowMs - activeRollSince) >= 2200) {
+      lastRollReleaseByKey[desiredDir] = nowMs;
+      activeRollKey = null;
+      activeRollSince = 0;
+      lastRollDir = null;
+      virtualRollDeg = targetRollDeg;
+      return;
+    }
+
     activeRollKey = desiredDir;
+    lastRollDir = desiredDir;
     virtualRollDeg += 45.0 * dt * (desiredDir === 'C' ? 1 : -1);
   }
 
@@ -1148,7 +1207,7 @@
     }
 
     if (!cineStarted || calStage === 1 || document.hidden) return;
-    if (neutralRollDeg === null) neutralRollDeg = latestRollDeg;
+    if (!gotGenericMotion && neutralRollDeg === null) neutralRollDeg = latestRollDeg;
     if (neutralYawDeg === null) neutralYawDeg = latestYawDeg;
     if (neutralPitchDeg === null) neutralPitchDeg = latestPitchDeg;
   }, { passive: true });
@@ -1330,11 +1389,14 @@
   cleanRestoreBtn.addEventListener('click', () => setCleanHud(false));
 
   const triggerLevelReset = () => {
-    neutralRollDeg = latestRollDeg;
+    neutralRollDeg = null;
     targetRollDeg = 0;
     virtualRollDeg = 0;
     activeRollKey = null;
+    activeRollSince = 0;
+    lastRollDir = null;
     wasTilted = false;
+    rollArmedAt = performance.now() + 450;
     haptic(10);
     sendAction('reset_roll_r');
   };
@@ -1539,6 +1601,14 @@
         localStorage.setItem('cdid_px_per_rad', String(Math.round(basePxPerRad)));
       }
       calStage = 0;
+      neutralRollDeg = null;
+      targetRollDeg = 0;
+      virtualRollDeg = 0;
+      activeRollKey = null;
+      activeRollSince = 0;
+      lastRollDir = null;
+      wasTilted = false;
+      rollArmedAt = performance.now() + 450;
       renderCalUi();
     }
   });
@@ -1547,6 +1617,14 @@
     clearCalTimers();
     measurePitch = false;
     calStage = 0;
+    neutralRollDeg = null;
+    targetRollDeg = 0;
+    virtualRollDeg = 0;
+    activeRollKey = null;
+    activeRollSince = 0;
+    lastRollDir = null;
+    wasTilted = false;
+    rollArmedAt = performance.now() + 450;
     renderCalUi();
   });
 
@@ -2183,23 +2261,26 @@
       if (targetState.locked) drawPill('FOKUS AKTIF', '#10B981', 'rgba(16, 185, 129, 0.85)');
       if (cruiseActive) drawPill('JALAN OTOMATIS', '#10B981', 'rgba(16, 185, 129, 0.8)');
 
-      // ActiveTrack-style green corner-bracket box around locked subject
+      // ActiveTrack-style corner-bracket box around locked subject (amber while recovering)
       if (targetState.locked) {
         const tx = fx + targetState.x * fw;
         const ty = fy + targetState.y * fh;
         const boxS = 54;
         const hs = boxS / 2;
         const bk = 11;
+        const recovering = targetState.conf < 0.24;
+        const boxColor = recovering ? '#F59E0B' : '#10B981';
+        const lineColor = recovering ? 'rgba(245, 158, 11, 0.35)' : 'rgba(16, 185, 129, 0.35)';
         ctx.save();
         ctx.setLineDash([4, 4]);
-        ctx.strokeStyle = 'rgba(16, 185, 129, 0.35)';
+        ctx.strokeStyle = lineColor;
         ctx.lineWidth = 1;
         ctx.beginPath();
         ctx.moveTo(fx + fw / 2, fy + fh / 2);
         ctx.lineTo(tx, ty);
         ctx.stroke();
         ctx.setLineDash([]);
-        ctx.strokeStyle = '#10B981';
+        ctx.strokeStyle = boxColor;
         ctx.lineWidth = 2;
         ctx.beginPath();
         ctx.moveTo(tx - hs, ty - hs + bk); ctx.lineTo(tx - hs, ty - hs); ctx.lineTo(tx - hs + bk, ty - hs);
@@ -2209,8 +2290,8 @@
         ctx.stroke();
         ctx.font = '700 9px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
         ctx.textAlign = 'center';
-        ctx.fillStyle = '#10B981';
-        ctx.fillText('LOCK', tx, ty - hs - 6);
+        ctx.fillStyle = boxColor;
+        ctx.fillText(recovering ? 'MENCARI' : 'LOCK', tx, ty - hs - 6);
         ctx.restore();
       }
 
