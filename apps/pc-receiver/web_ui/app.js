@@ -21,6 +21,10 @@
   const speedSlider = document.getElementById('speedSlider');
   const joySensSlider = document.getElementById('joySensSlider');
   const joySensReadout = document.getElementById('joySensReadout');
+  const altSpeedSlider = document.getElementById('altSpeedSlider');
+  const altSpeedReadout = document.getElementById('altSpeedReadout');
+  const altSensSlider = document.getElementById('altSensSlider');
+  const altSensReadout = document.getElementById('altSensReadout');
   const gyroSensSlider = document.getElementById('gyroSensSlider');
   const gyroSensReadout = document.getElementById('gyroSensReadout');
   const gyroSmoothSlider = document.getElementById('gyroSmoothSlider');
@@ -79,6 +83,10 @@
   if (!Number.isFinite(joySpeed) || joySpeed < 0.2 || joySpeed > 2.0) joySpeed = 1.0;
   let joySens = Number(localStorage.getItem('cdid_joy_sens') || '75');
   if (!Number.isFinite(joySens) || joySens < 30 || joySens > 100) joySens = 75;
+  let altSpeed = Number(localStorage.getItem('cdid_alt_speed') || '1.0');
+  if (!Number.isFinite(altSpeed) || altSpeed < 0.2 || altSpeed > 2.0) altSpeed = 1.0;
+  let altSens = Number(localStorage.getItem('cdid_alt_sens') || '75');
+  if (!Number.isFinite(altSens) || altSens < 20 || altSens > 100) altSens = 75;
   let gyroSens = Number(localStorage.getItem('cdid_gyro_sens') || '1.0');
   if (!Number.isFinite(gyroSens) || gyroSens < 0.4 || gyroSens > 2.5) gyroSens = 1.0;
   let gyroSmooth = Number(localStorage.getItem('cdid_gyro_smooth') || '0.30');
@@ -438,6 +446,10 @@
     speedReadout.textContent = `${joySpeed.toFixed(1)}x`;
     joySensSlider.value = String(joySens);
     joySensReadout.textContent = `${joySens}%`;
+    altSpeedSlider.value = String(altSpeed);
+    altSpeedReadout.textContent = `${altSpeed.toFixed(1)}x`;
+    altSensSlider.value = String(altSens);
+    altSensReadout.textContent = `${altSens}%`;
     gyroSensSlider.value = String(gyroSens);
     gyroSensReadout.textContent = `${gyroSens.toFixed(1)}x`;
     gyroSmoothSlider.value = String(gyroSmooth);
@@ -508,6 +520,18 @@
     joySens = Number(joySensSlider.value);
     localStorage.setItem('cdid_joy_sens', String(joySens));
     joySensReadout.textContent = `${joySens}%`;
+  });
+
+  altSpeedSlider.addEventListener('input', () => {
+    altSpeed = Number(altSpeedSlider.value);
+    localStorage.setItem('cdid_alt_speed', String(altSpeed));
+    altSpeedReadout.textContent = `${altSpeed.toFixed(1)}x`;
+  });
+
+  altSensSlider.addEventListener('input', () => {
+    altSens = Number(altSensSlider.value);
+    localStorage.setItem('cdid_alt_sens', String(altSens));
+    altSensReadout.textContent = `${altSens}%`;
   });
 
   gyroSensSlider.addEventListener('input', () => {
@@ -799,12 +823,22 @@
     accDx = 0;
     accDy = 0;
     seq += 1;
-    // Map continuous joystick speed slider to LSHIFT slow/normal/fast + smooth duty cycle below 0.9x.
-    const speedMode = joySpeed < 0.7 ? 'slow' : (joySpeed > 1.35 ? 'fast' : 'normal');
-    const allowJoy = joySpeed >= 0.95 || ((performance.now() % 120) < Math.max(24, (joySpeed / 0.95) * 120));
-    const activeJoy = allowJoy ? [...joyKeys, ...altKeys] : [...altKeys];
+    // Map continuous joystick and altitude sliders to LSHIFT slow/normal/fast + smooth duty cycles.
+    const nowLoop = performance.now();
+    const effectiveAlt = altSpeed * (altSens / 100);
+    const hasAlt = altKeys.size > 0;
+    const hasJoy = joyKeys.size > 0;
+    const useSlow = (hasJoy && joySpeed < 0.7) || (hasAlt && effectiveAlt < 0.7);
+    const useFast = (hasJoy && joySpeed > 1.35) || (hasAlt && effectiveAlt > 1.35);
+    const speedMode = useSlow ? 'slow' : (useFast ? 'fast' : 'normal');
+    const allowJoy = joySpeed >= 0.95 || ((nowLoop % 120) < Math.max(24, (joySpeed / 0.95) * 120));
+    const allowAlt = effectiveAlt >= 0.95 || ((nowLoop % 120) < Math.max(18, (effectiveAlt / 0.95) * 120));
+    const activeMove = [
+      ...(allowJoy ? joyKeys : []),
+      ...(allowAlt ? altKeys : []),
+    ];
     const keys = cineStarted && calStage !== 1 && !document.hidden
-      ? Array.from(new Set(activeRollKey ? [...activeJoy, activeRollKey] : activeJoy))
+      ? Array.from(new Set(activeRollKey ? [...activeMove, activeRollKey] : activeMove))
       : [];
     sendJson({
       v: 1,
