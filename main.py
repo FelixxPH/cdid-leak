@@ -49,9 +49,9 @@ RESERVED_WIN = {
     *(f"lpt{i}" for i in range(1, 10)),
 }
 
-NEW_DAYS = 3
+NEW_DAYS = 7
 NEW_TTL_SEC = NEW_DAYS * 86400
-UPDATED_DAYS = 3
+UPDATED_DAYS = 7
 UPDATED_TTL_SEC = UPDATED_DAYS * 86400
 WIB = timezone(timedelta(hours=7))
 

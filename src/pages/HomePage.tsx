@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight, Search, SlidersHorizontal, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Info, Search, SlidersHorizontal, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { CarCard } from '../components/CarCard';
@@ -324,6 +324,26 @@ export function HomePage() {
     setMountedCount(INIT_BATCH);
   }, []);
 
+  const openPreset = useCallback((patch: Partial<FilterState>) => {
+    setSearchDraft('');
+    setFilters({ ...DEFAULT_FILTERS, ...patch });
+    setMode('all');
+    setCurPage(1);
+    setMountedCount(INIT_BATCH);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+
+  const { recentNewCount, recentUpdatedCount } = useMemo(() => {
+    if (!catalog) return { recentNewCount: 0, recentUpdatedCount: 0 };
+    let newCount = 0;
+    let updatedCount = 0;
+    for (const car of catalog.cars) {
+      if (isNewCar(car.added)) newCount++;
+      if (isUpdatedCar(car.updated)) updatedCount++;
+    }
+    return { recentNewCount: newCount, recentUpdatedCount: updatedCount };
+  }, [catalog]);
+
   const filteredCars = useMemo(() => {
     if (!catalog) return [];
     const q = filters.q.trim().toLowerCase();
@@ -407,15 +427,6 @@ export function HomePage() {
     const updatedCars = byCost.filter((c) => isUpdatedCar(c.updated)).sort((a, b) => b.updated - a.updated || (b.cost ?? 0) - (a.cost ?? 0));
     const unobCars = byCost.filter((c) => c.unob);
 
-    const openPreset = (patch: Partial<FilterState>) => {
-      setSearchDraft('');
-      setFilters({ ...DEFAULT_FILTERS, ...patch });
-      setMode('all');
-      setCurPage(1);
-      setMountedCount(INIT_BATCH);
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-    };
-
     const sections: RailSection[] = [];
     if (newCars.length > 0) {
       sections.push({
@@ -482,7 +493,7 @@ export function HomePage() {
       });
 
     return sections;
-  }, [catalog]);
+  }, [catalog, openPreset]);
 
   const activeChips = useMemo(() => {
     const chips: { key: string; label: string; clear: () => void }[] = [];
@@ -531,8 +542,8 @@ export function HomePage() {
           : filters.status === '1'
             ? 'Unobtainable'
             : filters.status === '2'
-              ? 'Baru (3 hari)'
-              : 'Diperbarui (3 hari)';
+              ? 'Baru (7 hari)'
+              : 'Diperbarui (7 hari)';
       chips.push({
         key: 'status',
         label,
@@ -562,8 +573,8 @@ export function HomePage() {
           {catalog ? (
             <>
               <strong>{formatNumber(catalog.meta.total)}</strong> mobil
-              {(catalog.meta.newCount ?? 0) > 0 ? ` · ${formatNumber(catalog.meta.newCount)} baru` : ''}
-              {(catalog.meta.updatedCount ?? 0) > 0 ? ` · ${formatNumber(catalog.meta.updatedCount)} diperbarui` : ''}
+              {recentNewCount > 0 ? ` · ${formatNumber(recentNewCount)} baru` : ''}
+              {recentUpdatedCount > 0 ? ` · ${formatNumber(recentUpdatedCount)} diperbarui` : ''}
               {' · update '}
               <time dateTime={new Date(catalog.meta.updatedMs).toISOString()}>
                 {formatWibDateTime(catalog.meta.updatedMs, true)}
@@ -575,6 +586,44 @@ export function HomePage() {
           )}
         </p>
       </section>
+
+      {catalog && (recentNewCount > 0 || recentUpdatedCount > 0) && (
+        <section className="update-notice" aria-label="Informasi pembaruan CDID">
+          <div className="update-notice-body">
+            <Info className="update-notice-ico" strokeWidth={1.75} aria-hidden="true" />
+            <div className="update-notice-text">
+              <strong className="update-notice-title">Terdeteksi pembaruan data mobil CDID</strong>
+              <p className="update-notice-desc">
+                {recentNewCount > 0 && recentUpdatedCount > 0
+                  ? `Terdapat ${formatNumber(recentNewCount)} mobil baru masuk dan ${formatNumber(recentUpdatedCount)} mobil diperbarui dalam 7 hari terakhir — menandakan CDID kemungkinan akan merilis update dalam waktu dekat atau baru saja merilis update akhir-akhir ini.`
+                  : recentNewCount > 0
+                    ? `Terdapat ${formatNumber(recentNewCount)} mobil baru masuk dalam 7 hari terakhir — menandakan CDID kemungkinan akan merilis update dalam waktu dekat atau baru saja merilis update akhir-akhir ini.`
+                    : `Terdapat ${formatNumber(recentUpdatedCount)} mobil diperbarui dalam 7 hari terakhir — menandakan CDID kemungkinan akan merilis update dalam waktu dekat atau baru saja merilis update akhir-akhir ini.`}
+              </p>
+            </div>
+          </div>
+          <div className="update-notice-actions">
+            {recentNewCount > 0 && (
+              <button
+                className="btn btn-quiet btn-sm"
+                type="button"
+                onClick={() => openPreset({ status: '2', sort: 'added:-1' })}
+              >
+                Lihat baru ({formatNumber(recentNewCount)})
+              </button>
+            )}
+            {recentUpdatedCount > 0 && (
+              <button
+                className="btn btn-quiet btn-sm"
+                type="button"
+                onClick={() => openPreset({ status: '3', sort: 'updated:-1' })}
+              >
+                Lihat diperbarui ({formatNumber(recentUpdatedCount)})
+              </button>
+            )}
+          </div>
+        </section>
+      )}
 
       <div className="bar">
         <div className="search-wrap">

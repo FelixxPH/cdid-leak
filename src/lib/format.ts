@@ -1,5 +1,5 @@
-const NEW_TTL_MS = 3 * 86400 * 1000;
-const UPDATED_TTL_MS = 3 * 86400 * 1000;
+const NEW_TTL_MS = 7 * 86400 * 1000;
+const UPDATED_TTL_MS = 7 * 86400 * 1000;
 const nf = new Intl.NumberFormat('id-ID');
 const RE_ASSET_ID = /(\d{5,})/;
 

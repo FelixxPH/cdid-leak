@@ -6,6 +6,7 @@ import {
   Gift,
   GitCompare,
   Image as ImageIcon,
+  Info,
   Share2,
   Wrench,
 } from 'lucide-react';
@@ -372,6 +373,19 @@ export function CarDetailPage() {
           </div>
         </div>
       </section>
+
+      {(isNew || isUpdated) && (
+        <div className="update-notice is-compact" role="note">
+          <Info className="update-notice-ico" strokeWidth={1.75} aria-hidden="true" />
+          <p className="update-notice-desc">
+            {isNew && isUpdated
+              ? 'Mobil ini baru masuk dan diperbarui dalam 7 hari terakhir — menandakan CDID kemungkinan akan merilis update dalam waktu dekat atau baru saja merilis update akhir-akhir ini.'
+              : isNew
+                ? 'Mobil ini baru masuk dalam 7 hari terakhir — menandakan CDID kemungkinan akan merilis update dalam waktu dekat atau baru saja merilis update akhir-akhir ini.'
+                : 'Data mobil ini baru diperbarui dalam 7 hari terakhir — menandakan CDID kemungkinan akan merilis update dalam waktu dekat atau baru saja merilis update akhir-akhir ini.'}
+          </p>
+        </div>
+      )}
 
       <section className={mediaItems.length > 0 ? 'car-layout' : 'car-layout no-media'}>
         <div className="car-left-col">
