@@ -34,6 +34,7 @@ def is_roblox_window(title: str, process_name: str) -> bool:
 class WindowFocusChecker:
     def __init__(self) -> None:
         self._is_windows = sys.platform == "win32"
+        self._own_pid = os.getpid()
         self._user32 = None
         self._kernel32 = None
         if self._is_windows:
@@ -87,15 +88,12 @@ class WindowFocusChecker:
         if not hwnd:
             return FocusInfo(is_roblox=False, title="", process_name="")
 
-        length = self._user32.GetWindowTextLengthW(hwnd)
-        title = ""
-        if length > 0:
-            buf = ctypes.create_unicode_buffer(length + 1)
-            self._user32.GetWindowTextW(hwnd, buf, length + 1)
-            title = buf.value
-
+        # Check PID first: calling GetWindowTextW on our own Tk window deadlocks if UI waits on locks.
         pid = wintypes.DWORD(0)
         self._user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        if pid.value == self._own_pid:
+            return FocusInfo(is_roblox=False, title="CDID Freecam", process_name="cdid-freecam-pc.exe")
+
         process_name = ""
         if pid.value:
             handle = self._kernel32.OpenProcess(
@@ -116,6 +114,15 @@ class WindowFocusChecker:
                         process_name = os.path.basename(path_buf.value)
                 finally:
                     self._kernel32.CloseHandle(handle)
+
+        proc_lower = process_name.strip().lower()
+        title = ""
+        if proc_lower in UWP_HOST_NAMES or not proc_lower:
+            length = self._user32.GetWindowTextLengthW(hwnd)
+            if length > 0:
+                buf = ctypes.create_unicode_buffer(length + 1)
+                self._user32.GetWindowTextW(hwnd, buf, length + 1)
+                title = buf.value
 
         return FocusInfo(
             is_roblox=is_roblox_window(title, process_name),

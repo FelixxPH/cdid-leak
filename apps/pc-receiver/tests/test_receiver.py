@@ -399,6 +399,36 @@ class CaptureTests(unittest.TestCase):
         self.assertEqual(captured, ["21:9"])
         self.assertEqual(len(driver.events), 2)
 
+    def test_snapshot_is_lock_free_and_focus_outside_lock(self) -> None:
+        driver = FakeDriver()
+        lock_held_in_focus = []
+
+        ctrl = FreecamController(
+            driver=driver,
+            focus_checker=lambda: (
+                lock_held_in_focus.append(ctrl._lock._is_owned()),
+                FocusInfo(True, "Roblox", "RobloxPlayerBeta.exe"),
+            )[1],
+            auto_freecam_enabled=False,
+            sleep_fn=lambda _s: None,
+        )
+        ctrl.handle_input(
+            {
+                "seq": 1,
+                "ts": 1,
+                "keys": frozenset({"W"}),
+                "gyro_dx": 0.0,
+                "gyro_dy": 0.0,
+                "gyro_on": False,
+                "speed": "normal",
+                "look_hold_rmb": True,
+                "zoom_delta": 0,
+            },
+            ("127.0.0.1", 5006),
+        )
+        self.assertEqual(lock_held_in_focus, [False])
+        self.assertTrue(ctrl.snapshot().connected)
+
 
 class MediaHubTests(unittest.TestCase):
     def test_serves_registered_photo_and_rejects_traversal(self) -> None:

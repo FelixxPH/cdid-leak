@@ -81,6 +81,7 @@ class FreecamController:
 
         self._last_focus = FocusInfo(is_roblox=False, title="", process_name="")
         self._last_message = "Menunggu koneksi dari HP"
+        self._cached_snapshot = self._build_snapshot_locked()
 
     def set_on_media_ready(self, callback: Callable[[], None] | None) -> None:
         with self._lock:
@@ -109,6 +110,7 @@ class FreecamController:
     def release_all(self, reason: str = "Semua tombol dilepas") -> None:
         with self._lock:
             self._release_all_locked(reason)
+            self._cached_snapshot = self._build_snapshot_locked()
 
     def _trigger_freecam_chord_locked(self) -> None:
         self._driver.key_down("LSHIFT")
@@ -122,8 +124,7 @@ class FreecamController:
         self._sleep(CHORD_HOLD_SEC)
         self._driver.key_up(key)
 
-    def _update_focus_locked(self) -> bool:
-        info = self._focus_checker()
+    def _apply_focus_locked(self, info: FocusInfo) -> bool:
         self._last_focus = info
         if not info.is_roblox:
             if self._held_keys or self._rmb_held:
@@ -131,6 +132,9 @@ class FreecamController:
             else:
                 self._last_message = "Roblox tidak fokus"
         return info.is_roblox
+
+    def _update_focus_locked(self) -> bool:
+        return self._apply_focus_locked(self._focus_checker())
 
     def _reconcile_keys_locked(self, desired: set[str]) -> None:
         for key in list(self._held_keys - desired):
@@ -141,6 +145,7 @@ class FreecamController:
             self._held_keys.add(key)
 
     def handle_hello(self, pkt: dict[str, Any], addr: tuple[str, int]) -> dict[str, Any]:
+        info = self._focus_checker()
         with self._lock:
             now = self._clock()
             client_id = pkt["client_id"]
@@ -159,7 +164,7 @@ class FreecamController:
             if "look_hold_rmb" in pkt:
                 self._look_hold_rmb = pkt["look_hold_rmb"]
 
-            focused = self._update_focus_locked()
+            focused = self._apply_focus_locked(info)
             if focused and self._auto_freecam_enabled and not self._session_auto_triggered:
                 self._trigger_freecam_chord_locked()
                 self._session_auto_triggered = True
@@ -172,6 +177,7 @@ class FreecamController:
             return self._status_dict_locked()
 
     def handle_input(self, pkt: dict[str, Any], addr: tuple[str, int]) -> dict[str, Any] | None:
+        info = self._focus_checker()
         with self._lock:
             now = self._clock()
             seq = pkt["seq"]
@@ -183,7 +189,7 @@ class FreecamController:
             self._client_addr = addr
             self._last_packet_at = now
 
-            if not self._update_focus_locked():
+            if not self._apply_focus_locked(info):
                 return self._status_dict_locked()
 
             self._last_message = "Mengontrol Roblox"
@@ -229,6 +235,7 @@ class FreecamController:
             return self._status_dict_locked()
 
     def handle_action(self, pkt: dict[str, Any], addr: tuple[str, int]) -> dict[str, Any]:
+        info = self._focus_checker() if pkt["action"] != "release_all" else None
         with self._lock:
             now = self._clock()
             self._connected = True
@@ -240,7 +247,7 @@ class FreecamController:
                 self._release_all_locked("Semua tombol dilepas")
                 return self._status_dict_locked()
 
-            if not self._update_focus_locked():
+            if info is not None and not self._apply_focus_locked(info):
                 return self._status_dict_locked()
 
             if action == "toggle_freecam":
@@ -290,10 +297,11 @@ class FreecamController:
             return self._status_dict_locked()
 
     def handle_ping(self, pkt: dict[str, Any], addr: tuple[str, int]) -> dict[str, Any]:
+        info = self._focus_checker()
         with self._lock:
             if self._connected and self._client_addr == addr:
                 self._last_packet_at = self._clock()
-            self._update_focus_locked()
+            self._apply_focus_locked(info)
             status = self._status_dict_locked()
             status["ping_ts"] = pkt["ts"]
             return status
@@ -324,6 +332,7 @@ class FreecamController:
                 self._client_id = ""
                 self._client_addr = None
                 self._session_auto_triggered = False
+                self._cached_snapshot = self._build_snapshot_locked()
                 return True
 
             if self._held_keys or self._rmb_held:
@@ -335,9 +344,11 @@ class FreecamController:
                     self._rmb_held = False
             elif prev_focused != info.is_roblox:
                 changed = True
+            self._cached_snapshot = self._build_snapshot_locked()
             return changed
 
     def _status_dict_locked(self) -> dict[str, Any]:
+        self._cached_snapshot = self._build_snapshot_locked()
         return {
             "roblox_focused": self._last_focus.is_roblox,
             "connected": self._connected,
@@ -347,19 +358,22 @@ class FreecamController:
             "message": self._last_message,
         }
 
+    def _build_snapshot_locked(self) -> ControllerSnapshot:
+        client_ip = self._client_addr[0] if self._client_addr else ""
+        return ControllerSnapshot(
+            connected=self._connected,
+            client_id=self._client_id,
+            client_ip=client_ip,
+            roblox_focused=self._last_focus.is_roblox,
+            active_window=self._last_focus.process_name or self._last_focus.title or "-",
+            active_keys=tuple(sorted(self._held_keys)),
+            auto_freecam_enabled=self._auto_freecam_enabled,
+            look_hold_rmb=self._look_hold_rmb,
+            auto_freecam_triggered=self._session_auto_triggered,
+            recording=self._recording,
+            last_message=self._last_message,
+        )
+
     def snapshot(self) -> ControllerSnapshot:
-        with self._lock:
-            client_ip = self._client_addr[0] if self._client_addr else ""
-            return ControllerSnapshot(
-                connected=self._connected,
-                client_id=self._client_id,
-                client_ip=client_ip,
-                roblox_focused=self._last_focus.is_roblox,
-                active_window=self._last_focus.process_name or self._last_focus.title or "-",
-                active_keys=tuple(sorted(self._held_keys)),
-                auto_freecam_enabled=self._auto_freecam_enabled,
-                look_hold_rmb=self._look_hold_rmb,
-                auto_freecam_triggered=self._session_auto_triggered,
-                recording=self._recording,
-                last_message=self._last_message,
-            )
+        # Lock-free read so the Tk UI thread can never deadlock with input threads.
+        return self._cached_snapshot

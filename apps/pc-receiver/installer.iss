@@ -1,5 +1,5 @@
 #define MyAppName "CDID Freecam Controller"
-#define MyAppVersion "1.0.4"
+#define MyAppVersion "1.0.5"
 #define MyAppPublisher "LixLabs"
 #define MyAppURL "https://cdid-leak.lixlabs.id/freecam"
 #define MyAppExeName "cdid-freecam-pc.exe"
