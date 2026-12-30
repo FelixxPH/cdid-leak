@@ -17,7 +17,6 @@ CANONICAL_BASE = "https://cdid-leak.lixlabs.id"
 LOGO_FILE = "logo-text.png"
 HISTORY_FILE = BASE_DIR / "first_seen.json"
 STATE_FILE = BASE_DIR / "car_history.json"
-GAME_DATA_FILE = BASE_DIR / "game_data.json"
 OUT = BASE_DIR / "dist/cdid"
 ASSETS_DIR = OUT / "assets"
 DATA_DIR = OUT / "data"
@@ -971,38 +970,27 @@ def cari_potassium_workspace() -> Path | None:
     return None
 
 
-def file_berbeda(sumber: Path, tujuan: Path) -> bool:
-    if not tujuan.is_file():
-        return True
-    if sumber.stat().st_size != tujuan.stat().st_size:
-        return True
-    return sumber.read_bytes() != tujuan.read_bytes()
-
-
-def sinkronkan_dari_potassium(lewati_sync: bool) -> None:
-    if lewati_sync:
-        return
-    ws = cari_potassium_workspace()
-    if not ws:
-        return
-    for nama in ("car_data.json", "game_data.json"):
-        sumber = ws / nama
-        tujuan = BASE_DIR / nama
-        if not sumber.is_file() or sumber.stat().st_size == 0:
-            continue
-        if file_berbeda(sumber, tujuan):
-            shutil.copy2(sumber, tujuan)
-            print(f"[sync] {nama} diperbarui dari {ws}")
+def resolve_sumber_data(nama: str, lewati_potassium: bool = False) -> Path:
+    if not lewati_potassium:
+        ws = cari_potassium_workspace()
+        if ws:
+            sumber = ws / nama
+            if sumber.is_file() and sumber.stat().st_size > 0:
+                return sumber
+    return BASE_DIR / nama
 
 
 def main() -> None:
     flags = {a for a in sys.argv[1:] if a.startswith("--")}
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
     lewati_unduh = "--no-download" in flags
-    lewati_sync = "--no-sync" in flags or bool(args)
+    lewati_potassium = "--no-sync" in flags or bool(args)
 
-    sinkronkan_dari_potassium(lewati_sync)
-    src = Path(args[0]) if args else BASE_DIR / "car_data.json"
+    src = Path(args[0]) if args else resolve_sumber_data("car_data.json", lewati_potassium)
+    game_data_src = resolve_sumber_data("game_data.json", lewati_potassium)
+    print(f"[src] car_data={src}")
+    if game_data_src.is_file():
+        print(f"[src] game_data={game_data_src}")
 
     try:
         logo_src = cari_logo()
@@ -1011,12 +999,12 @@ def main() -> None:
             raise ValueError("JSON harus berupa object berisi minimal 1 mobil")
 
         game_data = None
-        if GAME_DATA_FILE.is_file():
-            loaded_gd = json.loads(GAME_DATA_FILE.read_text(encoding="utf-8"))
+        if game_data_src.is_file():
+            loaded_gd = json.loads(game_data_src.read_text(encoding="utf-8"))
             if isinstance(loaded_gd, dict):
                 game_data = loaded_gd
 
-        mtime = max(src.stat().st_mtime, GAME_DATA_FILE.stat().st_mtime if GAME_DATA_FILE.is_file() else 0)
+        mtime = max(src.stat().st_mtime, game_data_src.stat().st_mtime if game_data_src.is_file() else 0)
         sekarang = int(time.time())
         cars_state, jumlah_baru, jumlah_diubah, baseline_awal = muat_dan_perbarui_state(data, sekarang)
 

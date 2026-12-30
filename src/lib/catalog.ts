@@ -138,9 +138,9 @@ function loadBucket(bucketId: string): Promise<Record<string, CarDetail>> {
   const existing = bucketCache.get(bucketId);
   if (existing) return existing;
 
-  const version = cachedCatalog?.meta.updatedMs ?? '';
-  const url = version ? `/data/b/${bucketId}.json?v=${version}` : `/data/b/${bucketId}.json`;
-  const promise = fetch(url)
+  const version = cachedCatalog?.meta.updatedMs ?? Date.now();
+  const url = `/data/b/${bucketId}.json?v=${version}`;
+  const promise = fetch(url, { cache: 'no-cache' })
     .then((res) => {
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       return res.json() as Promise<Record<string, CarDetail>>;
@@ -173,7 +173,7 @@ export function loadGameData(forceRetry = false): Promise<GameData | null> {
     cachedGameData = null;
   }
   if (!gameDataPromise) {
-    gameDataPromise = fetch('/data/game.json', { cache: 'no-cache' })
+    gameDataPromise = fetch(`/data/game.json?v=${Date.now()}`, { cache: 'no-cache' })
       .then((res) => {
         if (res.status === 404) return null;
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
