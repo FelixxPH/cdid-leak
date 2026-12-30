@@ -76,6 +76,12 @@ def _find_icon_path() -> str | None:
     return str(ico) if ico.is_file() else None
 
 
+def _find_asset_path(name: str) -> str | None:
+    base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[1]))
+    p = base / "assets" / name
+    return str(p) if p.is_file() else None
+
+
 def _apply_dark_titlebar(root) -> None:
     if sys.platform != "win32":
         return
@@ -191,12 +197,10 @@ def _run_studio_gui(
 
     brand = tk.Frame(header, bg=surface)
     brand.pack(side="left")
-    mark = tk.Canvas(brand, width=22, height=32, bg=surface, highlightthickness=0)
-    mark.pack(side="left", padx=(0, 10))
-    mark.create_rectangle(2, 2, 20, 30, fill="#2D7BEF", outline="")
-    mark.create_rectangle(6, 7, 16, 25, fill=surface, outline="")
-    mark.create_rectangle(10, 11, 16, 14, fill="#2D7BEF", outline="")
-    mark.create_rectangle(10, 18, 16, 21, fill="#2D7BEF", outline="")
+    logo_path = _find_asset_path("logo_studio.png")
+    if logo_path:
+        root._logo_img = tk.PhotoImage(file=logo_path)  # type: ignore[attr-defined]
+        tk.Label(brand, image=root._logo_img, bg=surface, bd=0).pack(side="left", padx=(0, 12))  # type: ignore[attr-defined]
 
     tcol = tk.Frame(brand, bg=surface)
     tcol.pack(side="left")

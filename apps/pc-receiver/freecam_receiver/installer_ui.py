@@ -45,6 +45,12 @@ def _find_bundled_icon() -> Path | None:
     return ico if ico.is_file() else None
 
 
+def _find_bundled_asset(name: str) -> Path | None:
+    base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[1]))
+    p = base / "assets" / name
+    return p if p.is_file() else None
+
+
 def _apply_dark_titlebar(root) -> None:
     if sys.platform != "win32":
         return
@@ -264,12 +270,10 @@ def run_installer_ui(
     # Header
     hdr = tk.Frame(root, bg=bg, padx=26, pady=20)
     hdr.pack(fill="x")
-    mark = tk.Canvas(hdr, width=28, height=40, bg=bg, highlightthickness=0)
-    mark.pack(side="left", padx=(0, 14))
-    mark.create_rectangle(2, 2, 26, 38, fill="#2D7BEF", outline="")
-    mark.create_rectangle(8, 8, 20, 32, fill=bg, outline="")
-    mark.create_rectangle(13, 13, 20, 17, fill="#2D7BEF", outline="")
-    mark.create_rectangle(13, 21, 20, 25, fill="#2D7BEF", outline="")
+    logo_path = _find_bundled_asset("logo_installer.png")
+    if logo_path is not None:
+        root._logo_img = tk.PhotoImage(file=str(logo_path))  # type: ignore[attr-defined]
+        tk.Label(hdr, image=root._logo_img, bg=bg, bd=0).pack(side="left", padx=(0, 14))  # type: ignore[attr-defined]
 
     tcol = tk.Frame(hdr, bg=bg)
     tcol.pack(side="left")

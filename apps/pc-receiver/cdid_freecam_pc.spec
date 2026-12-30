@@ -6,6 +6,8 @@ a = Analysis(
     binaries=[],
     datas=[
         ("assets/cdid_freecam.ico", "assets"),
+        ("assets/logo_studio.png", "assets"),
+        ("assets/logo_installer.png", "assets"),
         ("web_ui", "web_ui"),
     ],
     hiddenimports=[
