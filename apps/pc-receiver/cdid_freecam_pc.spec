@@ -12,6 +12,7 @@ a = Analysis(
         (".protected_build/web_ui", "web_ui"),
     ],
     hiddenimports=[
+        "freecam_receiver",
         "argparse",
         "atexit",
         "base64",

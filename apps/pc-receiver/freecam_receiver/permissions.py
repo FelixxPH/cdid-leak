@@ -78,7 +78,7 @@ def request_firewall_permission() -> bool:
 
 def install_to_local_appdata() -> Path | None:
     """Copy the frozen receiver binary to LocalAppData and create a Start Menu shortcut."""
-    if sys.platform != "win32" or not getattr(sys, "frozen", False):
+    if sys.platform != "win32" or not (getattr(sys, "frozen", False) or "__compiled__" in globals()):
         return None
 
     local_app = os.environ.get("LOCALAPPDATA")
@@ -89,7 +89,7 @@ def install_to_local_appdata() -> Path | None:
     install_dir = Path(local_app) / "CDIDFreecam"
     install_dir.mkdir(parents=True, exist_ok=True)
     target = install_dir / "cdid-freecam-pc.exe"
-    src = Path(sys.executable)
+    src = Path(os.environ.get("NUITKA_ONEFILE_BINARY") or sys.executable).resolve()
     if src.resolve() != target.resolve():
         shutil.copy2(src, target)
 

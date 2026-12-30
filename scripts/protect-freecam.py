@@ -163,6 +163,7 @@ def _make_main_source() -> str:
         "_os.environ.pop('PYTHONBREAKPOINT', None)\n"
         "if _sy.gettrace() is not None:\n"
         "    raise SystemExit(1)\n"
+        "import freecam_receiver\n"
         "from freecam_receiver.app import main\n"
         "if __name__ == '__main__':\n"
         "    raise SystemExit(main())\n"

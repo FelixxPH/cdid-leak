@@ -572,7 +572,7 @@ def main(argv: list[str] | None = None) -> int:
         args.install
         or args.update
         or (
-            getattr(sys, "frozen", False)
+            (getattr(sys, "frozen", False) or "__compiled__" in globals())
             and not is_installed_location()
             and not args.run_portable
             and not args.headless

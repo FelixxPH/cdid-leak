@@ -30,11 +30,19 @@ def get_installed_exe() -> Path:
     return get_install_dir() / INSTALLED_EXE_NAME
 
 
+def is_frozen_binary() -> bool:
+    return bool(getattr(sys, "frozen", False) or "__compiled__" in globals())
+
+
+def get_current_exe_path() -> Path:
+    return Path(os.environ.get("NUITKA_ONEFILE_BINARY") or sys.executable).resolve()
+
+
 def is_installed_location() -> bool:
-    if not getattr(sys, "frozen", False):
+    if not is_frozen_binary():
         return False
     try:
-        return Path(sys.executable).resolve().parent == get_install_dir().resolve()
+        return get_current_exe_path().parent == get_install_dir().resolve()
     except OSError:
         return False
 
@@ -159,7 +167,7 @@ def perform_install(
     target_ico = install_dir / "cdid_freecam.ico"
 
     report(30, "Menyalin file aplikasi...")
-    src_exe = Path(sys.executable).resolve()
+    src_exe = get_current_exe_path()
     if src_exe != target_exe.resolve():
         for attempt in range(5):
             try:
