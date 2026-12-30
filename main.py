@@ -539,7 +539,7 @@ def normalisasi_daftar_mobil(
     return daftar
 
 
-def tulis_indeks(daftar_mobil: list[dict], mtime: float) -> Path:
+def tulis_indeks(daftar_mobil: list[dict], mtime: float, last_activity_at: int = 0) -> Path:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     dealer_map: dict[str, int] = {}
     asp_map: dict[str, int] = {}
@@ -580,6 +580,7 @@ def tulis_indeks(daftar_mobil: list[dict], mtime: float) -> Path:
             "total": len(daftar_mobil),
             "newCount": sum(1 for m in daftar_mobil if m["added"] > 0),
             "updatedCount": sum(1 for m in daftar_mobil if m["updated"] > 0),
+            "lastActivityAt": last_activity_at,
         },
         "d": list(dealer_map.keys()),
         "a": list(asp_map.keys()),
@@ -1019,7 +1020,15 @@ def main() -> None:
         enrichment, odo_map = bangun_enrichment_mobil(game_data)
 
         bersihkan_file_mpa_lama()
-        path_idx = tulis_indeks(daftar_mobil, mtime)
+        last_activity_at = max(
+            (
+                max(int(v.get("firstSeen") or 0), int(v.get("updatedAt") or 0))
+                for v in cars_state.values()
+                if isinstance(v, dict)
+            ),
+            default=0,
+        )
+        path_idx = tulis_indeks(daftar_mobil, mtime, last_activity_at)
         bucket_ditulis = tulis_bucket_detail(daftar_mobil, enrichment, odo_map)
         path_game = tulis_game_data(game_data, key_to_slug, aset_tersedia, mtime)
         tulis_sitemap(daftar_mobil, mtime)

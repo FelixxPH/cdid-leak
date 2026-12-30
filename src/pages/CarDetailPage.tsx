@@ -35,6 +35,7 @@ import {
   parseRobloxColor,
   toNumeric,
 } from '../lib/format';
+import { getCarUpdateNote } from '../lib/updateInfo';
 import type { CarDetail, CarSummary, CatalogData, GameData } from '../types';
 
 const PASS_LABELS: Record<string, string> = {
@@ -288,6 +289,12 @@ export function CarDetailPage() {
 
   const isNew = isNewCar(car.added);
   const isUpdated = isUpdatedCar(car.updated);
+  const carUpdateNote = getCarUpdateNote({
+    isNew,
+    isUpdated,
+    addedSec: car.added,
+    updatedSec: car.updated,
+  });
   const recentChanges = isUpdated && detail.changes ? detail.changes : [];
   const mediaItems: { label: string; id: string; filename: string; priority?: boolean }[] = [];
   if (car.imgId) {
@@ -374,16 +381,10 @@ export function CarDetailPage() {
         </div>
       </section>
 
-      {(isNew || isUpdated) && (
+      {carUpdateNote && (
         <div className="update-notice is-compact" role="note">
           <Info className="update-notice-ico" strokeWidth={1.75} aria-hidden="true" />
-          <p className="update-notice-desc">
-            {isNew && isUpdated
-              ? 'Baru masuk dan diperbarui minggu ini. Kemungkinan terkait update CDID terbaru atau yang akan rilis.'
-              : isNew
-                ? 'Baru masuk minggu ini. Kemungkinan terkait update CDID terbaru atau yang akan rilis.'
-                : 'Baru diperbarui minggu ini. Kemungkinan terkait update CDID terbaru atau yang akan rilis.'}
-          </p>
+          <p className="update-notice-desc">{carUpdateNote}</p>
         </div>
       )}
 

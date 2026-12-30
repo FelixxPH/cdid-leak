@@ -227,6 +227,7 @@ export interface CatalogMeta {
   total: number;
   newCount?: number;
   updatedCount?: number;
+  lastActivityAt?: number;
 }
 
 export interface CatalogData {

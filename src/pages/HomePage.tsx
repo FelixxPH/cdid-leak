@@ -12,6 +12,7 @@ import {
   isUpdatedCar,
   parsePositiveInput,
 } from '../lib/format';
+import { getHomeUpdateNotice } from '../lib/updateInfo';
 import {
   DEFAULT_FILTERS,
   type CarSummary,
@@ -333,16 +334,35 @@ export function HomePage() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
-  const { recentNewCount, recentUpdatedCount } = useMemo(() => {
-    if (!catalog) return { recentNewCount: 0, recentUpdatedCount: 0 };
+  const { recentNewCount, recentUpdatedCount, latestActivitySec } = useMemo(() => {
+    if (!catalog) return { recentNewCount: 0, recentUpdatedCount: 0, latestActivitySec: 0 };
     let newCount = 0;
     let updatedCount = 0;
+    let latest = catalog.meta.lastActivityAt ?? 0;
     for (const car of catalog.cars) {
-      if (isNewCar(car.added)) newCount++;
-      if (isUpdatedCar(car.updated)) updatedCount++;
+      if (isNewCar(car.added)) {
+        newCount++;
+        if (car.added > latest) latest = car.added;
+      }
+      if (isUpdatedCar(car.updated)) {
+        updatedCount++;
+        if (car.updated > latest) latest = car.updated;
+      }
     }
-    return { recentNewCount: newCount, recentUpdatedCount: updatedCount };
+    return { recentNewCount: newCount, recentUpdatedCount: updatedCount, latestActivitySec: latest };
   }, [catalog]);
+
+  const updateNotice = useMemo(
+    () =>
+      catalog
+        ? getHomeUpdateNotice({
+            newCount: recentNewCount,
+            updatedCount: recentUpdatedCount,
+            latestActivitySec,
+          })
+        : null,
+    [catalog, recentNewCount, recentUpdatedCount, latestActivitySec],
+  );
 
   const filteredCars = useMemo(() => {
     if (!catalog) return [];
@@ -587,41 +607,37 @@ export function HomePage() {
         </p>
       </section>
 
-      {catalog && (recentNewCount > 0 || recentUpdatedCount > 0) && (
+      {updateNotice && (
         <section className="update-notice" aria-label="Informasi pembaruan CDID">
           <div className="update-notice-body">
             <Info className="update-notice-ico" strokeWidth={1.75} aria-hidden="true" />
             <div className="update-notice-text">
-              <strong className="update-notice-title">Info update CDID</strong>
-              <p className="update-notice-desc">
-                {recentNewCount > 0 && recentUpdatedCount > 0
-                  ? `${formatNumber(recentNewCount)} mobil baru dan ${formatNumber(recentUpdatedCount)} mobil diperbarui minggu ini. Biasanya CDID baru rilis update atau mau update dalam waktu dekat.`
-                  : recentNewCount > 0
-                    ? `${formatNumber(recentNewCount)} mobil baru masuk minggu ini. Biasanya CDID baru rilis update atau mau update dalam waktu dekat.`
-                    : `${formatNumber(recentUpdatedCount)} mobil diperbarui minggu ini. Biasanya CDID baru rilis update atau mau update dalam waktu dekat.`}
-              </p>
+              <strong className="update-notice-title">{updateNotice.title}</strong>
+              <p className="update-notice-desc">{updateNotice.desc}</p>
             </div>
           </div>
-          <div className="update-notice-actions">
-            {recentNewCount > 0 && (
-              <button
-                className="btn btn-quiet btn-sm"
-                type="button"
-                onClick={() => openPreset({ status: '2', sort: 'added:-1' })}
-              >
-                Mobil baru ({formatNumber(recentNewCount)})
-              </button>
-            )}
-            {recentUpdatedCount > 0 && (
-              <button
-                className="btn btn-quiet btn-sm"
-                type="button"
-                onClick={() => openPreset({ status: '3', sort: 'updated:-1' })}
-              >
-                Diperbarui ({formatNumber(recentUpdatedCount)})
-              </button>
-            )}
-          </div>
+          {(recentNewCount > 0 || recentUpdatedCount > 0) && (
+            <div className="update-notice-actions">
+              {recentNewCount > 0 && (
+                <button
+                  className="btn btn-quiet btn-sm"
+                  type="button"
+                  onClick={() => openPreset({ status: '2', sort: 'added:-1' })}
+                >
+                  Mobil baru ({formatNumber(recentNewCount)})
+                </button>
+              )}
+              {recentUpdatedCount > 0 && (
+                <button
+                  className="btn btn-quiet btn-sm"
+                  type="button"
+                  onClick={() => openPreset({ status: '3', sort: 'updated:-1' })}
+                >
+                  Diperbarui ({formatNumber(recentUpdatedCount)})
+                </button>
+              )}
+            </div>
+          )}
         </section>
       )}
 
