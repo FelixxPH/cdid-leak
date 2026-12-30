@@ -12,6 +12,7 @@ from pathlib import Path
 RULE_NAME = "CDID Freecam UDP v2"
 MEDIA_RULE_NAME = "CDID Freecam Media v2"
 CREATE_NO_WINDOW = 0x08000000
+DETACHED_PROCESS = 0x00000008
 
 
 def _rule_exists(name: str) -> bool:
@@ -45,30 +46,33 @@ def has_firewall_rule() -> bool:
 
 
 def request_firewall_permission() -> bool:
-    """Prompt UAC once to add Private UDP 5005,5006 and TCP 5007 inbound rules."""
+    """Launch detached PowerShell UAC prompt so Tkinter's Win32 message queue never stalls."""
     if sys.platform != "win32":
         return True
     if has_firewall_rule():
         return True
 
-    import ctypes
-
-    result = ctypes.windll.shell32.ShellExecuteW(
-        None,
-        "runas",
-        "cmd.exe",
-        _firewall_add_cmd(),
-        None,
-        0,
+    cmd_args = _firewall_add_cmd().replace("'", "''")
+    ps_cmd = (
+        "Start-Process -FilePath 'cmd.exe' -Verb RunAs -WindowStyle Hidden -Wait "
+        f"-ArgumentList '{cmd_args}'"
     )
-    # ShellExecuteW returns > 32 when the elevated process launch succeeds.
-    if result <= 32:
+    proc = None
+    try:
+        proc = subprocess.Popen(
+            ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps_cmd],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=CREATE_NO_WINDOW | DETACHED_PROCESS,
+        )
+        proc.wait(timeout=30)
+    except subprocess.TimeoutExpired:
+        if proc is not None:
+            proc.kill()
+    except OSError:
         return False
 
-    for _ in range(12):
-        time.sleep(0.25)
-        if has_firewall_rule():
-            return True
     return has_firewall_rule()
 
 

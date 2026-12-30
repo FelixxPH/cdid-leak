@@ -485,6 +485,28 @@ class PermissionsTests(unittest.TestCase):
             with patch.object(permissions.subprocess, "run", return_value=_Res(1)):
                 self.assertFalse(permissions.has_firewall_rule())
 
+    def test_request_firewall_uses_detached_powershell(self) -> None:
+        calls: list[list[str]] = []
+
+        class _FakeProc:
+            def wait(self, timeout: float = 0) -> int:
+                return 0
+
+            def kill(self) -> None:
+                pass
+
+        def _fake_popen(cmd, **_kwargs):
+            calls.append(cmd)
+            return _FakeProc()
+
+        with patch.object(permissions.sys, "platform", "win32"):
+            with patch.object(permissions, "has_firewall_rule", side_effect=[False, True]):
+                with patch.object(permissions.subprocess, "Popen", side_effect=_fake_popen):
+                    self.assertTrue(permissions.request_firewall_permission())
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0][0], "powershell")
+        self.assertIn("-Verb RunAs", calls[0][-1])
+
 
 if __name__ == "__main__":
     unittest.main()
