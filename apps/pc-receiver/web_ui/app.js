@@ -50,7 +50,6 @@
   const btnGrid = document.getElementById('btnGrid');
   const btnLevel = document.getElementById('btnLevel');
   const btnRollToggle = document.getElementById('btnRollToggle');
-  const btnOrbit = document.getElementById('btnOrbit');
   const btnAutoSync = document.getElementById('btnAutoSync');
   const btnHandheld = document.getElementById('btnHandheld');
   const btnSound = document.getElementById('btnSound');
@@ -117,17 +116,14 @@
   let seq = 0;
   let cineStarted = false;
   const GRID_MODES = ['3x3', 'cross', 'phi', 'off'];
-  const GRID_LABELS = { '3x3': 'Garis Bantu 3×3', cross: 'Garis Bantu +', phi: 'Garis Bantu Phi', off: 'Garis Bantu Mati' };
+  const GRID_LABELS = { '3x3': 'Grid 3×3', cross: 'Grid +', phi: 'Grid Phi', off: 'Grid Mati' };
   const rawGridParam = (urlParams.get('grid') || '').toLowerCase();
   let gridMode = '3x3';
   if (rawGridParam === '0' || rawGridParam === 'off') gridMode = 'off';
   else if (rawGridParam === 'cross' || rawGridParam === 'phi' || rawGridParam === '3x3') gridMode = rawGridParam;
 
-  const rawOrbitParam = (urlParams.get('orbit') || '').toLowerCase();
-  let orbitMode = (rawOrbitParam === 'left' || rawOrbitParam === 'right') ? rawOrbitParam : 'off';
-
   let rollEnabled = readBoolParam('roll', localStorage.getItem('cdid_roll_on') !== '0');
-  let autoSync = readBoolParam('sync', false);
+  let autoSync = readBoolParam('sync', localStorage.getItem('cdid_auto_sync') !== '0');
   let handheldSway = readBoolParam('handheld', false);
   let zoomSpringPos = 0;
   let zoomSpringVel = 0;
@@ -178,9 +174,8 @@
       const zoomRounded = Math.round(targetZoom * 2) / 2;
       setOrDel('zoom', String(zoomRounded), zoomRounded === 0);
       setOrDel('grid', gridMode, gridMode === '3x3');
-      setOrDel('orbit', orbitMode, orbitMode === 'off');
       setOrDel('roll', rollEnabled ? '1' : '0', rollEnabled === true);
-      setOrDel('sync', '1', !autoSync);
+      setOrDel('sync', '0', autoSync === true);
       setOrDel('handheld', '1', !handheldSway);
       setOrDel('sound', soundEnabled ? '1' : '0', soundEnabled === true);
       setOrDel('invertY', '1', !invertY);
@@ -229,16 +224,22 @@
   let measureRad = 0;
   let measureDy = 0;
 
+  let neutralRollDeg = null;
   let neutralYawDeg = null;
   let neutralPitchDeg = null;
+  let neutralGravityPitchDeg = null;
+  let phoneEstYawDeg = 0;
+  let phoneEstPitchDeg = 0;
   let latestYawDeg = 0;
+  let latestRollDeg = 0;
   let latestPitchDeg = 0;
   let targetRollDeg = 0;
-  let roll0Rad = null;
-  let lastRollRad = 0;
-  let gameRollRad = 0;
+  let virtualRollDeg = 0;
   let activeRollKey = null;
   let lastRollReleaseByKey = { Z: 0, C: 0 };
+  let rollFlatSince = 0;
+  let wasTilted = false;
+  let wasLevelSnapped = true;
   let inGameRot = { yaw: 0, pitch: 0, roll: 0, conf: 0 };
   let targetState = { locked: false, x: 0.5, y: 0.5, conf: 0 };
 
@@ -422,7 +423,7 @@
     const active = isClutchActive();
     btnClutch.classList.toggle('chip-warn', active);
     btnClutch.setAttribute('aria-pressed', active ? 'true' : 'false');
-    btnClutch.textContent = clutchLocked ? 'Kunci' : (clutchHeld ? 'Tahan*' : 'Tahan');
+    btnClutch.textContent = clutchLocked ? 'Gyro Terkunci' : (clutchHeld ? 'Tahan*' : 'Kunci Gyro');
   }
 
   function setCleanHud(next) {
@@ -515,7 +516,7 @@
     if (!btnTrackLock) return;
     btnTrackLock.classList.toggle('is-active', targetState.locked);
     btnTrackLock.setAttribute('aria-pressed', targetState.locked ? 'true' : 'false');
-    btnTrackLock.textContent = targetState.locked ? 'Lock*' : 'Lock';
+    btnTrackLock.textContent = targetState.locked ? 'Fokus Aktif' : 'Fokus';
   }
 
   function updateStatusUi(st) {
@@ -577,8 +578,7 @@
       if (Number.isFinite(nextRoll)) inGameRot.roll = nextRoll;
       if (Number.isFinite(nextConf)) inGameRot.conf = nextConf;
       if (inGameRot.conf >= 0.35) {
-        const gameRad = (inGameRot.roll * Math.PI) / 180;
-        gameRollRad += 0.25 * (gameRad - gameRollRad);
+        virtualRollDeg += 0.45 * (inGameRot.roll - virtualRollDeg);
       }
       if (rotBadge) {
         if (cineStarted) {
@@ -627,11 +627,17 @@
     lastMotionTs = 0;
     neutralYawDeg = latestYawDeg;
     neutralPitchDeg = latestPitchDeg;
-    roll0Rad = lastRollRad;
-    gameRollRad = 0;
+    neutralGravityPitchDeg = null;
+    phoneEstYawDeg = 0;
+    phoneEstPitchDeg = 0;
+    neutralRollDeg = latestRollDeg;
     targetRollDeg = 0;
+    virtualRollDeg = 0;
     activeRollKey = null;
     lastRollReleaseByKey = { Z: 0, C: 0 };
+    rollFlatSince = 0;
+    wasTilted = false;
+    wasLevelSnapped = true;
   }
 
   function setPreviewFrame(nextImg, ownedBitmap) {
@@ -923,6 +929,7 @@
     const n = Math.hypot(ax, ay, az) || 1.0;
     const ux = ax / n;
     const uy = ay / n;
+    const uz = az / n;
 
     // Strict 2D in-plane gravity projection: excludes Z-axis roll so rolling never pans left/right.
     const [gx, gy] = mapAxesToCanonical(gRaw);
@@ -952,37 +959,88 @@
     glideX -= fYaw * dt * gain;
     glideY += stepDy;
 
-    // Rolling logic ported from cdidphonecamera-main (gravity roll with 6 deg start / 1.5 deg hold hysteresis).
-    const d2r = Math.PI / 180;
-    const rollRad = Math.atan2(-uy, ux); // + = tilted left -> Z, - = tilted right -> C
-    lastRollRad = rollRad;
-    if (roll0Rad === null) roll0Rad = rollRad;
-    const twoPi = Math.PI * 2;
-    let relRad = ((rollRad - roll0Rad + Math.PI) % twoPi + twoPi) % twoPi - Math.PI;
-    targetRollDeg = (relRad * 180) / Math.PI;
+    // Track phone yaw/pitch estimates for continuous screen-sync correction.
+    phoneEstYawDeg -= fYaw * dt * (180 / Math.PI);
+    while (phoneEstYawDeg > 180) phoneEstYawDeg -= 360;
+    while (phoneEstYawDeg < -180) phoneEstYawDeg += 360;
+    const gravPitchDeg = Math.asin(Math.max(-1, Math.min(1, uz))) * (180 / Math.PI);
+    if (neutralGravityPitchDeg === null) neutralGravityPitchDeg = gravPitchDeg;
+    phoneEstPitchDeg = Math.max(-85, Math.min(85, gravPitchDeg - neutralGravityPitchDeg));
 
-    let err = ((rollRad - roll0Rad - gameRollRad + Math.PI) % twoPi + twoPi) % twoPi - Math.PI;
-    const wantZ = rollEnabled && !isClutchActive() && (err > (activeRollKey === 'Z' ? 1.5 : 6.0) * d2r);
-    const wantC = rollEnabled && !isClutchActive() && (err < -(activeRollKey === 'C' ? 1.5 : 6.0) * d2r);
-    const desiredDir = wantZ ? 'Z' : (wantC ? 'C' : null);
+    // 60Hz gravity-driven roll (true dt integration, instant Z<->C, 550ms same-key guard).
+    if (Math.abs(gravPitchDeg) < 76) {
+      latestRollDeg = Math.atan2(-ux, uy) * (180 / Math.PI);
+    }
+    if (neutralRollDeg === null) neutralRollDeg = latestRollDeg;
+    let relRoll = latestRollDeg - neutralRollDeg;
+    while (relRoll > 180) relRoll -= 360;
+    while (relRoll < -180) relRoll += 360;
+    targetRollDeg += Math.min(0.6, dt * 14) * (relRoll - targetRollDeg);
 
-    // Preserve same-key double-tap guard (550ms for Z->Z or C->C; 0ms for Z->C / C->Z).
+    if (Math.abs(targetRollDeg) <= 1.5) {
+      if (!wasLevelSnapped) {
+        wasLevelSnapped = true;
+        haptic(6);
+      }
+    } else if (Math.abs(targetRollDeg) > 3.5) {
+      wasLevelSnapped = false;
+    }
+
+    if (!rollEnabled) {
+      if (activeRollKey !== null) {
+        lastRollReleaseByKey[activeRollKey] = nowMs;
+        activeRollKey = null;
+      }
+      return;
+    }
+
+    if (Math.abs(targetRollDeg) < 3.0) {
+      if (activeRollKey !== null) {
+        lastRollReleaseByKey[activeRollKey] = nowMs;
+        activeRollKey = null;
+      }
+      if (wasTilted) {
+        if (!rollFlatSince) rollFlatSince = nowMs;
+        if (nowMs - rollFlatSince >= 200) {
+          wasTilted = false;
+          rollFlatSince = 0;
+          virtualRollDeg = 0;
+          sendAction('reset_roll_r');
+        }
+      }
+      return;
+    }
+
+    rollFlatSince = 0;
+    if (Math.abs(targetRollDeg) < 6.0) {
+      if (activeRollKey !== null) {
+        lastRollReleaseByKey[activeRollKey] = nowMs;
+        activeRollKey = null;
+      }
+      return;
+    }
+
+    wasTilted = true;
+    const rollErr = targetRollDeg - virtualRollDeg;
+    const rollTh = activeRollKey === null ? 6.0 : 1.5;
+    const desiredDir = rollErr > rollTh ? 'C' : (rollErr < -rollTh ? 'Z' : null);
     if (desiredDir === null) {
       if (activeRollKey !== null) {
         lastRollReleaseByKey[activeRollKey] = nowMs;
         activeRollKey = null;
       }
-    } else if (activeRollKey === desiredDir) {
-      // Keep holding current roll key.
-    } else if (activeRollKey !== null) {
-      lastRollReleaseByKey[activeRollKey] = nowMs;
-      activeRollKey = desiredDir;
-    } else if (lastRollReleaseByKey[desiredDir] === 0 || (nowMs - lastRollReleaseByKey[desiredDir]) >= 550) {
-      activeRollKey = desiredDir;
+      return;
     }
 
-    const rollSign = activeRollKey === 'Z' ? 1 : (activeRollKey === 'C' ? -1 : 0);
-    gameRollRad += (45 * d2r) * dt * rollSign;
+    // Instant Z -> C / C -> Z allowed; block same-key double-tap within 550ms.
+    if (activeRollKey === null && lastRollReleaseByKey[desiredDir] > 0 && (nowMs - lastRollReleaseByKey[desiredDir]) < 550) {
+      return;
+    }
+    if (activeRollKey !== null && activeRollKey !== desiredDir) {
+      lastRollReleaseByKey[activeRollKey] = nowMs;
+    }
+    activeRollKey = desiredDir;
+    virtualRollDeg += 45.0 * dt * (desiredDir === 'C' ? 1 : -1);
   }
 
   function onLegacyDeviceMotion(ev) {
@@ -1044,17 +1102,55 @@
     enableLegacyMotionFallback();
   }
 
-  // Track yaw/pitch angles for optional auto-sync only; rolling is driven solely by gravity in handleGravityMotion.
+  // Gimbal-lock-free 3x3 W3C Z-X'-Y'' rotation matrix gravity vector for roll & pitch.
   window.addEventListener('deviceorientation', (ev) => {
     if (typeof ev.beta !== 'number' || typeof ev.gamma !== 'number') return;
     const d2r = Math.PI / 180;
+    const a = (ev.alpha || 0) * d2r;
     const b = ev.beta * d2r;
     const g = ev.gamma * d2r;
-    const upZ = Math.cos(b) * Math.cos(g);
+
+    const cA = Math.cos(a);
+    const sA = Math.sin(a);
+    const cB = Math.cos(b);
+    const sB = Math.sin(b);
+    const cG = Math.cos(g);
+    const sG = Math.sin(g);
+
+    // Upward world-Z vector in device frame = (upX, upY, upZ).
+    const upX = -cB * sG;
+    const upY = sB;
+    const upZ = cB * cG;
+
+    // Unused Z yaw kept explicit for clarity of matrix reference.
+    void cA;
+    void sA;
+
+    const angle = ((screenAngle() % 360) + 360) % 360;
+    let sx = upX;
+    let sy = upY;
+    if (angle === 90) {
+      sx = -upY;
+      sy = upX;
+    } else if (angle === 180) {
+      sx = -upX;
+      sy = -upY;
+    } else if (angle === 270) {
+      sx = upY;
+      sy = -upX;
+    }
+
+    const pitchDeg = Math.asin(Math.max(-1, Math.min(1, upZ))) * (180 / Math.PI);
     latestYawDeg = ev.alpha || 0;
-    latestPitchDeg = Math.asin(Math.max(-1, Math.min(1, upZ))) * (180 / Math.PI);
-    if (cineStarted && neutralYawDeg === null) neutralYawDeg = latestYawDeg;
-    if (cineStarted && neutralPitchDeg === null) neutralPitchDeg = latestPitchDeg;
+    latestPitchDeg = pitchDeg;
+    if (!gotGenericMotion && Math.abs(pitchDeg) < 76) {
+      latestRollDeg = Math.atan2(-sx, sy) * (180 / Math.PI);
+    }
+
+    if (!cineStarted || calStage === 1 || document.hidden) return;
+    if (neutralRollDeg === null) neutralRollDeg = latestRollDeg;
+    if (neutralYawDeg === null) neutralYawDeg = latestYawDeg;
+    if (neutralPitchDeg === null) neutralPitchDeg = latestPitchDeg;
   }, { passive: true });
 
   document.addEventListener('visibilitychange', () => {
@@ -1084,7 +1180,7 @@
   function syncAspectToOrientation() {
     if (userPickedAspect) return;
     aspectIdx = window.innerHeight > window.innerWidth ? 1 : 0;
-    setBtnTitle(btnAspect, `Rasio ${ASPECTS[aspectIdx]}`);
+    setBtnTitle(btnAspect, ASPECTS[aspectIdx]);
   }
   window.addEventListener('resize', syncAspectToOrientation, { passive: true });
   window.addEventListener('orientationchange', syncAspectToOrientation, { passive: true });
@@ -1128,11 +1224,11 @@
     setBtnTitle(btnRollToggle, rollEnabled ? 'Roll Aktif' : 'Roll Mati');
     if (btnAutoSync) {
       btnAutoSync.classList.toggle('is-active', autoSync);
-      setBtnTitle(btnAutoSync, autoSync ? 'Sinkron Sudut Aktif' : 'Sinkron Sudut Mati');
+      setBtnTitle(btnAutoSync, autoSync ? 'Sinkron Aktif' : 'Sinkron Mati');
     }
     if (btnHandheld) btnHandheld.classList.toggle('is-active', handheldSway);
     btnSound.classList.toggle('is-active', soundEnabled);
-    setBtnTitle(btnSound, soundEnabled ? 'Suara Aktif' : 'Suara Bisu');
+    setBtnTitle(btnSound, soundEnabled ? 'Efek Suara' : 'Bisu');
   }
 
   function renderModeUi() {
@@ -1234,10 +1330,11 @@
   cleanRestoreBtn.addEventListener('click', () => setCleanHud(false));
 
   const triggerLevelReset = () => {
-    roll0Rad = lastRollRad;
-    gameRollRad = 0;
+    neutralRollDeg = latestRollDeg;
     targetRollDeg = 0;
+    virtualRollDeg = 0;
     activeRollKey = null;
+    wasTilted = false;
     haptic(10);
     sendAction('reset_roll_r');
   };
@@ -1251,13 +1348,9 @@
 
   function renderDroneModeUi() {
     if (btnCruise) {
-      btnCruise.classList.toggle('chip-warn', cruiseActive);
+      btnCruise.classList.toggle('is-active', cruiseActive);
       btnCruise.setAttribute('aria-pressed', cruiseActive ? 'true' : 'false');
-      btnCruise.textContent = cruiseActive ? 'Cruise*' : 'Cruise';
-    }
-    if (btnOrbit) {
-      btnOrbit.classList.toggle('is-active', orbitMode !== 'off');
-      setBtnTitle(btnOrbit, orbitMode === 'left' ? 'Orbit Kiri' : (orbitMode === 'right' ? 'Orbit Kanan' : 'Orbit Mati'));
+      setBtnTitle(btnCruise, cruiseActive ? 'Jalan Aktif' : 'Jalan Otomatis');
     }
   }
 
@@ -1271,18 +1364,12 @@
     renderDroneModeUi();
   }
 
-  function stopOrbit() {
-    if (orbitMode === 'off') return;
-    orbitMode = 'off';
-    renderDroneModeUi();
-    syncUrlParams();
-  }
-
   btnRollToggle.addEventListener('click', () => {
     rollEnabled = !rollEnabled;
     localStorage.setItem('cdid_roll_on', rollEnabled ? '1' : '0');
     if (!rollEnabled) {
       activeRollKey = null;
+      wasTilted = false;
       sendAction('reset_roll_r');
     }
     btnRollToggle.classList.toggle('is-active', rollEnabled);
@@ -1295,7 +1382,7 @@
       autoSync = !autoSync;
       localStorage.setItem('cdid_auto_sync', autoSync ? '1' : '0');
       btnAutoSync.classList.toggle('is-active', autoSync);
-      setBtnTitle(btnAutoSync, autoSync ? 'Sinkron Sudut Aktif' : 'Sinkron Sudut Mati');
+      setBtnTitle(btnAutoSync, autoSync ? 'Sinkron Aktif' : 'Sinkron Mati');
       syncUrlParams();
     });
   }
@@ -1324,7 +1411,6 @@
         haptic(8);
         return;
       }
-      stopOrbit();
       if (joyKeys.size > 0 && joyMag > 0) {
         cruiseJoyKeys = new Set(joyKeys);
         cruiseJoyMag = joyMag;
@@ -1349,21 +1435,11 @@
     });
   }
 
-  if (btnOrbit) {
-    btnOrbit.addEventListener('click', () => {
-      stopCruise();
-      orbitMode = orbitMode === 'off' ? 'left' : (orbitMode === 'left' ? 'right' : 'off');
-      haptic(10);
-      renderDroneModeUi();
-      syncUrlParams();
-    });
-  }
-
   btnSound.addEventListener('click', () => {
     soundEnabled = !soundEnabled;
     localStorage.setItem('cdid_sound_on', soundEnabled ? '1' : '0');
     btnSound.classList.toggle('is-active', soundEnabled);
-    setBtnTitle(btnSound, soundEnabled ? 'Suara Aktif' : 'Suara Bisu');
+    setBtnTitle(btnSound, soundEnabled ? 'Efek Suara' : 'Bisu');
     if (soundEnabled) ensureAudio();
     syncUrlParams();
   });
@@ -1490,7 +1566,6 @@
     resetJoystick();
     resetAltJoystick();
     stopCruise();
-    stopOrbit();
     calStage = 0;
     clutchHeld = false;
     clutchLocked = false;
@@ -1506,7 +1581,7 @@
   btnAspect.addEventListener('click', () => {
     userPickedAspect = true;
     aspectIdx = (aspectIdx + 1) % ASPECTS.length;
-    setBtnTitle(btnAspect, `Rasio ${ASPECTS[aspectIdx]}`);
+    setBtnTitle(btnAspect, ASPECTS[aspectIdx]);
     syncUrlParams();
   });
 
@@ -1661,7 +1736,6 @@
 
   joystick.addEventListener('pointerdown', (e) => {
     stopCruise();
-    stopOrbit();
     joyPid = e.pointerId;
     joystick.classList.add('is-dragging');
     joystick.setPointerCapture(e.pointerId);
@@ -1786,7 +1860,7 @@
           lastTapUpTs = now;
           focusReticle = { x: e.clientX, y: e.clientY, startAt: now };
           haptic(8);
-          if (frameRect && (targetState.locked || orbitMode !== 'off')) {
+          if (frameRect && targetState.locked) {
             const nx = (e.clientX - frameRect.x) / Math.max(1, frameRect.w);
             const ny = (e.clientY - frameRect.y) / Math.max(1, frameRect.h);
             if (nx >= 0.05 && nx <= 0.95 && ny >= 0.05 && ny <= 0.95) {
@@ -1858,34 +1932,28 @@
     if (
       autoSync &&
       cineStarted &&
+      !targetState.locked &&
       !isClutchActive() &&
       activeRollKey === null &&
       Math.abs(targetRollDeg) <= 4.0 &&
       calStage === 0 &&
       !document.hidden &&
-      inGameRot.conf >= 0.30 &&
-      neutralYawDeg !== null &&
-      neutralPitchDeg !== null
+      inGameRot.conf >= 0.30
     ) {
-      let targetPhoneYaw = -(latestYawDeg - neutralYawDeg);
-      while (targetPhoneYaw > 180) targetPhoneYaw -= 360;
-      while (targetPhoneYaw < -180) targetPhoneYaw += 360;
-      const targetPhonePitch = Math.max(-85, Math.min(85, latestPitchDeg - neutralPitchDeg));
-      let yawErr = targetPhoneYaw - inGameRot.yaw;
+      let yawErr = phoneEstYawDeg - inGameRot.yaw;
       while (yawErr > 180) yawErr -= 360;
       while (yawErr < -180) yawErr += 360;
-      const pitchErr = targetPhonePitch - inGameRot.pitch;
-      if (Math.abs(yawErr) > 2.5) {
-        dx += Math.max(-10, Math.min(10, yawErr * 0.45));
+      const pitchErr = phoneEstPitchDeg - inGameRot.pitch;
+      if (Math.abs(yawErr) > 2.2) {
+        dx += Math.max(-8, Math.min(8, yawErr * 0.40));
       }
-      if (Math.abs(pitchErr) > 2.5) {
-        const py = Math.max(-10, Math.min(10, -pitchErr * 0.45));
+      if (Math.abs(pitchErr) > 2.2) {
+        const py = Math.max(-8, Math.min(8, -pitchErr * 0.40));
         dy += invertY ? -py : py;
       }
     }
     seq += 1;
 
-    const orbitActive = orbitMode !== 'off' && cineStarted && !isClutchActive() && calStage === 0 && !document.hidden;
     let runJoyKeys = joyKeys;
     let runJoyMag = joyMag;
     let runAltKeys = altKeys;
@@ -1898,13 +1966,6 @@
       if (runAltKeys.size === 0 && cruiseAltKeys.size > 0) {
         runAltKeys = cruiseAltKeys;
         runAltMag = cruiseAltMag;
-      }
-    } else if (orbitActive) {
-      runJoyKeys = new Set([orbitMode === 'left' ? 'A' : 'D']);
-      runJoyMag = 0.55;
-      // When visual target lock is active, let PC tracker aim at the locked subject instead of blind counter-yaw.
-      if (!targetState.locked) {
-        dx += (orbitMode === 'left' ? 3.2 : -3.2) * joySpeed;
       }
     }
 
@@ -2119,9 +2180,8 @@
         pillY += 26;
       };
       if (isClutchActive()) drawPill('GYRO DITAHAN', '#F59E0B', 'rgba(245, 158, 11, 0.8)');
-      if (targetState.locked) drawPill('TARGET LOCK', '#10B981', 'rgba(16, 185, 129, 0.85)');
-      if (orbitMode !== 'off') drawPill(orbitMode === 'left' ? 'ORBIT L' : 'ORBIT R', '#5C9DFF', 'rgba(92, 157, 255, 0.85)');
-      else if (cruiseActive) drawPill('CRUISE', '#10B981', 'rgba(16, 185, 129, 0.8)');
+      if (targetState.locked) drawPill('FOKUS AKTIF', '#10B981', 'rgba(16, 185, 129, 0.85)');
+      if (cruiseActive) drawPill('JALAN OTOMATIS', '#10B981', 'rgba(16, 185, 129, 0.8)');
 
       // ActiveTrack-style green corner-bracket box around locked subject
       if (targetState.locked) {
@@ -2195,7 +2255,7 @@
     requestAnimationFrame(drawViewfinder);
   }
 
-  setBtnTitle(btnAspect, `Rasio ${ASPECTS[aspectIdx]}`);
+  setBtnTitle(btnAspect, ASPECTS[aspectIdx]);
   renderGridUi();
   renderDroneModeUi();
   if (cleanHud) setCleanHud(true);

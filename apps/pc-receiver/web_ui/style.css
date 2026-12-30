@@ -3,7 +3,7 @@
   --surface: #141619;
   --raised: #1C1F24;
   --line: #2A2E35;
-  --ctl: #4E5663;
+  --ctl: #606B7A;
   --accent: #5C9DFF;
   --cta: #2169D9;
   --cta-hover: #2D7BEF;
@@ -75,6 +75,7 @@ body {
   align-items: center;
   gap: 8px;
   min-width: 0;
+  overflow: hidden;
   font-size: 12px;
   font-weight: 500;
   font-variant-numeric: tabular-nums;
@@ -144,7 +145,7 @@ body {
   min-height: 44px;
   min-width: 44px;
   padding: 0 12px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--ctl);
   border-radius: 4px;
   background: rgba(20, 22, 25, 0.88);
   color: var(--text);
@@ -269,8 +270,8 @@ body.is-clean-hud .menu-panel {
 .joystick {
   --joy-mag: 0;
   position: relative;
-  width: 116px;
-  height: 116px;
+  width: clamp(88px, 24vmin, 114px);
+  height: clamp(88px, 24vmin, 114px);
   border-radius: 50%;
   border: 1px solid rgba(92, 157, 255, calc(0.32 + var(--joy-mag) * 0.55));
   background: rgba(20, 22, 25, 0.62);
@@ -351,10 +352,10 @@ body.is-clean-hud .menu-panel {
   position: absolute;
   left: 50%;
   top: 50%;
-  width: 44px;
-  height: 44px;
-  margin-left: -22px;
-  margin-top: -22px;
+  width: clamp(34px, 9.5vmin, 44px);
+  height: clamp(34px, 9.5vmin, 44px);
+  margin-left: calc(clamp(34px, 9.5vmin, 44px) / -2);
+  margin-top: calc(clamp(34px, 9.5vmin, 44px) / -2);
   border-radius: 50%;
   background: var(--cta);
   border: 2px solid var(--accent);
@@ -378,7 +379,7 @@ body.is-clean-hud .menu-panel {
   max-height: calc(100dvh - 84px);
   overflow-y: auto;
   padding: 12px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--ctl);
   border-radius: 6px;
   background: rgba(20, 22, 25, 0.94);
   backdrop-filter: blur(12px);
@@ -431,7 +432,7 @@ body.is-clean-hud .menu-panel {
 
 .speed-btn {
   min-height: 40px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--ctl);
   border-radius: 4px;
   background: var(--bg);
   color: var(--sub);
@@ -477,35 +478,33 @@ body.is-clean-hud .menu-panel {
 }
 
 .menu-btn-desc {
-  font-size: 11px;
+  font-size: 10px;
   font-weight: 400;
-  line-height: 1.3;
+  line-height: 1.25;
   color: var(--sub);
 }
 
 .menu-hint {
-  font-size: 11.5px;
-  line-height: 1.35;
+  font-size: 10.5px;
+  line-height: 1.3;
   color: var(--sub);
 }
 
 .menu-guide-list {
+  list-style: none;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
+  padding: 0;
   margin: 0;
-  font-size: 11.5px;
-  line-height: 1.4;
+  font-size: 11px;
+  line-height: 1.35;
   color: var(--sub);
 }
 
-.menu-guide-list dt {
+.menu-guide-list strong {
   color: var(--text);
   font-weight: 600;
-}
-
-.menu-guide-list dd {
-  margin: 1px 0 0;
 }
 
 .menu-span-2 {
@@ -577,7 +576,7 @@ body.is-clean-hud .menu-panel {
   flex-direction: column;
   gap: 4px;
   padding: 4px;
-  border: 1px solid rgba(42, 46, 53, 0.9);
+  border: 1px solid var(--ctl);
   border-radius: 6px;
   background: rgba(13, 14, 16, 0.78);
   transition: opacity 220ms var(--ease);
@@ -627,7 +626,7 @@ body.is-clean-hud .menu-panel {
 
 .mode-switch {
   display: inline-flex;
-  border: 1px solid var(--line);
+  border: 1px solid var(--ctl);
   border-radius: 4px;
   background: rgba(13, 14, 16, 0.82);
   padding: 2px;
@@ -688,7 +687,7 @@ body.is-clean-hud .menu-panel {
   position: relative;
   width: 48px;
   height: 48px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--ctl);
   border-radius: 4px;
   background: var(--surface);
   color: var(--sub);
@@ -724,7 +723,7 @@ body.is-clean-hud .menu-panel {
   z-index: 20;
   width: min(92vw, 400px);
   padding: 14px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--ctl);
   border-radius: 6px;
   background: rgba(20, 22, 25, 0.94);
   animation: slideFadeIn 220ms var(--ease);
@@ -956,14 +955,52 @@ body.is-clean-hud .menu-panel {
   }
 }
 
+@media (max-width: 420px) {
+  .hud-top {
+    gap: 6px;
+    padding-left: max(8px, env(safe-area-inset-left));
+    padding-right: max(8px, env(safe-area-inset-right));
+  }
+
+  .hud-right-ctrl {
+    gap: 5px;
+  }
+
+  .hud-right-ctrl .chip {
+    padding: 0 9px;
+    font-size: 11.5px;
+  }
+}
+
+@media (orientation: landscape) and (max-height: 440px) {
+  .hud-top {
+    padding-top: max(6px, env(safe-area-inset-top));
+    padding-bottom: 6px;
+  }
+
+  .shutter-btn {
+    width: 54px;
+    height: 54px;
+  }
+
+  .lens-btn,
+  .lens-readout {
+    min-height: 30px;
+  }
+
+  .hud-alt {
+    right: calc(max(14px, env(safe-area-inset-right)) + 148px);
+  }
+}
+
 @media (orientation: portrait) {
   .hud-move {
-    bottom: max(188px, calc(174px + env(safe-area-inset-bottom)));
+    bottom: max(174px, calc(164px + env(safe-area-inset-bottom)));
   }
 
   .hud-alt {
     right: max(14px, env(safe-area-inset-right));
-    bottom: max(188px, calc(174px + env(safe-area-inset-bottom)));
+    bottom: max(174px, calc(164px + env(safe-area-inset-bottom)));
   }
 
   .hud-cam {

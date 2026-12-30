@@ -261,15 +261,58 @@ class CameraRotationTracker:
         flow_conf = max(conf_x, conf_y)
         return (d_yaw, d_pitch, flow_conf)
 
+    def detect_pitch_from_horizon_rgb(self, width: int, height: int, rgb: bytes) -> tuple[float, float]:
+        """Estimate absolute camera pitch anchor from the sky-to-ground horizon transition."""
+        if width < 32 or height < 24 or len(rgb) < width * height * 3:
+            return (0.0, 0.0)
+
+        stride = width * 3
+        row_luma = [0.0] * height
+        x0 = int(width * 0.15)
+        x1 = int(width * 0.85)
+        span = max(1, x1 - x0)
+        for y in range(height):
+            off = y * stride
+            s = 0.0
+            for x in range(x0, x1):
+                i = off + x * 3
+                s += 0.299 * rgb[i] + 0.587 * rgb[i + 1] + 0.114 * rgb[i + 2]
+            row_luma[y] = s / span
+
+        best_y = height // 2
+        best_drop = 0.0
+        y_lo = max(3, int(height * 0.12))
+        y_hi = min(height - 3, int(height * 0.88))
+        for y in range(y_lo, y_hi):
+            above = (row_luma[y - 3] + row_luma[y - 2] + row_luma[y - 1]) / 3.0
+            below = (row_luma[y + 1] + row_luma[y + 2] + row_luma[y + 3]) / 3.0
+            drop = above - below
+            if drop > best_drop:
+                best_drop = drop
+                best_y = y
+
+        if best_drop < 26.0:
+            return (0.0, 0.0)
+
+        norm_y = best_y / max(1, height - 1)
+        pitch_est = _clamp((norm_y - 0.5) * VFOV_DEG, -40.0, 40.0)
+        conf = _clamp((best_drop - 26.0) / 70.0, 0.0, 1.0)
+        return (pitch_est, conf)
+
     def analyze_rgb_frame(self, width: int, height: int, rgb: bytes, now: float) -> dict[str, float]:
-        """Fuse visual roll and 1D optical flow with kinematic state."""
+        """Fuse visual roll, horizon pitch anchor, and 1D optical flow with kinematic state."""
         _ = now
         vis_roll, roll_conf = self.detect_roll_from_rgb(width, height, rgb)
+        vis_pitch, pitch_conf = self.detect_pitch_from_horizon_rgb(width, height, rgb)
         d_yaw_vis, d_pitch_vis, flow_conf = self.detect_flow_from_rgb(width, height, rgb)
 
         if roll_conf >= 0.40:
             alpha = 0.28 * roll_conf
             self.roll_deg = _clamp(self.roll_deg + alpha * (vis_roll - self.roll_deg), -60.0, 60.0)
+
+        if pitch_conf >= 0.45:
+            p_alpha = 0.14 * pitch_conf
+            self.pitch_deg = _clamp(self.pitch_deg + p_alpha * (vis_pitch - self.pitch_deg), -88.0, 88.0)
 
         if flow_conf >= 0.35:
             pdx = self._pending_mouse_dx
@@ -288,7 +331,7 @@ class CameraRotationTracker:
 
         self._pending_mouse_dx = 0.0
         self._pending_mouse_dy = 0.0
-        self.confidence = max(roll_conf, flow_conf, 0.35)
+        self.confidence = max(roll_conf, pitch_conf, flow_conf, 0.35)
         return self.snapshot()
 
     def snapshot(self) -> dict[str, float]:
