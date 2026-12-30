@@ -72,6 +72,7 @@ class FreecamController:
         self._session_auto_triggered = False
         self._recording = False
         self._rec_started_at = 0.0
+        self._cine_active = False
 
         self._held_keys: set[str] = set()
         self._rmb_held = False
@@ -117,6 +118,13 @@ class FreecamController:
         self._driver.key_down("P")
         self._sleep(CHORD_HOLD_SEC)
         self._driver.key_up("P")
+        self._driver.key_up("LSHIFT")
+
+    def _trigger_cine_chord_locked(self) -> None:
+        self._driver.key_down("LSHIFT")
+        self._driver.key_down("L")
+        self._sleep(CHORD_HOLD_SEC)
+        self._driver.key_up("L")
         self._driver.key_up("LSHIFT")
 
     def _tap_key_locked(self, key: str) -> None:
@@ -207,14 +215,15 @@ class FreecamController:
             gyro_on = pkt["gyro_on"]
             use_rmb = self._look_hold_rmb and pkt["look_hold_rmb"]
             if gyro_on:
+                # Hold RMB continuously while gyro is active to prevent choppy camera release flicker.
+                if use_rmb and not self._rmb_held:
+                    self._driver.mouse_right_down()
+                    self._rmb_held = True
                 scale = SPEED_GYRO_SCALE.get(speed, 1.0)
                 dx = pkt["gyro_dx"] * scale
                 dy = pkt["gyro_dy"] * scale
                 if dx != 0.0 or dy != 0.0:
                     self._last_gyro_move_at = now
-                    if use_rmb and not self._rmb_held:
-                        self._driver.mouse_right_down()
-                        self._rmb_held = True
                     self._acc_dx += dx
                     self._acc_dy += dy
                     ix = int(self._acc_dx)
@@ -223,9 +232,6 @@ class FreecamController:
                         self._acc_dx -= ix
                         self._acc_dy -= iy
                         self._driver.mouse_move_relative(ix, iy)
-                elif self._rmb_held and (now - self._last_gyro_move_at) > RMB_IDLE_RELEASE_SEC:
-                    self._driver.mouse_right_up()
-                    self._rmb_held = False
             elif self._rmb_held:
                 self._driver.mouse_right_up()
                 self._rmb_held = False
@@ -235,22 +241,45 @@ class FreecamController:
             return self._status_dict_locked()
 
     def handle_action(self, pkt: dict[str, Any], addr: tuple[str, int]) -> dict[str, Any]:
-        info = self._focus_checker() if pkt["action"] != "release_all" else None
+        action = pkt["action"]
+        if action == "start_cine":
+            from .window_focus import focus_roblox_window
+
+            focus_roblox_window()
+            self._sleep(0.18)
+        info = self._focus_checker() if action != "release_all" else None
         with self._lock:
             now = self._clock()
             self._connected = True
             self._client_addr = addr
             self._last_packet_at = now
-            action = pkt["action"]
 
             if action == "release_all":
                 self._release_all_locked("Semua tombol dilepas")
                 return self._status_dict_locked()
 
+            if action == "stop_cine":
+                self._release_all_locked("Cine dihentikan")
+                if self._cine_active and info is not None and info.is_roblox:
+                    self._trigger_cine_chord_locked()
+                self._cine_active = False
+                return self._status_dict_locked()
+
             if info is not None and not self._apply_focus_locked(info):
                 return self._status_dict_locked()
 
-            if action == "toggle_freecam":
+            if action == "start_cine":
+                self._trigger_cine_chord_locked()
+                self._cine_active = True
+                self._session_auto_triggered = True
+                self._last_message = "Cine aktif (Shift+L)"
+            elif action == "reset_cine":
+                self._release_all_locked("Reset Cine (Shift+L x2)")
+                self._trigger_cine_chord_locked()
+                self._sleep(0.18)
+                self._trigger_cine_chord_locked()
+                self._cine_active = True
+            elif action == "toggle_freecam":
                 self._trigger_freecam_chord_locked()
                 self._session_auto_triggered = True
                 self._last_message = "Toggle freecam (Shift+P)"
@@ -339,9 +368,6 @@ class FreecamController:
                 if not info.is_roblox:
                     self._release_all_locked("Roblox tidak fokus, input ditahan")
                     changed = True
-                elif self._rmb_held and (now - self._last_gyro_move_at) > RMB_IDLE_RELEASE_SEC:
-                    self._driver.mouse_right_up()
-                    self._rmb_held = False
             elif prev_focused != info.is_roblox:
                 changed = True
             self._cached_snapshot = self._build_snapshot_locked()

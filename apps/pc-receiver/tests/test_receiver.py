@@ -399,6 +399,43 @@ class CaptureTests(unittest.TestCase):
         self.assertEqual(captured, ["21:9"])
         self.assertEqual(len(driver.events), 2)
 
+    def test_start_reset_stop_cine_chords(self) -> None:
+        driver = FakeDriver()
+        ctrl = FreecamController(
+            driver=driver,
+            focus_checker=lambda: FocusInfo(True, "Roblox", "RobloxPlayerBeta.exe"),
+            auto_freecam_enabled=False,
+            sleep_fn=lambda _s: None,
+        )
+        addr = ("127.0.0.1", 5006)
+        with patch("freecam_receiver.window_focus.focus_roblox_window", return_value=True):
+            ctrl.handle_action({"action": "start_cine"}, addr)
+        self.assertEqual(
+            driver.events,
+            [("down", "LSHIFT"), ("down", "L"), ("up", "L"), ("up", "LSHIFT")],
+        )
+
+        driver.events.clear()
+        ctrl.handle_action({"action": "reset_cine"}, addr)
+        self.assertEqual(
+            driver.events,
+            [
+                ("release_all",),
+                ("down", "LSHIFT"), ("down", "L"), ("up", "L"), ("up", "LSHIFT"),
+                ("down", "LSHIFT"), ("down", "L"), ("up", "L"), ("up", "LSHIFT"),
+            ],
+        )
+
+        driver.events.clear()
+        ctrl.handle_action({"action": "stop_cine"}, addr)
+        self.assertEqual(
+            driver.events,
+            [
+                ("release_all",),
+                ("down", "LSHIFT"), ("down", "L"), ("up", "L"), ("up", "LSHIFT"),
+            ],
+        )
+
     def test_snapshot_is_lock_free_and_focus_outside_lock(self) -> None:
         driver = FakeDriver()
         lock_held_in_focus = []

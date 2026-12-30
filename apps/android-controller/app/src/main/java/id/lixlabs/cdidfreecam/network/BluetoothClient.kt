@@ -151,6 +151,7 @@ class BluetoothClient(
                             pcIp = pcName,
                             latencyMs = rtt,
                             robloxFocused = parsed.robloxFocused,
+                            robloxRunning = parsed.robloxRunning,
                             recording = parsed.recording,
                             message = parsed.message,
                         )

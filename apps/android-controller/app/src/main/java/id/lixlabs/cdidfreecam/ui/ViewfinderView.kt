@@ -2,8 +2,10 @@ package id.lixlabs.cdidfreecam.ui
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.RectF
 import android.os.SystemClock
 import android.util.AttributeSet
@@ -29,6 +31,11 @@ class ViewfinderView @JvmOverloads constructor(
     private var aspectRatio: Float = 16f / 9f
     private var rollDeg = 0f
     private var flashStartMs = 0L
+
+    @Volatile
+    private var previewBitmap: Bitmap? = null
+    private val srcRect = Rect()
+    private val dstRect = RectF()
 
     private val maskPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = 0xB80D0E10.toInt()
@@ -112,6 +119,11 @@ class ViewfinderView @JvmOverloads constructor(
         invalidate()
     }
 
+    fun setPreviewBitmap(bmp: Bitmap?) {
+        previewBitmap = bmp
+        postInvalidate()
+    }
+
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
         scaleDetector.onTouchEvent(event)
@@ -144,6 +156,20 @@ class ViewfinderView @JvmOverloads constructor(
         val right = left + frameW
         val bottom = top + frameH
         frameRect.set(left, top, right, bottom)
+
+        // Draw live Roblox screen frame (center-cropped into active ratio) behind camera guides.
+        previewBitmap?.takeIf { !it.isRecycled && it.width > 0 && it.height > 0 }?.let { bmp ->
+            val bw = bmp.width.toFloat()
+            val bh = bmp.height.toFloat()
+            val scale = maxOf(frameW / bw, frameH / bh)
+            val cropW = (frameW / scale).toInt().coerceIn(1, bmp.width)
+            val cropH = (frameH / scale).toInt().coerceIn(1, bmp.height)
+            val sx = (bmp.width - cropW) / 2
+            val sy = (bmp.height - cropH) / 2
+            srcRect.set(sx, sy, sx + cropW, sy + cropH)
+            dstRect.set(frameRect)
+            canvas.drawBitmap(bmp, srcRect, dstRect, null)
+        }
 
         // Semi-opaque letterbox/pillarbox matte outside the active crop ratio.
         canvas.drawRect(0f, 0f, w, top, maskPaint)

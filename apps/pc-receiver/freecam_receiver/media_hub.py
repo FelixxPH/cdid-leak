@@ -59,6 +59,24 @@ class MediaHub:
         self._httpd: ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
         self._stop_event = threading.Event()
+        self._preview_lock = threading.Lock()
+        self._preview_cache: tuple[float, bytes, str] | None = None
+
+    def preview_url(self, local_ip: str) -> str:
+        return f"http://{local_ip}:{self.port}/frame.jpg"
+
+    def _get_preview_frame(self) -> tuple[bytes, str] | None:
+        from .capture import capture_roblox_preview_jpeg
+
+        now = time.monotonic()
+        with self._preview_lock:
+            if self._preview_cache is not None and (now - self._preview_cache[0]) < 0.045:
+                return (self._preview_cache[1], self._preview_cache[2])
+        frame = capture_roblox_preview_jpeg(max_width=480, quality=60)
+        if frame is not None:
+            with self._preview_lock:
+                self._preview_cache = (time.monotonic(), frame[0], frame[1])
+        return frame
 
     def start(self) -> None:
         if self._httpd is not None:
@@ -71,12 +89,31 @@ class MediaHub:
                 return
 
             def do_GET(self) -> None:
+                clean_path = self.path.split("?", 1)[0]
+                if clean_path == "/frame.jpg":
+                    frame = hub._get_preview_frame()
+                    if frame is None:
+                        self.send_response(204)
+                        self.end_headers()
+                        return
+                    data, mime = frame
+                    try:
+                        self.send_response(200)
+                        self.send_header("Content-Type", mime)
+                        self.send_header("Content-Length", str(len(data)))
+                        self.send_header("Cache-Control", "no-store")
+                        self.end_headers()
+                        self.wfile.write(data)
+                    except OSError:
+                        pass
+                    return
+
                 prefix = "/media/"
-                if not self.path.startswith(prefix):
+                if not clean_path.startswith(prefix):
                     self.send_response(404)
                     self.end_headers()
                     return
-                media_id = self.path[len(prefix) :].split("?", 1)[0]
+                media_id = clean_path[len(prefix) :]
                 if not media_id.isalnum() or len(media_id) > 32:
                     self.send_response(404)
                     self.end_headers()

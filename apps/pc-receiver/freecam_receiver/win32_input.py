@@ -36,6 +36,7 @@ SCAN_CODES: dict[str, int] = {
     "R": 0x13,
     "X": 0x2D,
     "P": 0x19,
+    "L": 0x26,
     "LSHIFT": 0x2A,
 }
 

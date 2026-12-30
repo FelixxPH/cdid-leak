@@ -381,6 +381,9 @@ def _run_gui(server: FreecamServer, bt_server: BluetoothServer, skip_firewall: b
         if snap.roblox_focused:
             focus_val.configure(text="Fokus", fg=ok)
             focus_dot.itemconfig(focus_oval, fill=ok)
+        elif server._last_roblox_running:
+            focus_val.configure(text="Siap (Start Cine)", fg=accent)
+            focus_dot.itemconfig(focus_oval, fill=accent)
         else:
             focus_val.configure(text="Buka Roblox", fg=text_sub)
             focus_dot.itemconfig(focus_oval, fill=muted)
@@ -434,7 +437,7 @@ def main(argv: list[str] | None = None) -> int:
     controller = FreecamController(
         driver=driver,
         focus_checker=focus.check,
-        auto_freecam_enabled=not args.no_auto_freecam,
+        auto_freecam_enabled=False,
         look_hold_rmb=not args.no_rmb_look,
         media_hub=media_hub,
     )

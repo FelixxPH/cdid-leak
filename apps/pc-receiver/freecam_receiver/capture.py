@@ -45,7 +45,7 @@ def _png_chunk(chunk_type: bytes, data: bytes) -> bytes:
     return struct.pack(">I", len(data)) + chunk_type + data + struct.pack(">I", crc)
 
 
-def encode_png_rgb(width: int, height: int, rgb_bytes: bytes) -> bytes:
+def encode_png_rgb(width: int, height: int, rgb_bytes: bytes, compress_level: int = 6) -> bytes:
     """Encode packed 24-bit RGB bytes (width * height * 3) into PNG without external libraries."""
     stride = width * 3
     if len(rgb_bytes) != stride * height:
@@ -61,7 +61,7 @@ def encode_png_rgb(width: int, height: int, rgb_bytes: bytes) -> bytes:
         dst += stride
 
     ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
-    idat = zlib.compress(bytes(raw), level=6)
+    idat = zlib.compress(bytes(raw), level=compress_level)
     return b"\x89PNG\r\n\x1a\n" + _png_chunk(b"IHDR", ihdr) + _png_chunk(b"IDAT", idat) + _png_chunk(b"IEND", b"")
 
 
@@ -173,6 +173,112 @@ def capture_roblox_photo(aspect: str = "16:9", out_dir: Path | None = None) -> P
             counter += 1
         path.write_bytes(png_data)
         return path
+    finally:
+        gdi32.SelectObject(mem_dc, old_bmp)
+        gdi32.DeleteObject(bmp)
+        gdi32.DeleteDC(mem_dc)
+        user32.ReleaseDC(0, screen_dc)
+
+
+def capture_roblox_preview_jpeg(max_width: int = 640, quality: int = 60) -> tuple[bytes, str] | None:
+    """Capture and downscale the Roblox window into JPEG bytes for live phone viewfinder preview."""
+    if sys.platform != "win32":
+        return None
+    import ctypes
+    from ctypes import wintypes
+
+    from .window_focus import find_roblox_hwnd
+
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
+
+    hwnd = find_roblox_hwnd()
+    if not hwnd:
+        return None
+
+    rect = wintypes.RECT()
+    if not user32.GetWindowRect(hwnd, ctypes.byref(rect)):
+        return None
+    src_w = rect.right - rect.left
+    src_h = rect.bottom - rect.top
+    if src_w < 32 or src_h < 32:
+        return None
+
+    scale = min(1.0, max_width / float(src_w))
+    dst_w = max(1, int(round(src_w * scale)))
+    dst_h = max(1, int(round(src_h * scale)))
+
+    screen_dc = user32.GetDC(0)
+    if not screen_dc:
+        return None
+    mem_dc = gdi32.CreateCompatibleDC(screen_dc)
+    bmp = gdi32.CreateCompatibleBitmap(screen_dc, dst_w, dst_h)
+    if not mem_dc or not bmp:
+        if bmp:
+            gdi32.DeleteObject(bmp)
+        if mem_dc:
+            gdi32.DeleteDC(mem_dc)
+        user32.ReleaseDC(0, screen_dc)
+        return None
+
+    old_bmp = gdi32.SelectObject(mem_dc, bmp)
+    try:
+        gdi32.SetStretchBltMode(mem_dc, 3)  # COLORONCOLOR (fast for live preview)
+        SRCCOPY = 0x00CC0020
+        if not gdi32.StretchBlt(
+            mem_dc,
+            0,
+            0,
+            dst_w,
+            dst_h,
+            screen_dc,
+            rect.left,
+            rect.top,
+            src_w,
+            src_h,
+            SRCCOPY,
+        ):
+            return None
+
+        class _BITMAPINFOHEADER(ctypes.Structure):
+            _fields_ = [
+                ("biSize", wintypes.DWORD),
+                ("biWidth", ctypes.c_long),
+                ("biHeight", ctypes.c_long),
+                ("biPlanes", wintypes.WORD),
+                ("biBitCount", wintypes.WORD),
+                ("biCompression", wintypes.DWORD),
+                ("biSizeImage", wintypes.DWORD),
+                ("biXPelsPerMeter", ctypes.c_long),
+                ("biYPelsPerMeter", ctypes.c_long),
+                ("biClrUsed", wintypes.DWORD),
+                ("biClrImportant", wintypes.DWORD),
+            ]
+
+        class _BITMAPINFO(ctypes.Structure):
+            _fields_ = [
+                ("bmiHeader", _BITMAPINFOHEADER),
+                ("bmiColors", wintypes.DWORD * 3),
+            ]
+
+        bmi = _BITMAPINFO()
+        bmi.bmiHeader.biSize = ctypes.sizeof(_BITMAPINFOHEADER)
+        bmi.bmiHeader.biWidth = dst_w
+        bmi.bmiHeader.biHeight = -dst_h
+        bmi.bmiHeader.biPlanes = 1
+        bmi.bmiHeader.biBitCount = 32
+        bmi.bmiHeader.biCompression = 0
+
+        buf = ctypes.create_string_buffer(dst_w * dst_h * 4)
+        if gdi32.GetDIBits(mem_dc, bmp, 0, dst_h, buf, ctypes.byref(bmi), 0) != dst_h:
+            return None
+
+        bgra = memoryview(buf.raw)
+        rgb = bytearray(dst_w * dst_h * 3)
+        rgb[0::3] = bgra[2::4]
+        rgb[1::3] = bgra[1::4]
+        rgb[2::3] = bgra[0::4]
+        return (encode_png_rgb(dst_w, dst_h, bytes(rgb), compress_level=1), "image/png")
     finally:
         gdi32.SelectObject(mem_dc, old_bmp)
         gdi32.DeleteObject(bmp)

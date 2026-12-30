@@ -9,7 +9,7 @@ a = Analysis(
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=["unittest", "pydoc", "doctest", "xmlrpc", "test"],
+    excludes=["unittest", "pydoc", "doctest", "xmlrpc", "test", "PIL", "Pillow", "numpy"],
     noarchive=False,
 )
 pyz = PYZ(a.pure)

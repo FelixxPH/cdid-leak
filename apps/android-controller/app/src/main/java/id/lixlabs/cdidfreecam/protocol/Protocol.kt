@@ -29,12 +29,14 @@ object Protocol {
 
     data class StatusPacket(
         val robloxFocused: Boolean,
+        val robloxRunning: Boolean,
         val connected: Boolean,
         val autoFreecamTriggered: Boolean,
         val recording: Boolean,
         val pingTs: Long?,
         val message: String,
         val lastMedia: RemoteMedia?,
+        val previewUrl: String,
     )
 
     fun encodeDiscover(): ByteArray =
@@ -174,12 +176,14 @@ object Protocol {
             }
             StatusPacket(
                 robloxFocused = obj.optBoolean("roblox_focused", false),
+                robloxRunning = obj.optBoolean("roblox_running", false),
                 connected = obj.optBoolean("connected", false),
                 autoFreecamTriggered = obj.optBoolean("auto_freecam_triggered", false),
                 recording = obj.optBoolean("recording", false),
                 pingTs = pingTs,
                 message = obj.optString("message", ""),
                 lastMedia = remoteMedia,
+                previewUrl = obj.optString("preview_url", ""),
             )
         } catch (_: Exception) {
             null

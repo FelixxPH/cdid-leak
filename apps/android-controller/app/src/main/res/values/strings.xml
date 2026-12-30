@@ -4,12 +4,15 @@
     <string name="status_searching">Mencari...</string>
     <string name="focus_waiting">-</string>
     <string name="focus_ok">Roblox</string>
+    <string name="focus_ready">Roblox Siap</string>
     <string name="focus_lost">Buka Roblox</string>
     <string name="recenter">Reset</string>
     <string name="btn_grid">Grid</string>
-    <string name="btn_freecam">P</string>
+    <string name="btn_freecam">Stop</string>
     <string name="btn_ip">IP</string>
     <string name="btn_close">Tutup</string>
+    <string name="btn_start_cine">Start Cine</string>
+    <string name="cine_warning">Pastikan mode freecam / cinematic di CDID sedang MATI sebelum menekan Start Cine.</string>
     <string name="mode_photo">FOTO</string>
     <string name="mode_video">VIDEO</string>
     <string name="zoom_05">0.5x</string>

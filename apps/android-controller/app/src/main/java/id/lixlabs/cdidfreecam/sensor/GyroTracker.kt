@@ -27,10 +27,10 @@ class GyroTracker(
     var sensitivity: Float = 1.0f
 
     @Volatile
-    var deadzone: Float = 0.018f
+    var deadzone: Float = 0.025f
 
     @Volatile
-    var smoothingAlpha: Float = 0.28f
+    var smoothingAlpha: Float = 0.22f
 
     @Volatile
     var currentRollDegrees: Float = 0f
@@ -150,12 +150,12 @@ class GyroTracker(
             (deltaNs / 1_000_000_000f).coerceIn(0f, 0.05f)
         }
 
-        // Remap device gyroscope axes across all 4 screen orientations.
+        // Right-hand-rule mapping so tilting phone UP looks UP and panning LEFT looks LEFT.
         val rawX = event.values[0]
         val rawY = event.values[1]
         val (yawRate, pitchRate) = when (rotationProvider()) {
-            Surface.ROTATION_0 -> Pair(rawY, rawX)
-            Surface.ROTATION_180 -> Pair(-rawY, -rawX)
+            Surface.ROTATION_0 -> Pair(-rawY, rawX)
+            Surface.ROTATION_180 -> Pair(rawY, -rawX)
             Surface.ROTATION_270 -> Pair(-rawX, -rawY)
             else -> Pair(rawX, rawY)
         }
@@ -190,8 +190,8 @@ class GyroTracker(
             filteredPitch += alpha * (adjPitch - filteredPitch)
 
             val gain = BASE_PX_PER_RAD * sensitivity.coerceIn(0.2f, 3.0f)
-            accDx = (accDx + (-filteredYaw * dt * gain)).coerceIn(-120f, 120f)
-            accDy = (accDy + (-filteredPitch * dt * gain)).coerceIn(-120f, 120f)
+            accDx = (accDx + (filteredYaw * dt * gain)).coerceIn(-120f, 120f)
+            accDy = (accDy + (filteredPitch * dt * gain)).coerceIn(-120f, 120f)
         }
     }
 
@@ -274,10 +274,10 @@ class GyroTracker(
 
     companion object {
         private const val CALIBRATION_SAMPLES = 16
-        private const val BASE_PX_PER_RAD = 460f
+        private const val BASE_PX_PER_RAD = 360f
         private const val MAX_ROLL_DEG = 42f
-        private const val FLAT_THRESHOLD_DEG = 3.5f
-        private const val ROLL_DEADBAND_DEG = 2.0f
-        private const val ROLL_SPEED_DEG_PER_SEC = 48f
+        private const val FLAT_THRESHOLD_DEG = 8.0f
+        private const val ROLL_DEADBAND_DEG = 2.5f
+        private const val ROLL_SPEED_DEG_PER_SEC = 42f
     }
 }

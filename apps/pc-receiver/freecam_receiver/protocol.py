@@ -29,6 +29,9 @@ ALLOWED_ACTIONS = frozenset(
         "speed_step_down",
         "capture_photo",
         "toggle_video",
+        "start_cine",
+        "reset_cine",
+        "stop_cine",
     }
 )
 ALLOWED_ASPECTS = frozenset({"16:9", "9:16", "4:3", "1:1", "21:9"})
@@ -200,11 +203,14 @@ def encode_status(
     message: str = "",
     recording: bool = False,
     last_media: dict[str, Any] | None = None,
+    preview_url: str = "",
+    roblox_running: bool = False,
 ) -> bytes:
     payload: dict[str, Any] = {
         "v": PROTOCOL_VERSION,
         "type": "status",
         "roblox_focused": bool(roblox_focused),
+        "roblox_running": bool(roblox_running),
         "connected": bool(connected),
         "auto_freecam_triggered": bool(auto_freecam_triggered),
         "recording": bool(recording),
@@ -216,4 +222,6 @@ def encode_status(
         payload["message"] = message[:120]
     if last_media is not None:
         payload["last_media"] = last_media
+    if preview_url:
+        payload["preview_url"] = preview_url
     return json.dumps(payload, separators=(",", ":")).encode("utf-8")

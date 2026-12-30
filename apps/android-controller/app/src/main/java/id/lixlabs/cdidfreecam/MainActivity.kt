@@ -28,6 +28,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import id.lixlabs.cdidfreecam.databinding.ActivityMainBinding
 import id.lixlabs.cdidfreecam.databinding.DialogManualIpBinding
 import id.lixlabs.cdidfreecam.media.MediaSyncManager
+import id.lixlabs.cdidfreecam.media.PreviewStreamClient
 import id.lixlabs.cdidfreecam.media.SavedMedia
 import id.lixlabs.cdidfreecam.network.ConnectionState
 import id.lixlabs.cdidfreecam.network.TransportManager
@@ -46,6 +47,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var gyro: GyroTracker
     private lateinit var transport: TransportManager
     private lateinit var mediaSync: MediaSyncManager
+    private lateinit var previewStream: PreviewStreamClient
 
     private val prefs by lazy { getSharedPreferences("cdid_freecam", Context.MODE_PRIVATE) }
     private val joystickKeys = Collections.synchronizedSet(mutableSetOf<String>())
@@ -63,6 +65,7 @@ class MainActivity : AppCompatActivity() {
     private var isVideoMode = false
     private var isRecording = false
     private var recStartedAtMs = 0L
+    private var cineStarted = false
 
     private var orientationListener: OrientationEventListener? = null
     private var pendingOrientation: Int = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
@@ -99,6 +102,7 @@ class MainActivity : AppCompatActivity() {
             aspectManuallyChosen = st.getBoolean("aspect_manual", false)
             isVideoMode = st.getBoolean("video_mode", false)
             targetZoomStep = st.getFloat("zoom_step", 0f)
+            cineStarted = st.getBoolean("cine_started", false)
             binding.viewfinderView.showGrid = st.getBoolean("show_grid", true)
             st.getString("media_uri")?.let { latestMediaUri = Uri.parse(it) }
             latestMediaKind = st.getString("media_kind", "")
@@ -121,6 +125,9 @@ class MainActivity : AppCompatActivity() {
         mediaSync = MediaSyncManager(this) { saved ->
             runOnUiThread { onMediaSaved(saved) }
         }
+        previewStream = PreviewStreamClient { bmp ->
+            binding.viewfinderView.setPreviewBitmap(bmp)
+        }
 
         transport = TransportManager(
             context = this,
@@ -128,8 +135,8 @@ class MainActivity : AppCompatActivity() {
             zoomDeltaProvider = { consumeZoomDelta() },
             keysProvider = { currentKeysSnapshot() },
             speedProvider = { "normal" },
-            gyroOnProvider = { gyro.enabled },
-            autoFreecamProvider = { true },
+            gyroOnProvider = { cineStarted && gyro.enabled },
+            autoFreecamProvider = { false },
             lookHoldRmbProvider = { true },
             onState = { st -> runOnUiThread { renderState(st) } },
         )
@@ -138,6 +145,7 @@ class MainActivity : AppCompatActivity() {
         renderZoomUi()
         renderAspectUi()
         renderModeUi()
+        renderGateUi()
         binding.btnGrid.isSelected = binding.viewfinderView.showGrid
         if (latestMediaUri != null && latestMediaKind == "photo") {
             binding.ivGalleryThumb.setImageURI(latestMediaUri)
@@ -154,6 +162,7 @@ class MainActivity : AppCompatActivity() {
         outState.putInt("aspect_idx", aspectIndex)
         outState.putBoolean("aspect_manual", aspectManuallyChosen)
         outState.putBoolean("video_mode", isVideoMode)
+        outState.putBoolean("cine_started", cineStarted)
         outState.putFloat("zoom_step", targetZoomStep)
         outState.putBoolean("show_grid", binding.viewfinderView.showGrid)
         outState.putString("media_uri", latestMediaUri?.toString())
@@ -167,10 +176,12 @@ class MainActivity : AppCompatActivity() {
         orientationListener?.enable()
         gyro.start()
         transport.start()
+        if (cineStarted) previewStream.start()
         uiHandler.post(viewfinderTick)
     }
 
     override fun onPause() {
+        previewStream.stop()
         orientationListener?.disable()
         uiHandler.removeCallbacks(viewfinderTick)
         binding.vvPreview.stopPlayback()
@@ -275,10 +286,15 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun currentKeysSnapshot(): Set<String> {
+        if (!cineStarted) return emptySet()
         val out = mutableSetOf<String>()
         synchronized(joystickKeys) { out.addAll(joystickKeys) }
         gyro.pollRollKey()?.let { out.add(it) }
         return out
+    }
+
+    private fun renderGateUi() {
+        binding.cineGateOverlay.visibility = if (cineStarted) View.GONE else View.VISIBLE
     }
 
     // Step wheel notches at ~30 Hz so lens preset jumps zoom smoothly instead of snapping.
@@ -390,14 +406,28 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        binding.btnStartCine.setOnClickListener {
+            cineStarted = true
+            gyro.recenter()
+            setZoomTarget(STEP_1X)
+            renderGateUi()
+            previewStream.start()
+            transport.sendAction("start_cine")
+        }
+
+        binding.btnGateIp.setOnClickListener { showManualIpDialog() }
+
         binding.btnFreecam.setOnClickListener {
-            transport.sendAction("toggle_freecam")
+            cineStarted = false
+            previewStream.stop()
+            renderGateUi()
+            transport.sendAction("stop_cine")
         }
 
         binding.btnRecenter.setOnClickListener {
             gyro.recenter()
             setZoomTarget(STEP_1X)
-            transport.sendAction("reset_roll_r")
+            transport.sendAction("reset_cine")
         }
 
         binding.btnManualIp.setOnClickListener { showManualIpDialog() }
@@ -409,7 +439,11 @@ class MainActivity : AppCompatActivity() {
         if (st.connected) {
             val rtt = if (st.latencyMs >= 0) " · ${st.latencyMs}ms" else ""
             binding.tvStatus.text = "${st.transport} · ${st.pcIp}$rtt"
+            binding.tvGateStatus.text = "${st.transport} · ${st.pcIp}$rtt"
             binding.viewStatusDot.setBackgroundResource(R.drawable.dot_ok)
+            if (st.previewUrl.isNotEmpty()) {
+                previewStream.setUrl(st.previewUrl)
+            }
             if (st.recording != isRecording) {
                 isRecording = st.recording
                 if (isRecording) recStartedAtMs = SystemClock.elapsedRealtime()
@@ -418,6 +452,7 @@ class MainActivity : AppCompatActivity() {
             st.lastMedia?.let { mediaSync.fetchIfNew(it) }
         } else {
             binding.tvStatus.text = getString(R.string.status_searching)
+            binding.tvGateStatus.text = getString(R.string.status_searching)
             binding.viewStatusDot.setBackgroundResource(R.drawable.dot_warn)
         }
 
@@ -429,6 +464,10 @@ class MainActivity : AppCompatActivity() {
             st.robloxFocused -> {
                 binding.tvFocus.text = getString(R.string.focus_ok)
                 binding.tvFocus.setTextColor(ContextCompat.getColor(this, R.color.fc_ok))
+            }
+            st.robloxRunning -> {
+                binding.tvFocus.text = getString(R.string.focus_ready)
+                binding.tvFocus.setTextColor(ContextCompat.getColor(this, R.color.fc_accent))
             }
             else -> {
                 binding.tvFocus.text = getString(R.string.focus_lost)

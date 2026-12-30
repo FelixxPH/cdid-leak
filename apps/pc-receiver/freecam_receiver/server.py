@@ -9,6 +9,7 @@ from typing import Any
 
 from .controller import ControllerSnapshot, FreecamController
 from .media_hub import MediaHub
+from .window_focus import find_roblox_hwnd
 from .protocol import (
     CONTROL_PORT,
     DISCOVERY_PORT,
@@ -64,6 +65,8 @@ class FreecamServer:
         self._last_sent_focus: bool | None = None
         self._last_peer_addr: tuple[str, int] | None = None
         self._last_beacon_at = 0.0
+        self._last_roblox_running = False
+        self._last_roblox_scan_at = 0.0
 
     def start(self) -> None:
         if self._threads:
@@ -139,9 +142,11 @@ class FreecamServer:
         if sock is None:
             return
         last_media = None
+        preview_url = ""
         if self.media_hub is not None:
             local_ip = get_local_ip_for(addr[0])
             last_media = self.media_hub.latest_payload(local_ip)
+            preview_url = self.media_hub.preview_url(local_ip)
 
         payload = encode_status(
             roblox_focused=status["roblox_focused"],
@@ -152,6 +157,8 @@ class FreecamServer:
             message=status.get("message", ""),
             recording=status.get("recording", False),
             last_media=last_media,
+            preview_url=preview_url,
+            roblox_running=status["roblox_focused"] or self._last_roblox_running,
         )
         try:
             sock.sendto(payload, addr)
@@ -251,6 +258,9 @@ class FreecamServer:
                 )
 
             now = time.monotonic()
+            if (now - self._last_roblox_scan_at) >= 1.0:
+                self._last_roblox_scan_at = now
+                self._last_roblox_running = find_roblox_hwnd() != 0
             snap = self.controller.snapshot()
             if not snap.connected and self._discovery_sock is not None and (now - self._last_beacon_at) >= 1.5:
                 self._last_beacon_at = now

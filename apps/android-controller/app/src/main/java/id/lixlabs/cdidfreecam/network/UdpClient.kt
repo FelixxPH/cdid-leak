@@ -25,8 +25,10 @@ data class ConnectionState(
     val pcPort: Int = Protocol.CONTROL_PORT,
     val latencyMs: Long = -1L,
     val robloxFocused: Boolean = false,
+    val robloxRunning: Boolean = false,
     val recording: Boolean = false,
     val lastMedia: Protocol.RemoteMedia? = null,
+    val previewUrl: String = "",
     val message: String = "Mencari PC...",
 )
 
@@ -275,8 +277,10 @@ class UdpClient(
                         pcPort = targetPort,
                         latencyMs = rtt,
                         robloxFocused = status.robloxFocused,
+                        robloxRunning = status.robloxRunning,
                         recording = status.recording,
                         lastMedia = status.lastMedia ?: state.lastMedia,
+                        previewUrl = status.previewUrl.ifEmpty { state.previewUrl },
                         message = status.message.ifEmpty {
                             if (status.robloxFocused) "Terhubung" else "Roblox tidak fokus"
                         },

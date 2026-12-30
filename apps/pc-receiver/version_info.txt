@@ -1,8 +1,8 @@
 # UTF-8
 VSVersionInfo(
   ffi=FixedFileInfo(
-    filevers=(1, 0, 5, 0),
-    prodvers=(1, 0, 5, 0),
+    filevers=(1, 0, 6, 0),
+    prodvers=(1, 0, 6, 0),
     mask=0x3f,
     flags=0x0,
     OS=0x40004,
@@ -17,12 +17,12 @@ VSVersionInfo(
         [
           StringStruct('CompanyName', 'LixLabs'),
           StringStruct('FileDescription', 'CDID Freecam Controller Receiver'),
-          StringStruct('FileVersion', '1.0.5.0'),
+          StringStruct('FileVersion', '1.0.6.0'),
           StringStruct('InternalName', 'cdid-freecam-pc'),
           StringStruct('LegalCopyright', 'Copyright (c) 2026 LixLabs'),
           StringStruct('OriginalFilename', 'cdid-freecam-pc.exe'),
           StringStruct('ProductName', 'LixLabs CDID Freecam Controller'),
-          StringStruct('ProductVersion', '1.0.5.0')
+          StringStruct('ProductVersion', '1.0.6.0')
         ]
       )
     ]),
