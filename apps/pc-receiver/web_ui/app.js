@@ -17,14 +17,13 @@
   const btnStartCine = document.getElementById('btnStartCine');
   const btnAspect = document.getElementById('btnAspect');
   const btnGrid = document.getElementById('btnGrid');
+  const btnFlipY = document.getElementById('btnFlipY');
   const btnCal = document.getElementById('btnCal');
   const btnReset = document.getElementById('btnReset');
   const btnStop = document.getElementById('btnStop');
   const btnFull = document.getElementById('btnFull');
   const joystick = document.getElementById('joystick');
   const joyKnob = document.getElementById('joyKnob');
-  const btnUp = document.getElementById('btnUp');
-  const btnDown = document.getElementById('btnDown');
   const zoomReadout = document.getElementById('zoomReadout');
   const lensBtns = Array.from(document.querySelectorAll('.lens-btn'));
   const btnModePhoto = document.getElementById('btnModePhoto');
@@ -60,6 +59,7 @@
   let zoomDiv = 0;
 
   let gyroReady = false;
+  let invertY = localStorage.getItem('cdid_invert_y') === '1';
   let basePxPerRad = Number(localStorage.getItem('cdid_px_per_rad') || '360');
   if (!Number.isFinite(basePxPerRad) || basePxPerRad < 140 || basePxPerRad > 900) {
     basePxPerRad = 360;
@@ -74,9 +74,14 @@
   let measurePitch = false;
   let measureRad = 0;
   let measureDy = 0;
+  let neutralRollDeg = null;
+  let latestRollDeg = 0;
+  let targetRollDeg = 0;
+  let virtualRollDeg = 0;
+  let activeRollKey = null;
+  let wasTilted = false;
 
   let joyKeys = new Set();
-  let altKeys = new Set();
   let latestMedia = null;
   let previewImgBmp = null;
   let frameInFlight = false;
@@ -140,10 +145,24 @@
     }
   }
 
+  function resetMotionState() {
+    filteredYaw = 0;
+    filteredPitch = 0;
+    accDx = 0;
+    accDy = 0;
+    lastMotionTs = 0;
+    neutralRollDeg = latestRollDeg;
+    targetRollDeg = 0;
+    virtualRollDeg = 0;
+    activeRollKey = null;
+    wasTilted = false;
+  }
+
   function connectWs() {
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
     ws = new WebSocket(`${proto}//${location.host}/ws`);
     ws.onopen = () => {
+      seq = 0;
       sendJson({ v: 1, type: 'hello', client_id: clientId, auto_freecam: false, look_hold_rmb: true });
       updateStatusUi({ connected: true, roblox_focused: false, roblox_running: false });
     };
@@ -191,6 +210,9 @@
       } else {
         gyroReady = typeof DeviceMotionEvent !== 'undefined';
       }
+      if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+        await DeviceOrientationEvent.requestPermission();
+      }
     } catch (_err) {
       gyroReady = false;
     }
@@ -210,7 +232,7 @@
   }
 
   window.addEventListener('devicemotion', (ev) => {
-    if (!cineStarted || !ev.rotationRate) return;
+    if (!cineStarted || document.hidden || !ev.rotationRate) return;
     const now = performance.now();
     if (!lastMotionTs) {
       lastMotionTs = now;
@@ -219,7 +241,7 @@
     const dt = Math.min(0.05, Math.max(0, (now - lastMotionTs) / 1000));
     lastMotionTs = now;
 
-    // Browser rotationRate is deg/s; convert to rad/s and remap for screen orientation.
+    // Browser rotationRate is deg/s; convert to rad/s and remap so phone UP -> camera UP (negative Win32 dy).
     const degToRad = Math.PI / 180;
     const rAlpha = (ev.rotationRate.alpha || 0) * degToRad;
     const rBeta = (ev.rotationRate.beta || 0) * degToRad;
@@ -228,17 +250,18 @@
     let pitchRate = 0;
     if (angle === 0) {
       yawRate = -rBeta;
-      pitchRate = rAlpha;
+      pitchRate = -rAlpha;
     } else if (angle === 180) {
       yawRate = rBeta;
-      pitchRate = -rAlpha;
+      pitchRate = rAlpha;
     } else if (angle === 270) {
       yawRate = -rAlpha;
-      pitchRate = -rBeta;
+      pitchRate = rBeta;
     } else {
       yawRate = rAlpha;
-      pitchRate = rBeta;
+      pitchRate = -rBeta;
     }
+    if (invertY) pitchRate = -pitchRate;
 
     if (calStage === 1) return;
     const dz = 0.025;
@@ -252,6 +275,52 @@
     accDx = Math.max(-120, Math.min(120, accDx + filteredYaw * dt * basePxPerRad));
     accDy = Math.max(-120, Math.min(120, accDy + stepDy));
   }, { passive: true });
+
+  // Sideways phone tilt drives cinematic roll (Z / C) with automatic level reset (R).
+  window.addEventListener('deviceorientation', (ev) => {
+    if (typeof ev.gamma !== 'number' || typeof ev.beta !== 'number') return;
+    const angle = ((screenAngle() % 360) + 360) % 360;
+    let rollDeg = 0;
+    if (angle === 0) rollDeg = ev.gamma;
+    else if (angle === 180) rollDeg = -ev.gamma;
+    else if (angle === 90) rollDeg = ev.beta;
+    else rollDeg = -ev.beta;
+
+    latestRollDeg = rollDeg;
+    if (!cineStarted || calStage === 1 || document.hidden) return;
+    if (neutralRollDeg === null) neutralRollDeg = rollDeg;
+    const rel = Math.max(-42, Math.min(42, rollDeg - neutralRollDeg));
+    targetRollDeg += 0.25 * (rel - targetRollDeg);
+
+    if (Math.abs(targetRollDeg) < 9.0) {
+      if (wasTilted) {
+        wasTilted = false;
+        virtualRollDeg = 0;
+        activeRollKey = null;
+        sendAction('reset_roll_r');
+      }
+      return;
+    }
+
+    wasTilted = true;
+    const err = targetRollDeg - virtualRollDeg;
+    if (err > 3.0) {
+      activeRollKey = 'C';
+      virtualRollDeg = Math.min(targetRollDeg, virtualRollDeg + 1.2);
+    } else if (err < -3.0) {
+      activeRollKey = 'Z';
+      virtualRollDeg = Math.max(targetRollDeg, virtualRollDeg - 1.2);
+    } else {
+      activeRollKey = null;
+    }
+  }, { passive: true });
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      resetMotionState();
+      joyKeys = new Set();
+    }
+  });
 
   function renderZoomUi() {
     const mult = Math.min(4.0, Math.max(0.4, Math.pow(2, targetZoom / 6)));
@@ -300,11 +369,13 @@
 
   function startCalibration() {
     clearCalTimers();
+    resetMotionState();
     measurePitch = false;
     calStage = 1;
     renderCalUi();
     calTimers.push(setTimeout(() => sendAction('calibrate_pitch'), 400));
     calTimers.push(setTimeout(() => {
+      resetMotionState();
       calStage = 2;
       renderCalUi();
     }, 2100));
@@ -314,11 +385,19 @@
   btnStartCine.addEventListener('click', async () => {
     await requestMotionPermission();
     cineStarted = true;
+    resetMotionState();
     gateOverlay.classList.add('hidden');
     targetZoom = 0;
     renderZoomUi();
     sendAction('start_cine');
     startCalibration();
+  });
+
+  btnFlipY.classList.toggle('is-active', invertY);
+  btnFlipY.addEventListener('click', () => {
+    invertY = !invertY;
+    localStorage.setItem('cdid_invert_y', invertY ? '1' : '0');
+    btnFlipY.classList.toggle('is-active', invertY);
   });
 
   btnCal.addEventListener('click', () => {
@@ -353,6 +432,7 @@
   });
 
   btnReset.addEventListener('click', () => {
+    resetMotionState();
     targetZoom = 0;
     renderZoomUi();
     sendAction('reset_cine');
@@ -360,6 +440,7 @@
 
   btnStop.addEventListener('click', () => {
     clearCalTimers();
+    resetMotionState();
     calStage = 0;
     renderCalUi();
     cineStarted = false;
@@ -480,24 +561,6 @@
   joystick.addEventListener('pointerup', resetJoystick);
   joystick.addEventListener('pointercancel', resetJoystick);
 
-  function bindHoldKey(btn, key) {
-    const down = (e) => {
-      e.preventDefault();
-      altKeys.add(key);
-      btn.classList.add('is-active');
-    };
-    const up = () => {
-      altKeys.delete(key);
-      btn.classList.remove('is-active');
-    };
-    btn.addEventListener('pointerdown', down);
-    btn.addEventListener('pointerup', up);
-    btn.addEventListener('pointercancel', up);
-    btn.addEventListener('pointerleave', up);
-  }
-  bindHoldKey(btnUp, 'E');
-  bindHoldKey(btnDown, 'Q');
-
   // Touch drag look fallback + pinch-to-zoom on viewfinder
   canvas.addEventListener('pointerdown', (e) => {
     touchPoints.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -556,7 +619,9 @@
     accDx = 0;
     accDy = 0;
     seq += 1;
-    const keys = cineStarted ? Array.from(new Set([...joyKeys, ...altKeys])) : [];
+    const keys = cineStarted && calStage !== 1 && !document.hidden
+      ? Array.from(new Set(activeRollKey ? [...joyKeys, activeRollKey] : [...joyKeys]))
+      : [];
     sendJson({
       v: 1,
       type: 'input',
@@ -565,7 +630,8 @@
       keys,
       gyro_dx: Number(dx.toFixed(2)),
       gyro_dy: Number(dy.toFixed(2)),
-      gyro_on: cineStarted && calStage !== 1 && (gyroReady || dragPointerId !== null || Math.abs(dx) > 0 || Math.abs(dy) > 0),
+      // Keep RMB steadily held while cine mode is active so camera never flickers/snaps.
+      gyro_on: cineStarted && calStage !== 1 && !document.hidden,
       speed: 'normal',
       look_hold_rmb: true,
       zoom_delta: zoomDelta,
