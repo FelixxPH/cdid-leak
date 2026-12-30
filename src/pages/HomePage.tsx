@@ -259,7 +259,7 @@ export function HomePage() {
     const legacyKey = searchParams.get('car');
     if (!legacyKey) return;
     const slug = catalog.keyToSlug.get(legacyKey.toLowerCase());
-    if (slug) navigate(`/car/${slug}/`, { replace: true });
+    if (slug) navigate(`/car/${slug}`, { replace: true });
   }, [catalog, searchParams, navigate]);
 
   useEffect(() => {

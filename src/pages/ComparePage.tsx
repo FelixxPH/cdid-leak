@@ -300,7 +300,7 @@ export function ComparePage() {
 
               return (
                 <article key={car.slug} className="compare-car-card">
-                  <Link className="compare-car-media" to={`/car/${car.slug}/`}>
+                  <Link className="compare-car-media" to={`/car/${car.slug}`}>
                     {car.imgId ? (
                       <img
                         src={`/assets/${car.imgId}.webp`}
@@ -317,7 +317,7 @@ export function ComparePage() {
                     )}
                   </Link>
                   <div className="compare-car-body">
-                    <Link className="compare-car-title" to={`/car/${car.slug}/`} title={car.name}>
+                    <Link className="compare-car-title" to={`/car/${car.slug}`} title={car.name}>
                       {car.name}
                     </Link>
                     <span className="compare-car-price tabular">{formatRupiah(car.cost)}</span>

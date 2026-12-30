@@ -807,7 +807,7 @@ export function CarDetailPage() {
               <li key={item.slug}>
                 <Link
                   className="rel-item"
-                  to={`/car/${item.slug}/`}
+                  to={`/car/${item.slug}`}
                   onMouseEnter={() => prefetchCarDetail(item.slug)}
                   onFocus={() => prefetchCarDetail(item.slug)}
                 >

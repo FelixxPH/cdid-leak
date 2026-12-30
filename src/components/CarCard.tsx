@@ -29,7 +29,7 @@ export function CarCard({ car, index = 0 }: CarCardProps) {
     >
       <Link
         className="card"
-        to={`/car/${car.slug}/`}
+        to={`/car/${car.slug}`}
         onMouseEnter={handlePrefetch}
         onFocus={handlePrefetch}
       >

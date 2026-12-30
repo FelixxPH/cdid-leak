@@ -67,6 +67,21 @@ CF_HEADERS = """/*
 /index.html
   Cache-Control: public, max-age=0, must-revalidate
 
+/car/*
+  Cache-Control: public, max-age=0, must-revalidate
+
+/boxes
+  Cache-Control: public, max-age=0, must-revalidate
+
+/boxes/*
+  Cache-Control: public, max-age=0, must-revalidate
+
+/compare
+  Cache-Control: public, max-age=0, must-revalidate
+
+/compare/*
+  Cache-Control: public, max-age=0, must-revalidate
+
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
 
@@ -995,7 +1010,7 @@ def tulis_sitemap(daftar_mobil: list[dict], mtime: float) -> None:
         f"<url><loc>{CANONICAL_BASE}/guide</loc><lastmod>{day}</lastmod></url>",
     ]
     entri.extend(
-        f"<url><loc>{CANONICAL_BASE}/car/{m['slug']}/</loc><lastmod>{day}</lastmod></url>"
+        f"<url><loc>{CANONICAL_BASE}/car/{m['slug']}</loc><lastmod>{day}</lastmod></url>"
         for m in daftar_mobil
     )
     xml = (
