@@ -15,6 +15,8 @@
   const httpsNotice = document.getElementById('httpsNotice');
   const httpsJump = document.getElementById('httpsJump');
   const btnStartCine = document.getElementById('btnStartCine');
+  const btnMenu = document.getElementById('btnMenu');
+  const menuPanel = document.getElementById('menuPanel');
   const btnAspect = document.getElementById('btnAspect');
   const btnGrid = document.getElementById('btnGrid');
   const btnFlipY = document.getElementById('btnFlipY');
@@ -25,6 +27,7 @@
   const joystick = document.getElementById('joystick');
   const joyKnob = document.getElementById('joyKnob');
   const zoomReadout = document.getElementById('zoomReadout');
+  const zoomSlider = document.getElementById('zoomSlider');
   const lensBtns = Array.from(document.querySelectorAll('.lens-btn'));
   const btnModePhoto = document.getElementById('btnModePhoto');
   const btnModeVideo = document.getElementById('btnModeVideo');
@@ -338,10 +341,17 @@
   function renderZoomUi() {
     const mult = Math.min(4.0, Math.max(0.4, Math.pow(2, targetZoom / 6)));
     zoomReadout.textContent = `${mult.toFixed(1)}x`;
+    if (zoomSlider) zoomSlider.value = String(targetZoom);
     lensBtns.forEach((btn) => {
       const step = Number(btn.dataset.step);
-      btn.classList.toggle('is-active', Math.abs(targetZoom - step) < 1.5);
+      btn.classList.toggle('is-active', Math.abs(targetZoom - step) < 1.2);
     });
+  }
+
+  function setMenuOpen(open) {
+    menuPanel.classList.toggle('hidden', !open);
+    btnMenu.setAttribute('aria-expanded', open ? 'true' : 'false');
+    btnMenu.classList.toggle('is-active', open);
   }
 
   function renderModeUi() {
@@ -394,6 +404,10 @@
     }, 2100));
   }
 
+  btnMenu.addEventListener('click', () => {
+    setMenuOpen(menuPanel.classList.contains('hidden'));
+  });
+
   // Controls
   btnStartCine.addEventListener('click', async () => {
     await requestMotionPermission();
@@ -414,6 +428,7 @@
   });
 
   btnCal.addEventListener('click', () => {
+    setMenuOpen(false);
     if (cineStarted) startCalibration();
   });
 
@@ -452,6 +467,7 @@
   });
 
   btnStop.addEventListener('click', () => {
+    setMenuOpen(false);
     clearCalTimers();
     resetMotionState();
     calStage = 0;
@@ -478,6 +494,13 @@
       document.exitFullscreen().catch(() => {});
     }
   });
+
+  if (zoomSlider) {
+    zoomSlider.addEventListener('input', () => {
+      targetZoom = Math.min(14, Math.max(-8, Number(zoomSlider.value)));
+      renderZoomUi();
+    });
+  }
 
   lensBtns.forEach((btn) => {
     btn.addEventListener('click', () => {

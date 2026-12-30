@@ -381,7 +381,6 @@ def _run_studio_gui(
     tel_card = card(right, "TELEMETRI LIVE")
     conn_dot, conn_oval, conn_val, _ = status_row(tel_card, "Koneksi HP", first=True)
     focus_dot, focus_oval, focus_val, _ = status_row(tel_card, "Window Roblox")
-    cine_dot, cine_oval, cine_val, _ = status_row(tel_card, "Mode Kamera")
 
     key_row = tk.Frame(tel_card, bg=surface, pady=6)
     key_row.pack(fill="x")
@@ -580,16 +579,6 @@ def _run_studio_gui(
         else:
             focus_val.configure(text="Buka Roblox", fg=text_sub)
             focus_dot.itemconfig(focus_oval, fill=muted)
-
-        if snap.recording:
-            cine_val.configure(text="Merekam", fg="#EF4444")
-            cine_dot.itemconfig(cine_oval, fill="#EF4444")
-        elif snap.cine_active:
-            cine_val.configure(text="Cine Aktif", fg=ok)
-            cine_dot.itemconfig(cine_oval, fill=ok)
-        else:
-            cine_val.configure(text="Standby", fg=text_sub)
-            cine_dot.itemconfig(cine_oval, fill=muted)
 
         active = set(snap.active_keys)
         for k, lbl in key_badges.items():

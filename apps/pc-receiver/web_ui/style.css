@@ -234,38 +234,88 @@ body {
   transform: translate(0px, 0px);
 }
 
+.menu-panel {
+  position: fixed;
+  top: calc(max(8px, env(safe-area-inset-top)) + 48px);
+  right: max(12px, env(safe-area-inset-right));
+  z-index: 15;
+  width: min(260px, calc(100vw - 24px));
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: rgba(20, 22, 25, 0.94);
+}
+
+.menu-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.menu-span-2 {
+  grid-column: 1 / -1;
+}
+
 .hud-cam {
   position: fixed;
   right: max(14px, env(safe-area-inset-right));
   bottom: max(16px, env(safe-area-inset-bottom));
   z-index: 10;
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   gap: 12px;
 }
 
-.zoom-rail {
+.zoom-panel {
   display: flex;
   flex-direction: column;
-  align-items: center;
   gap: 6px;
+  width: 176px;
+  padding: 8px 10px;
+  border: 1px solid rgba(42, 46, 53, 0.9);
+  border-radius: 6px;
+  background: rgba(20, 22, 25, 0.78);
+}
+
+.zoom-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 10.5px;
+  font-weight: 700;
+}
+
+.zoom-label {
+  color: var(--sub);
+  letter-spacing: 0.04em;
 }
 
 .zoom-readout {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 700;
   color: var(--accent);
   font-variant-numeric: tabular-nums;
 }
 
+.zoom-slider {
+  width: 100%;
+  accent-color: var(--cta);
+  touch-action: pan-x;
+}
+
+.zoom-presets {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px;
+}
+
 .lens-btn {
-  width: 44px;
-  height: 44px;
-  border-radius: 50%;
+  height: 30px;
+  border-radius: 4px;
   border: 1px solid var(--line);
-  background: rgba(20, 22, 25, 0.8);
+  background: var(--bg);
   color: var(--text);
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 700;
 }
 
@@ -503,28 +553,20 @@ body {
 }
 
 @media (orientation: portrait) {
-  .hud-top {
-    flex-direction: column;
-    align-items: stretch;
-  }
-
-  .hud-actions {
-    justify-content: flex-end;
-  }
-
   .hud-move {
-    bottom: max(150px, calc(136px + env(safe-area-inset-bottom)));
+    bottom: max(188px, calc(176px + env(safe-area-inset-bottom)));
   }
 
   .hud-cam {
     left: max(14px, env(safe-area-inset-left));
     right: max(14px, env(safe-area-inset-right));
     flex-direction: column;
+    align-items: stretch;
     gap: 10px;
   }
 
-  .zoom-rail {
-    flex-direction: row;
+  .zoom-panel {
+    width: 100%;
   }
 
   .shutter-rail {
@@ -534,6 +576,6 @@ body {
   }
 
   .cal-card {
-    top: 98px;
+    top: 64px;
   }
 }

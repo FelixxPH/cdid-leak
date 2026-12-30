@@ -17,16 +17,20 @@
       <span id="recTimer" class="rec-timer hidden">REC 00:00</span>
       <span id="focusText" class="focus-text">-</span>
     </div>
-    <div class="hud-actions">
+    <button id="btnMenu" class="chip" type="button" aria-expanded="false" aria-controls="menuPanel">Menu</button>
+  </header>
+
+  <aside id="menuPanel" class="menu-panel hidden" aria-label="Menu kamera">
+    <div class="menu-grid">
       <button id="btnAspect" class="chip" type="button">16:9</button>
       <button id="btnGrid" class="chip is-active" type="button">Grid</button>
       <button id="btnFlipY" class="chip" type="button">Invert Y</button>
       <button id="btnCal" class="chip" type="button">Kalibrasi</button>
       <button id="btnReset" class="chip" type="button">Reset</button>
-      <button id="btnStop" class="chip chip-danger" type="button">Stop</button>
       <button id="btnFull" class="chip" type="button">Full</button>
+      <button id="btnStop" class="chip chip-danger menu-span-2" type="button">Stop Cine</button>
     </div>
-  </header>
+  </aside>
 
   <div class="hud-move" aria-label="Kontrol gerak">
     <div id="joystick" class="joystick" role="application" aria-label="Joystick W A S D">
@@ -36,12 +40,18 @@
   </div>
 
   <div class="hud-cam" aria-label="Kontrol kamera">
-    <div class="zoom-rail">
-      <span id="zoomReadout" class="zoom-readout">1.0x</span>
-      <button class="lens-btn" type="button" data-step="-6">0.5x</button>
-      <button class="lens-btn is-active" type="button" data-step="0">1x</button>
-      <button class="lens-btn" type="button" data-step="6">2x</button>
-      <button class="lens-btn" type="button" data-step="11">3x</button>
+    <div class="zoom-panel">
+      <div class="zoom-head">
+        <span class="zoom-label">ZOOM</span>
+        <span id="zoomReadout" class="zoom-readout">1.0x</span>
+      </div>
+      <input id="zoomSlider" class="zoom-slider" type="range" min="-8" max="14" step="0.5" value="0" aria-label="Zoom kustom" />
+      <div class="zoom-presets">
+        <button class="lens-btn" type="button" data-step="-6">0.5x</button>
+        <button class="lens-btn is-active" type="button" data-step="0">1x</button>
+        <button class="lens-btn" type="button" data-step="6">2x</button>
+        <button class="lens-btn" type="button" data-step="11">3x</button>
+      </div>
     </div>
     <div class="shutter-rail">
       <button id="btnModePhoto" class="mode-btn is-active" type="button">FOTO</button>
