@@ -971,6 +971,14 @@ def cari_potassium_workspace() -> Path | None:
     return None
 
 
+def file_berbeda(sumber: Path, tujuan: Path) -> bool:
+    if not tujuan.is_file():
+        return True
+    if sumber.stat().st_size != tujuan.stat().st_size:
+        return True
+    return sumber.read_bytes() != tujuan.read_bytes()
+
+
 def sinkronkan_dari_potassium(lewati_sync: bool) -> None:
     if lewati_sync:
         return
@@ -982,7 +990,7 @@ def sinkronkan_dari_potassium(lewati_sync: bool) -> None:
         tujuan = BASE_DIR / nama
         if not sumber.is_file() or sumber.stat().st_size == 0:
             continue
-        if not tujuan.is_file() or sumber.stat().st_mtime > tujuan.stat().st_mtime:
+        if file_berbeda(sumber, tujuan):
             shutil.copy2(sumber, tujuan)
             print(f"[sync] {nama} diperbarui dari {ws}")
 
