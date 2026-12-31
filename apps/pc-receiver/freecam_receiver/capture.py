@@ -747,11 +747,23 @@ def capture_roblox_rgb(max_width: int = 128) -> tuple[int, int, bytes] | None:
     if not hwnd:
         return None
 
-    rect = wintypes.RECT()
-    if not user32.GetWindowRect(hwnd, ctypes.byref(rect)):
-        return None
-    src_w = rect.right - rect.left
-    src_h = rect.bottom - rect.top
+    client_rect = wintypes.RECT()
+    origin = wintypes.POINT(0, 0)
+    if (
+        user32.GetClientRect(hwnd, ctypes.byref(client_rect))
+        and user32.ClientToScreen(hwnd, ctypes.byref(origin))
+        and client_rect.right >= 64
+        and client_rect.bottom >= 48
+    ):
+        cap_x, cap_y = int(origin.x), int(origin.y)
+        src_w, src_h = int(client_rect.right), int(client_rect.bottom)
+    else:
+        rect = wintypes.RECT()
+        if not user32.GetWindowRect(hwnd, ctypes.byref(rect)):
+            return None
+        cap_x, cap_y = int(rect.left), int(rect.top)
+        src_w = rect.right - rect.left
+        src_h = rect.bottom - rect.top
     if src_w < 64 or src_h < 48:
         return None
 
@@ -776,7 +788,7 @@ def capture_roblox_rgb(max_width: int = 128) -> tuple[int, int, bytes] | None:
     try:
         gdi32.SetStretchBltMode(mem_dc, 3)  # COLORONCOLOR
         SRCCOPY = 0x00CC0020
-        if not gdi32.StretchBlt(mem_dc, 0, 0, dst_w, dst_h, screen_dc, rect.left, rect.top, src_w, src_h, SRCCOPY):
+        if not gdi32.StretchBlt(mem_dc, 0, 0, dst_w, dst_h, screen_dc, cap_x, cap_y, src_w, src_h, SRCCOPY):
             return None
 
         class _BITMAPINFOHEADER(ctypes.Structure):

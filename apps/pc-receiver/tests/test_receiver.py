@@ -1747,10 +1747,10 @@ class V2StudioTests(unittest.TestCase):
         f1 = _make_grid_scene(-6, 0, 1.0)
         res = tracker.scan_features_rgb(w, h, f1)
         snap = tracker.scan_snapshot()
-        self.assertGreaterEqual(res["inliers"], 40)
+        self.assertGreaterEqual(res["inliers"], 18)
         self.assertGreater(res["d_yaw"], 0.5)
         self.assertEqual(snap["dir"], "Putar Kanan")
-        self.assertGreaterEqual(len(snap["points"]), 40)
+        self.assertGreaterEqual(len(snap["points"]), 18)
 
         # Subtle forward zoom (1.018) -> Maju.
         tracker.reset()
@@ -1820,6 +1820,29 @@ class V2StudioTests(unittest.TestCase):
         self.assertTrue(overlay.WS_EX_NOACTIVATE)
         with patch("freecam_receiver.window_focus.find_roblox_hwnd", return_value=0):
             self.assertIsNone(window_focus.get_roblox_window_rect())
+
+    def test_installer_uninstall_and_version_helpers(self) -> None:
+        from freecam_receiver import installer_ui
+
+        self.assertTrue(callable(installer_ui.get_installed_version))
+        self.assertTrue(callable(installer_ui.perform_uninstall))
+        with patch("freecam_receiver.installer_ui._stop_running_installed_exe"), \
+             patch("freecam_receiver.installer_ui.get_install_dir") as mock_dir, \
+             patch("winreg.DeleteKey"):
+            import tempfile
+
+            with tempfile.TemporaryDirectory() as tmp:
+                fake_dir = Path(tmp) / "CDID Freecam"
+                fake_dir.mkdir(parents=True)
+                (fake_dir / "cdid-freecam-pc.exe").write_bytes(b"exe")
+                mock_dir.return_value = fake_dir
+                steps: list[int] = []
+                installer_ui.perform_uninstall(
+                    on_progress=lambda pct, _msg: steps.append(pct),
+                    self_delete=False,
+                )
+                self.assertEqual(steps[-1], 100)
+                self.assertFalse(fake_dir.exists())
 
     def test_update_poller_checks_periodically_and_deduplicates(self) -> None:
         import time

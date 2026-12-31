@@ -2961,6 +2961,7 @@
     const fw = frameRect.w;
     const fh = frameRect.h;
 
+    let vfCrop = { x0: 0, y0: 0, w: 1, h: 1 };
     if (previewImgBmp) {
       const iw = previewImgBmp.naturalWidth || previewImgBmp.width || 0;
       const ih = previewImgBmp.naturalHeight || previewImgBmp.height || 0;
@@ -2977,6 +2978,7 @@
           sh = iw / ratio;
           sy = (ih - sh) / 2;
         }
+        vfCrop = { x0: sx / iw, y0: sy / ih, w: sw / iw, h: sh / ih };
         ctx.drawImage(previewImgBmp, sx, sy, sw, sh, fx, fy, fw, fh);
       }
     } else {
@@ -3045,24 +3047,27 @@
 
     // Subtle mode indicator pills on viewfinder
     if (cineStarted) {
-      // Live in-game CDID scan dots, long motion vectors, and artificial horizon roll bar.
+      // Live in-game CDID scan dots mapped 1:1 through viewfinder crop with motion trails behind each dot.
       if (showScanOverlay && cdidScan.pts.length > 0) {
         ctx.save();
         for (let i = 0; i < cdidScan.pts.length; i += 1) {
           const pt = cdidScan.pts[i];
-          const px = fx + pt[0] * fw;
-          const py = fy + pt[1] * fh;
-          const ux = pt[2] * 5.5;
-          const vy = pt[3] * 5.5;
+          const uCrop = (pt[0] - vfCrop.x0) / Math.max(0.01, vfCrop.w);
+          const vCrop = (pt[1] - vfCrop.y0) / Math.max(0.01, vfCrop.h);
+          if (uCrop < 0 || uCrop > 1 || vCrop < 0 || vCrop > 1) continue;
+          const px = fx + uCrop * fw;
+          const py = fy + vCrop * fh;
+          const ux = (pt[2] / (200 * Math.max(0.01, vfCrop.w))) * fw * 3.0;
+          const uy = (pt[3] / (112 * Math.max(0.01, vfCrop.h))) * fh * 3.0;
           if (pt[4]) {
-            if (Math.hypot(ux, vy) > 1.2) {
-              const ex = Math.max(fx + 4, Math.min(fx + fw - 4, px + ux));
-              const ey = Math.max(fy + 4, Math.min(fy + fh - 4, py + vy));
+            if (Math.hypot(ux, uy) > 1.2) {
+              const txP = Math.max(fx + 4, Math.min(fx + fw - 4, px - ux));
+              const tyP = Math.max(fy + 4, Math.min(fy + fh - 4, py - uy));
               ctx.strokeStyle = 'rgba(16, 185, 129, 0.85)';
               ctx.lineWidth = 1.6;
               ctx.beginPath();
-              ctx.moveTo(px, py);
-              ctx.lineTo(ex, ey);
+              ctx.moveTo(txP, tyP);
+              ctx.lineTo(px, py);
               ctx.stroke();
             }
             ctx.fillStyle = '#10B981';

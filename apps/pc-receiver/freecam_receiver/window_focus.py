@@ -142,7 +142,7 @@ def is_roblox_running() -> bool:
 
 
 def get_roblox_window_rect() -> tuple[int, int, int, int] | None:
-    """Return (x, y, width, height) of the visible, non-minimized Roblox window on Windows."""
+    """Return (x, y, width, height) of the visible Roblox client viewport (excluding titlebar/borders)."""
     if sys.platform != "win32":
         return None
     hwnd = find_roblox_hwnd()
@@ -154,6 +154,17 @@ def get_roblox_window_rect() -> tuple[int, int, int, int] | None:
     user32 = ctypes.WinDLL("user32", use_last_error=True)
     if user32.IsIconic(hwnd) or not user32.IsWindowVisible(hwnd):
         return None
+
+    client_rect = wintypes.RECT()
+    origin = wintypes.POINT(0, 0)
+    if (
+        user32.GetClientRect(hwnd, ctypes.byref(client_rect))
+        and user32.ClientToScreen(hwnd, ctypes.byref(origin))
+        and client_rect.right >= 64
+        and client_rect.bottom >= 48
+    ):
+        return (int(origin.x), int(origin.y), int(client_rect.right), int(client_rect.bottom))
+
     rect = wintypes.RECT()
     if not user32.GetWindowRect(hwnd, ctypes.byref(rect)):
         return None

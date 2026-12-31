@@ -89,6 +89,7 @@ class CameraRotationTracker:
         self._prev_luma0: list[float] | None = None
         self._prev_luma1: list[float] | None = None
         self._prev_scan_dims: tuple[int, int] | None = None
+        self._tracks: list[tuple[float, float, int]] = []
         self._div_ema = 0.0
         self.scan_points: list[tuple[float, float, float, float, bool]] = []
         self.scan_inliers = 0
@@ -110,6 +111,7 @@ class CameraRotationTracker:
             self._prev_luma0 = None
             self._prev_luma1 = None
             self._prev_scan_dims = None
+            self._tracks = []
             self._div_ema = 0.0
             self.scan_points = []
             self.scan_inliers = 0
@@ -408,9 +410,64 @@ class CameraRotationTracker:
             res_sum += abs(c_val - p_vals[k])
         return (u, v, res_sum / n_pix, True)
 
+    def _seed_tracks_in_cells(
+        self,
+        img: list[float],
+        width: int,
+        height: int,
+        occupied: set[tuple[int, int]],
+        grid_cols: int = 16,
+        grid_rows: int = 10,
+        min_eig: float = 180.0,
+    ) -> list[tuple[float, float, int]]:
+        x_start, x_end = 6, width - 6
+        y_start, y_end = 6, height - 6
+        if x_end - x_start < grid_cols * 2 or y_end - y_start < grid_rows * 2:
+            return []
+        cell_w = (x_end - x_start) / grid_cols
+        cell_h = (y_end - y_start) / grid_rows
+        seeded: list[tuple[float, float, int]] = []
+        for gr in range(grid_rows):
+            cy0 = int(y_start + gr * cell_h)
+            cy1 = int(y_start + (gr + 1) * cell_h)
+            for gc in range(grid_cols):
+                if (gc, gr) in occupied:
+                    continue
+                cx0 = int(x_start + gc * cell_w)
+                cx1 = int(x_start + (gc + 1) * cell_w)
+                best_eig = 0.0
+                px = -1
+                py = -1
+                for y in range(cy0, cy1, 2):
+                    if y < 3 or y >= height - 3:
+                        continue
+                    for x in range(cx0, cx1, 2):
+                        if x < 3 or x >= width - 3:
+                            continue
+                        gxx = gyy = gxy = 0.0
+                        for oy in (-1, 0, 1):
+                            row_off = (y + oy) * width
+                            for ox in (-1, 0, 1):
+                                idx = row_off + x + ox
+                                dx_v = img[idx + 1] - img[idx - 1]
+                                dy_v = img[idx + width] - img[idx - width]
+                                gxx += dx_v * dx_v
+                                gyy += dy_v * dy_v
+                                gxy += dx_v * dy_v
+                        diff = gxx - gyy
+                        eig_min = 0.5 * ((gxx + gyy) - math.sqrt(diff * diff + 4.0 * gxy * gxy))
+                        if eig_min > best_eig:
+                            best_eig = eig_min
+                            px = x
+                            py = y
+                if best_eig >= min_eig and px >= 0 and py >= 0:
+                    seeded.append((float(px), float(py), 0))
+        return seeded
+
     def scan_features_rgb(self, width: int, height: int, rgb: bytes) -> dict[str, Any]:
-        """Scan up to 240 Shi-Tomasi corners (20x12) using 2-level Pyramidal Lucas-Kanade flow."""
+        """Track up to 160 persistent Shi-Tomasi corners (16x10) with Forward-Backward Pyramidal LK."""
         if width < 48 or height < 36 or len(rgb) < width * height * 3:
+            self._tracks = []
             self.scan_points = []
             self.scan_inliers = 0
             self.scan_dir = "Diam"
@@ -439,119 +496,103 @@ class CameraRotationTracker:
                 x0 = x1 * 2
                 curr1[dst + x1] = 0.25 * (curr0[r0 + x0] + curr0[r0 + x0 + 1] + curr0[r1 + x0] + curr0[r1 + x0 + 1])
 
+        grid_cols = 16
+        grid_rows = 10
         if self._prev_scan_dims != (width, height) or self._prev_luma0 is None or self._prev_luma1 is None:
             self._prev_scan_dims = (width, height)
             self._prev_luma0 = curr0
             self._prev_luma1 = curr1
-            self.scan_points = []
-            self.scan_inliers = 0
+            self._tracks = self._seed_tracks_in_cells(curr0, width, height, set(), grid_cols, grid_rows, 180.0)
+            self.scan_points = [(round(px / width, 3), round(py / height, 3), 0.0, 0.0, True) for px, py, _ in self._tracks]
+            self.scan_inliers = len(self._tracks)
             self.scan_dir = "Diam"
             self.scan_div = 0.0
             self.scan_roll_delta = 0.0
             self._div_ema = 0.0
-            return {"d_yaw": 0.0, "d_pitch": 0.0, "d_roll": 0.0, "div": 0.0, "inliers": 0, "dir": "Diam"}
+            return {"d_yaw": 0.0, "d_pitch": 0.0, "d_roll": 0.0, "div": 0.0, "inliers": self.scan_inliers, "dir": "Diam"}
 
         prev0 = self._prev_luma0
         prev1 = self._prev_luma1
-        grid_cols = 20
-        grid_rows = 12
-        x_start = 6
-        x_end = width - 6
-        y_start = 6
-        y_end = height - 6
-        if x_end - x_start < grid_cols * 2 or y_end - y_start < grid_rows * 2:
-            self._prev_luma0 = curr0
-            self._prev_luma1 = curr1
-            return {"d_yaw": 0.0, "d_pitch": 0.0, "d_roll": 0.0, "div": 0.0, "inliers": 0, "dir": "Diam"}
-
-        cell_w = (x_end - x_start) / grid_cols
-        cell_h = (y_end - y_start) / grid_rows
+        x_start, x_end = 6, width - 6
+        y_start, y_end = 6, height - 6
+        cell_w = max(1.0, (x_end - x_start) / grid_cols)
+        cell_h = max(1.0, (y_end - y_start) / grid_rows)
         half_s = 0.5 * float(min(width, height))
         cx_mid = width * 0.5
         cy_mid = height * 0.5
+
+        surviving_tracks: list[tuple[float, float, int]] = []
+        occupied: set[tuple[int, int]] = set()
         matches: list[tuple[float, float, float, float, float, float, float, float]] = []
 
-        for gr in range(grid_rows):
-            cy0 = int(y_start + gr * cell_h)
-            cy1 = int(y_start + (gr + 1) * cell_h)
-            for gc in range(grid_cols):
-                cx0 = int(x_start + gc * cell_w)
-                cx1 = int(x_start + (gc + 1) * cell_w)
-                best_eig = 0.0
-                px = -1
-                py = -1
-                for y in range(cy0, cy1, 2):
-                    if y < 3 or y >= height - 3:
+        for px, py, age in self._tracks:
+            # Fast coarse integer seed on Level 1 (handles sharp-edge jumps up to +-10px).
+            p1x = int(px) // 2
+            p1y = int(py) // 2
+            s1_dx = 0
+            s1_dy = 0
+            best_s1 = 999999.0
+            if 2 <= p1x < w1 - 2 and 2 <= p1y < h1 - 2:
+                for oy_c in (-4, -2, 0, 2, 4):
+                    cy_c = p1y + oy_c
+                    if cy_c < 1 or cy_c >= h1 - 1:
                         continue
-                    for x in range(cx0, cx1, 2):
-                        if x < 3 or x >= width - 3:
+                    for ox_c in (-4, -2, 0, 2, 4):
+                        cx_c = p1x + ox_c
+                        if cx_c < 1 or cx_c >= w1 - 1:
                             continue
-                        gxx = gyy = gxy = 0.0
-                        for oy in (-1, 0, 1):
-                            row_off = (y + oy) * width
-                            for ox in (-1, 0, 1):
-                                idx = row_off + x + ox
-                                dx_v = prev0[idx + 1] - prev0[idx - 1]
-                                dy_v = prev0[idx + width] - prev0[idx - width]
-                                gxx += dx_v * dx_v
-                                gyy += dy_v * dy_v
-                                gxy += dx_v * dy_v
-                        diff = gxx - gyy
-                        eig_min = 0.5 * ((gxx + gyy) - math.sqrt(diff * diff + 4.0 * gxy * gxy))
-                        if eig_min > best_eig:
-                            best_eig = eig_min
-                            px = x
-                            py = y
-                if best_eig < 45.0 or px < 0 or py < 0:
-                    continue
+                        err_c = 0.0
+                        for r_o in (-1, 0, 1):
+                            pr = (p1y + r_o) * w1 + p1x
+                            cr = (cy_c + r_o) * w1 + cx_c
+                            err_c += (
+                                abs(curr1[cr - 1] - prev1[pr - 1])
+                                + abs(curr1[cr] - prev1[pr])
+                                + abs(curr1[cr + 1] - prev1[pr + 1])
+                            )
+                        if err_c < best_s1:
+                            best_s1 = err_c
+                            s1_dx = ox_c
+                            s1_dy = oy_c
 
-                # Fast coarse integer seed on Level 1 (handles large sharp-edge jumps up to +-10px).
-                p1x = px // 2
-                p1y = py // 2
-                s1_dx = 0
-                s1_dy = 0
-                best_s1 = 999999.0
-                if 2 <= p1x < w1 - 2 and 2 <= p1y < h1 - 2:
-                    for oy_c in (-4, -2, 0, 2, 4):
-                        cy_c = p1y + oy_c
-                        if cy_c < 1 or cy_c >= h1 - 1:
-                            continue
-                        for ox_c in (-4, -2, 0, 2, 4):
-                            cx_c = p1x + ox_c
-                            if cx_c < 1 or cx_c >= w1 - 1:
-                                continue
-                            err_c = 0.0
-                            for r_o in (-1, 0, 1):
-                                pr = (p1y + r_o) * w1 + p1x
-                                cr = (cy_c + r_o) * w1 + cx_c
-                                err_c += (
-                                    abs(curr1[cr - 1] - prev1[pr - 1])
-                                    + abs(curr1[cr] - prev1[pr])
-                                    + abs(curr1[cr + 1] - prev1[pr + 1])
-                                )
-                            if err_c < best_s1:
-                                best_s1 = err_c
-                                s1_dx = ox_c
-                                s1_dy = oy_c
+            # Forward 2-level Pyramidal LK.
+            u1, v1, _r1, ok1 = self._lk_refine(
+                prev1, curr1, w1, h1, px * 0.5, py * 0.5, float(s1_dx), float(s1_dy), 2, 1
+            )
+            if not ok1:
+                u1, v1 = float(s1_dx), float(s1_dy)
+            u0, v0, res0, ok0 = self._lk_refine(
+                prev0, curr0, width, height, px, py, u1 * 2.0, v1 * 2.0, 3, 2
+            )
+            if not ok0 or res0 > 16.0 or math.hypot(u0, v0) > 20.0:
+                continue
 
-                # Level 1 coarse LK (radius 1 = 3x3), then Level 0 fine LK (radius 2 = 5x5).
-                u1, v1, _r1, ok1 = self._lk_refine(
-                    prev1, curr1, w1, h1, px * 0.5, py * 0.5, float(s1_dx), float(s1_dy), 3, 1
-                )
-                if not ok1:
-                    u1, v1 = float(s1_dx), float(s1_dy)
-                u0, v0, res0, ok0 = self._lk_refine(
-                    prev0, curr0, width, height, float(px), float(py), u1 * 2.0, v1 * 2.0, 3, 2
-                )
-                if not ok0 or res0 > 22.0 or math.hypot(u0, v0) > 20.0:
-                    continue
+            nx_px = px + u0
+            ny_px = py + v0
+            if nx_px < 5.0 or nx_px > (width - 6.0) or ny_px < 5.0 or ny_px > (height - 6.0):
+                continue
 
-                xn = (px - cx_mid) / half_s
-                yn = (py - cy_mid) / half_s
-                un = u0 / half_s
-                vn = v0 / half_s
-                matches.append((px / float(width), py / float(height), xn, yn, un, vn, u0, v0))
+            # Forward-Backward consistency check: drop any point that doesn't map back to itself.
+            ub, vb, _resb, okb = self._lk_refine(
+                curr0, prev0, width, height, nx_px, ny_px, -u0, -v0, 2, 2
+            )
+            if not okb or math.hypot(u0 + ub, v0 + vb) > 0.85:
+                continue
 
+            gc = max(0, min(grid_cols - 1, int((nx_px - x_start) / cell_w)))
+            gr = max(0, min(grid_rows - 1, int((ny_px - y_start) / cell_h)))
+            occupied.add((gc, gr))
+            surviving_tracks.append((nx_px, ny_px, age + 1))
+
+            xn = (nx_px - cx_mid) / half_s
+            yn = (ny_px - cy_mid) / half_s
+            un = u0 / half_s
+            vn = v0 / half_s
+            matches.append((nx_px / float(width), ny_px / float(height), xn, yn, un, vn, u0, v0))
+
+        # Replenish only empty cells on the current frame so dots lock onto real new 3D corners.
+        new_tracks = self._seed_tracks_in_cells(curr0, width, height, occupied, grid_cols, grid_rows, 180.0)
+        self._tracks = (surviving_tracks + new_tracks)[:160]
         self._prev_luma0 = curr0
         self._prev_luma1 = curr1
 
@@ -598,7 +639,7 @@ class CameraRotationTracker:
             for m in matches:
                 ru = (m[4] - (tx_n + div_s * m[2] - rot_t * m[3])) * half_s
                 rv = (m[5] - (ty_n + div_s * m[3] + rot_t * m[2])) * half_s
-                ok = math.hypot(ru, rv) < 1.4
+                ok = math.hypot(ru, rv) < 1.3
                 if ok:
                     inliers += 1
                 pts_out.append((round(m[0], 3), round(m[1], 3), round(m[6], 2), round(m[7], 2), ok))

@@ -13,7 +13,7 @@ from typing import Callable
 
 from . import __version__
 from .permissions import request_firewall_permission
-from .updater import check_for_update, download_update, launch_installer_update
+from .updater import check_for_update, download_update, is_newer, launch_installer_update
 
 APP_DISPLAY_NAME = "CDID Freecam Studio"
 INSTALLED_EXE_NAME = "cdid-freecam-pc.exe"
@@ -28,6 +28,64 @@ def get_install_dir() -> Path:
 
 def get_installed_exe() -> Path:
     return get_install_dir() / INSTALLED_EXE_NAME
+
+
+def get_installed_version() -> str:
+    if sys.platform != "win32":
+        return ""
+    import winreg
+
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, UNINSTALL_REG_KEY) as key:
+            val, _ = winreg.QueryValueEx(key, "DisplayVersion")
+            return str(val).strip()
+    except OSError:
+        return ""
+
+
+def perform_uninstall(
+    on_progress: Callable[[int, str], None] | None = None,
+    self_delete: bool = False,
+) -> None:
+    report = on_progress or (lambda _pct, _msg: None)
+    report(15, "Menutup aplikasi yang sedang berjalan...")
+    _stop_running_installed_exe()
+
+    report(45, "Menghapus shortcut...")
+    if os.environ.get("APPDATA"):
+        sm_lnk = Path(os.environ["APPDATA"]) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / f"{APP_DISPLAY_NAME}.lnk"
+        sm_lnk.unlink(missing_ok=True)
+    desk = Path(os.environ.get("USERPROFILE") or str(Path.home())) / "Desktop" / f"{APP_DISPLAY_NAME}.lnk"
+    desk.unlink(missing_ok=True)
+
+    report(70, "Menghapus entri Windows...")
+    if sys.platform == "win32":
+        import winreg
+
+        try:
+            winreg.DeleteKey(winreg.HKEY_CURRENT_USER, UNINSTALL_REG_KEY)
+        except OSError:
+            pass
+
+    report(88, "Menghapus folder instalasi...")
+    install_dir = get_install_dir()
+    if install_dir.exists():
+        inside_dir = False
+        try:
+            inside_dir = get_current_exe_path().parent == install_dir.resolve()
+        except OSError:
+            pass
+        if (self_delete or inside_dir) and sys.platform == "win32":
+            subprocess.Popen(
+                ["cmd", "/c", f'timeout /t 2 >nul & rmdir /s /q "{install_dir}"'],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                creationflags=CREATE_NO_WINDOW,
+            )
+        else:
+            shutil.rmtree(install_dir, ignore_errors=True)
+    report(100, "Aplikasi berhasil dihapus.")
 
 
 def is_frozen_binary() -> bool:
@@ -258,6 +316,7 @@ def run_installer_ui(
         return 0
 
     import tkinter as tk
+    from tkinter import messagebox
 
     bg = "#0D0E10"
     surface = "#141619"
@@ -289,11 +348,21 @@ def run_installer_ui(
     root.minsize(540, 470)
     _apply_dark_titlebar(root)
 
+    installed_ver = get_installed_version()
+    installed_now = get_installed_exe().is_file()
+    init_status = (
+        f"Terpasang v{installed_ver or __version__} di komputer ini"
+        if installed_now
+        else "Siap memasang di Windows"
+    )
     state = {
         "busy": False,
         "done": False,
+        "uninstalled": False,
+        "installed": installed_now,
+        "installed_ver": installed_ver,
         "pct": 0,
-        "status": "Siap memasang di Windows",
+        "status": init_status,
         "status_color": text_sub,
         "target_exe": None,
         "update_info": None,
@@ -326,7 +395,17 @@ def run_installer_ui(
 
     loc_box = tk.Frame(body, bg=surface, highlightbackground=border, highlightthickness=1, padx=14, pady=10)
     loc_box.pack(fill="x")
-    tk.Label(loc_box, text="LOKASI INSTALASI", font=("Segoe UI", 8, "bold"), fg=text_sub, bg=surface).pack(anchor="w")
+    loc_hdr = tk.Frame(loc_box, bg=surface)
+    loc_hdr.pack(fill="x")
+    tk.Label(loc_hdr, text="LOKASI INSTALASI", font=("Segoe UI", 8, "bold"), fg=text_sub, bg=surface).pack(side="left")
+    inst_badge_lbl = tk.Label(
+        loc_hdr,
+        text=(f"Terpasang v{installed_ver or __version__}" if installed_now else "Belum terpasang"),
+        font=("Segoe UI", 8, "bold"),
+        fg=(ok if installed_now else text_sub),
+        bg=surface,
+    )
+    inst_badge_lbl.pack(side="right")
     tk.Label(
         loc_box,
         text=str(get_install_dir()),
@@ -381,16 +460,18 @@ def run_installer_ui(
         state["status"] = msg
         state["status_color"] = ok if pct >= 100 else accent
 
-    def start_install() -> None:
+    def start_install(use_online_update: bool = True) -> None:
         if state["busy"] or state["done"]:
             return
         state["busy"] = True
         primary_btn.configure(state="disabled", text="Memasang...")
+        reinstall_btn.configure(state="disabled")
+        uninstall_btn.configure(state="disabled")
 
         def _worker() -> None:
             try:
                 upd = state["update_info"]
-                if upd is not None and not auto_update:
+                if use_online_update and upd is not None and not auto_update:
                     on_progress(5, f"Mengunduh versi terbaru v{upd.version}...")
                     dl_path = download_update(
                         upd,
@@ -412,6 +493,9 @@ def run_installer_ui(
                     wait_pid=wait_pid,
                 )
                 state["target_exe"] = exe
+                state["installed"] = True
+                state["installed_ver"] = __version__
+                state["uninstalled"] = False
                 state["done"] = True
                 if auto_update:
                     _launch_installed_app(exe)
@@ -424,12 +508,46 @@ def run_installer_ui(
 
         threading.Thread(target=_worker, name="fc-installer", daemon=True).start()
 
+    def start_uninstall() -> None:
+        if state["busy"] or not state["installed"]:
+            return
+        confirm = messagebox.askyesno(
+            f"Hapus {APP_DISPLAY_NAME}",
+            f"Hapus {APP_DISPLAY_NAME} dari komputer ini?",
+            parent=root,
+        )
+        if not confirm:
+            return
+        state["busy"] = True
+        primary_btn.configure(state="disabled")
+        reinstall_btn.configure(state="disabled")
+        uninstall_btn.configure(state="disabled", text="Menghapus...")
+
+        def _worker() -> None:
+            try:
+                perform_uninstall(on_progress=on_progress, self_delete=False)
+                state["installed"] = False
+                state["installed_ver"] = ""
+                state["uninstalled"] = True
+                state["done"] = False
+            except Exception as err:
+                state["status"] = f"Gagal menghapus: {err}"
+                state["status_color"] = danger
+            finally:
+                state["busy"] = False
+
+        threading.Thread(target=_worker, name="fc-uninstaller", daemon=True).start()
+
     def on_primary() -> None:
         if state["done"] and state["target_exe"] is not None:
             _launch_installed_app(state["target_exe"])
             root.destroy()
             return
-        start_install()
+        start_install(use_online_update=True)
+
+    def on_reinstall() -> None:
+        state["done"] = False
+        start_install(use_online_update=False)
 
     def on_close() -> None:
         state["closing"] = True
@@ -437,9 +555,28 @@ def run_installer_ui(
 
     root.protocol("WM_DELETE_WINDOW", on_close)
 
+    uninstall_btn = tk.Button(
+        foot,
+        text="Hapus",
+        command=start_uninstall,
+        bg=raised,
+        fg="#FCA5A5",
+        activebackground=border,
+        activeforeground="#FFFFFF",
+        disabledforeground="#64748B",
+        relief="flat",
+        bd=0,
+        highlightbackground=border,
+        highlightthickness=1,
+        font=("Segoe UI", 9, "bold"),
+        padx=14,
+        pady=9,
+        cursor="hand2",
+    )
+
     primary_btn = tk.Button(
         foot,
-        text="Update" if auto_update else "Install Sekarang",
+        text="Update" if auto_update else ("Update" if (installed_now and is_newer(__version__, installed_ver)) else "Install Sekarang"),
         command=on_primary,
         bg=cta,
         fg="#FFFFFF",
@@ -454,6 +591,25 @@ def run_installer_ui(
         cursor="hand2",
     )
     primary_btn.pack(side="right")
+
+    reinstall_btn = tk.Button(
+        foot,
+        text="Install Ulang",
+        command=on_reinstall,
+        bg=raised,
+        fg=text_primary,
+        activebackground=border,
+        activeforeground=text_primary,
+        disabledforeground="#64748B",
+        relief="flat",
+        bd=0,
+        highlightbackground=border,
+        highlightthickness=1,
+        font=("Segoe UI", 9, "bold"),
+        padx=14,
+        pady=9,
+        cursor="hand2",
+    )
 
     cancel_btn = tk.Button(
         foot,
@@ -474,13 +630,17 @@ def run_installer_ui(
     )
     cancel_btn.pack(side="right", padx=(0, 8))
 
+    if installed_now and not auto_update:
+        uninstall_btn.pack(side="left")
+        reinstall_btn.pack(side="right", padx=(0, 8))
+
     def _check_online_update() -> None:
         if auto_update:
             return
         info = check_for_update(__version__, timeout=4.0)
         if info is not None and not state["busy"] and not state["done"]:
             state["update_info"] = info
-            state["status"] = f"Versi baru v{info.version} tersedia (akan diunduh otomatis)"
+            state["status"] = f"Versi baru v{info.version} tersedia (siap diunduh)"
             state["status_color"] = warn
 
     threading.Thread(target=_check_online_update, name="fc-inst-check", daemon=True).start()
@@ -495,15 +655,37 @@ def run_installer_ui(
         status_lbl.configure(text=state["status"], fg=state["status_color"])
         width = max(1, bar_canvas.winfo_width() or 468)
         bar_canvas.coords(bar_fill, 0, 0, int(width * state["pct"] / 100), 10)
+        if state["installed"]:
+            inst_badge_lbl.configure(text=f"Terpasang v{state['installed_ver'] or __version__}", fg=ok)
+        else:
+            inst_badge_lbl.configure(text="Belum terpasang", fg=text_sub)
         if state["done"]:
             primary_btn.configure(text="Buka Aplikasi", state="normal", bg=ok)
+            reinstall_btn.pack_forget()
+            uninstall_btn.pack_forget()
             cancel_btn.configure(text="Selesai")
-        elif not state["busy"] and state["update_info"] is not None:
-            primary_btn.configure(text=f"Install v{state['update_info'].version}")
+        elif not state["busy"]:
+            uninstall_btn.configure(text="Hapus", state="normal")
+            reinstall_btn.configure(text="Install Ulang", state="normal")
+            primary_btn.configure(state="normal", bg=cta)
+            if state["installed"] and not auto_update:
+                if not uninstall_btn.winfo_ismapped():
+                    uninstall_btn.pack(side="left")
+                if not reinstall_btn.winfo_ismapped():
+                    reinstall_btn.pack(side="right", padx=(0, 8))
+            else:
+                uninstall_btn.pack_forget()
+                reinstall_btn.pack_forget()
+            if state["update_info"] is not None:
+                primary_btn.configure(text=f"Update v{state['update_info'].version}")
+            elif state["installed"] and is_newer(__version__, state["installed_ver"]):
+                primary_btn.configure(text=f"Update v{__version__}")
+            else:
+                primary_btn.configure(text="Install Sekarang")
         root.after(100, tick)
 
     if auto_update:
-        root.after(200, start_install)
+        root.after(200, lambda: start_install(use_online_update=False))
 
     tick()
     root.mainloop()
@@ -512,6 +694,7 @@ def run_installer_ui(
 
 def run_uninstaller_ui() -> int:
     import tkinter as tk
+    from tkinter import messagebox
     from tkinter import messagebox
 
     root = tk.Tk()
@@ -524,28 +707,6 @@ def run_uninstaller_ui() -> int:
         root.destroy()
         return 0
 
-    _stop_running_installed_exe()
-    install_dir = get_install_dir()
-    if os.environ.get("APPDATA"):
-        sm_lnk = Path(os.environ["APPDATA"]) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / f"{APP_DISPLAY_NAME}.lnk"
-        sm_lnk.unlink(missing_ok=True)
-    desk = Path(os.environ.get("USERPROFILE") or str(Path.home())) / "Desktop" / f"{APP_DISPLAY_NAME}.lnk"
-    desk.unlink(missing_ok=True)
-
-    if sys.platform == "win32":
-        import winreg
-
-        try:
-            winreg.DeleteKey(winreg.HKEY_CURRENT_USER, UNINSTALL_REG_KEY)
-        except OSError:
-            pass
-        subprocess.Popen(
-            ["cmd", "/c", f'timeout /t 2 >nul & rmdir /s /q "{install_dir}"'],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            creationflags=CREATE_NO_WINDOW,
-        )
-
+    perform_uninstall(self_delete=True)
     root.destroy()
     return 0
