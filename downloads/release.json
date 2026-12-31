@@ -1,41 +1,41 @@
 {
-  "version": "3.0.0",
-  "updatedAt": "2026-12-30T17:45:19.171Z",
+  "version": "3.0.1",
+  "updatedAt": "2026-12-31T02:26:10.163Z",
   "webController": true,
   "pc": {
     "filename": "cdid-freecam-setup.exe",
-    "url": "/downloads/cdid-freecam-setup.exe?v=3.0.0&h=33c72243",
+    "url": "/downloads/cdid-freecam-setup.exe?v=3.0.1&h=e32c6ff3",
     "available": true,
     "sizeBytes": 12640200,
-    "sha256": "33c72243d73bb0878078a517788065bd669522b32fe706fb93efefdd6791f0a9"
+    "sha256": "e32c6ff3dbc8d9de40f2a37e8a77ccdfecd40964d13020673d7dd288e9251f59"
   },
   "platforms": {
     "windows": {
       "filename": "cdid-freecam-setup.exe",
-      "url": "/downloads/cdid-freecam-setup.exe?v=3.0.0&h=33c72243",
+      "url": "/downloads/cdid-freecam-setup.exe?v=3.0.1&h=e32c6ff3",
       "format": "exe",
       "arch": "x64",
       "available": true,
       "sizeBytes": 12640200,
-      "sha256": "33c72243d73bb0878078a517788065bd669522b32fe706fb93efefdd6791f0a9"
+      "sha256": "e32c6ff3dbc8d9de40f2a37e8a77ccdfecd40964d13020673d7dd288e9251f59"
     },
     "macos": {
       "filename": "cdid-freecam-macos.zip",
-      "url": "/downloads/cdid-freecam-macos.zip?v=3.0.0&h=548fc0a4",
+      "url": "/downloads/cdid-freecam-macos.zip?v=3.0.1&h=91d6bbd3",
       "format": "zip",
       "arch": "Apple Silicon & Intel",
       "available": true,
-      "sizeBytes": 74276,
-      "sha256": "548fc0a4127fc2701d9a595266a66667c11c6069dff412792f8ded3eb8ff7636"
+      "sizeBytes": 74222,
+      "sha256": "91d6bbd3fd95820c6915e0207e2462bbe20fbbd3b082898680852e0dc3f93f9d"
     },
     "linux": {
       "filename": "cdid-freecam-linux.tar.gz",
-      "url": "/downloads/cdid-freecam-linux.tar.gz?v=3.0.0&h=779e48fc",
+      "url": "/downloads/cdid-freecam-linux.tar.gz?v=3.0.1&h=d98b99f0",
       "format": "tar.gz",
       "arch": "x86_64 & ARM64",
       "available": true,
-      "sizeBytes": 72994,
-      "sha256": "779e48fc986cfbb273a86a77822353960c07434f8c901fd5e4d96d0a143f4ca0"
+      "sizeBytes": 72939,
+      "sha256": "d98b99f020a7fad10342f746063be30cd00b86c5fc353213a8e320196adacd2a"
     }
   }
 }

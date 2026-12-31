@@ -116,7 +116,7 @@
   let seq = 0;
   let cineStarted = false;
   const GRID_MODES = ['3x3', 'cross', 'phi', 'off'];
-  const GRID_LABELS = { '3x3': 'Grid 3×3', cross: 'Grid +', phi: 'Grid Phi', off: 'Grid Mati' };
+  const GRID_LABELS = { '3x3': 'Grid 3Ã—3', cross: 'Grid +', phi: 'Grid Phi', off: 'Grid Mati' };
   const rawGridParam = (urlParams.get('grid') || '').toLowerCase();
   let gridMode = '3x3';
   if (rawGridParam === '0' || rawGridParam === 'off') gridMode = 'off';
@@ -237,11 +237,8 @@
   let virtualRollDeg = 0;
   let activeRollKey = null;
   let lastRollReleaseByKey = { Z: 0, C: 0 };
-  let rollFlatSince = 0;
   let rollArmedAt = 0;
   let activeRollSince = 0;
-  let lastRollDir = null;
-  let wasTilted = false;
   let wasLevelSnapped = true;
   let inGameRot = { yaw: 0, pitch: 0, roll: 0, conf: 0 };
   let targetState = { locked: false, x: 0.5, y: 0.5, conf: 0 };
@@ -524,7 +521,7 @@
 
   function updateStatusUi(st) {
     connected = Boolean(st.connected);
-    const label = connected ? (rttMs >= 0 ? `Terhubung · ${rttMs}ms` : 'Terhubung') : 'Menghubungkan...';
+    const label = connected ? (rttMs >= 0 ? `Terhubung Â· ${rttMs}ms` : 'Terhubung') : 'Menghubungkan...';
     statusText.textContent = label;
     gateStatus.textContent = label;
     statusDot.className = connected ? 'dot is-ok' : 'dot is-warn';
@@ -638,11 +635,8 @@
     virtualRollDeg = 0;
     activeRollKey = null;
     activeRollSince = 0;
-    lastRollDir = null;
     rollArmedAt = performance.now() + 650;
     lastRollReleaseByKey = { Z: 0, C: 0 };
-    rollFlatSince = 0;
-    wasTilted = false;
     wasLevelSnapped = true;
   }
 
@@ -973,7 +967,7 @@
     if (neutralGravityPitchDeg === null) neutralGravityPitchDeg = gravPitchDeg;
     phoneEstPitchDeg = Math.max(-85, Math.min(85, gravPitchDeg - neutralGravityPitchDeg));
 
-    // Never run roll logic during calibration stages 2 & 3 (±90° tilts).
+    // Never run roll logic during calibration stages 2 & 3 (Â±90Â° tilts).
     if (calStage !== 0) {
       if (activeRollKey !== null) {
         lastRollReleaseByKey[activeRollKey] = nowMs;
@@ -982,9 +976,7 @@
       targetRollDeg = 0;
       virtualRollDeg = 0;
       neutralRollDeg = null;
-      wasTilted = false;
       activeRollSince = 0;
-      lastRollDir = null;
       return;
     }
 
@@ -1003,103 +995,47 @@
       targetRollDeg = 0;
       virtualRollDeg = 0;
       activeRollSince = 0;
-      lastRollDir = null;
       return;
     }
 
     let relRoll = latestRollDeg - neutralRollDeg;
     while (relRoll > 180) relRoll -= 360;
     while (relRoll < -180) relRoll += 360;
-    targetRollDeg += Math.min(0.6, dt * 14) * (relRoll - targetRollDeg);
-    targetRollDeg = Math.max(-55, Math.min(55, targetRollDeg));
+    // Filter sensor noise with the same time constant at different sample rates.
+    const tilt = Math.max(-55, Math.min(55, relRoll));
+    targetRollDeg += (1 - Math.exp(-dt / 0.032)) * (tilt - targetRollDeg);
 
-    if (Math.abs(targetRollDeg) <= 1.5) {
-      if (!wasLevelSnapped) {
-        wasLevelSnapped = true;
-        haptic(6);
-      }
+    if (Math.abs(targetRollDeg) <= 1.5 && !wasLevelSnapped) {
+      wasLevelSnapped = true;
+      haptic(6);
     } else if (Math.abs(targetRollDeg) > 3.5) {
       wasLevelSnapped = false;
     }
+    updateRollKeys(dt, nowMs);
+  }
 
-    if (!rollEnabled) {
-      if (activeRollKey !== null) {
-        lastRollReleaseByKey[activeRollKey] = nowMs;
-        activeRollKey = null;
-      }
-      activeRollSince = 0;
-      lastRollDir = null;
-      return;
+  function updateRollKeys(dt, nowMs) {
+    // The previous key was held during the elapsed interval.
+    if (activeRollKey) {
+      virtualRollDeg += (activeRollKey === 'C' ? 45 : -45) * dt;
     }
+    const level = Math.abs(targetRollDeg) <= 1.5;
+    const error = (level ? 0 : targetRollDeg) - virtualRollDeg;
+    const direction = error > 0 ? 'C' : 'Z';
+    const continuing = direction === activeRollKey;
+    const threshold = continuing ? 0.8 : (level ? 1.5 : 3.5);
+    let next = rollEnabled && Math.abs(error) > threshold ? direction : null;
 
-    if (Math.abs(targetRollDeg) < 3.0) {
-      if (activeRollKey !== null) {
-        lastRollReleaseByKey[activeRollKey] = nowMs;
-        activeRollKey = null;
-      }
-      activeRollSince = 0;
-      lastRollDir = null;
-      if (wasTilted) {
-        if (!rollFlatSince) rollFlatSince = nowMs;
-        if (nowMs - rollFlatSince >= 200) {
-          wasTilted = false;
-          rollFlatSince = 0;
-          virtualRollDeg = 0;
-          sendAction('reset_roll_r');
-        }
-      }
-      return;
-    }
+    if (continuing && nowMs - activeRollSince >= 2800) next = null;
+    if (next === activeRollKey) return;
+    if (activeRollKey) lastRollReleaseByKey[activeRollKey] = nowMs;
 
-    rollFlatSince = 0;
-    if (Math.abs(targetRollDeg) < 6.0) {
-      if (activeRollKey !== null) {
-        lastRollReleaseByKey[activeRollKey] = nowMs;
-        activeRollKey = null;
-      }
-      activeRollSince = 0;
-      lastRollDir = null;
-      return;
+    // Match the receiver's same-key guard, including rapid direction changes.
+    if (next && lastRollReleaseByKey[next] && nowMs - lastRollReleaseByKey[next] < 550) {
+      next = null;
     }
-
-    wasTilted = true;
-    const rollErr = targetRollDeg - virtualRollDeg;
-    const rollTh = activeRollKey === null ? 6.0 : 1.5;
-    const desiredDir = rollErr > rollTh ? 'C' : (rollErr < -rollTh ? 'Z' : null);
-    if (desiredDir === null) {
-      if (activeRollKey !== null) {
-        lastRollReleaseByKey[activeRollKey] = nowMs;
-        activeRollKey = null;
-      }
-      activeRollSince = 0;
-      lastRollDir = null;
-      return;
-    }
-
-    // Instant Z -> C / C -> Z allowed; block same-key double-tap within 550ms.
-    if (activeRollKey === null && lastRollReleaseByKey[desiredDir] > 0 && (nowMs - lastRollReleaseByKey[desiredDir]) < 550) {
-      return;
-    }
-    if (activeRollKey !== null && activeRollKey !== desiredDir) {
-      lastRollReleaseByKey[activeRollKey] = nowMs;
-      activeRollSince = nowMs;
-    } else if (activeRollKey === null || lastRollDir !== desiredDir) {
-      activeRollSince = nowMs;
-    }
-
-    // Hard anti-loop safety cap: never hold the same roll key continuously beyond 2200ms.
-    if (activeRollSince > 0 && (nowMs - activeRollSince) >= 2200) {
-      lastRollReleaseByKey[desiredDir] = nowMs;
-      activeRollKey = null;
-      activeRollSince = 0;
-      lastRollDir = null;
-      virtualRollDeg = targetRollDeg;
-      return;
-    }
-
-    activeRollKey = desiredDir;
-    lastRollDir = desiredDir;
-    virtualRollDeg += 45.0 * dt * (desiredDir === 'C' ? 1 : -1);
+    activeRollKey = next;
+    activeRollSince = next ? nowMs : 0;
   }
 
   function onLegacyDeviceMotion(ev) {
@@ -1301,19 +1237,19 @@
   function renderCalUi() {
     if (calStage === 1) {
       calOverlay.classList.remove('hidden');
-      calTitle.textContent = 'Kalibrasi 90°';
+      calTitle.textContent = 'Kalibrasi 90Â°';
       calDesc.textContent = 'Menyapu kamera...';
       btnCalNext.classList.add('hidden');
     } else if (calStage === 2) {
       calOverlay.classList.remove('hidden');
-      calTitle.textContent = 'Kalibrasi 90° (1/2)';
-      calDesc.textContent = 'Arahkan ke atas (+90°).';
+      calTitle.textContent = 'Kalibrasi 90Â° (1/2)';
+      calDesc.textContent = 'Arahkan ke atas (+90Â°).';
       btnCalNext.textContent = 'Lanjut';
       btnCalNext.classList.remove('hidden');
     } else if (calStage === 3) {
       calOverlay.classList.remove('hidden');
-      calTitle.textContent = 'Kalibrasi 90° (2/2)';
-      calDesc.textContent = 'Arahkan ke bawah (-90°).';
+      calTitle.textContent = 'Kalibrasi 90Â° (2/2)';
+      calDesc.textContent = 'Arahkan ke bawah (-90Â°).';
       btnCalNext.textContent = 'Selesai';
       btnCalNext.classList.remove('hidden');
     } else {
@@ -1394,8 +1330,6 @@
     virtualRollDeg = 0;
     activeRollKey = null;
     activeRollSince = 0;
-    lastRollDir = null;
-    wasTilted = false;
     rollArmedAt = performance.now() + 450;
     haptic(10);
     sendAction('reset_roll_r');
@@ -1430,8 +1364,9 @@
     rollEnabled = !rollEnabled;
     localStorage.setItem('cdid_roll_on', rollEnabled ? '1' : '0');
     if (!rollEnabled) {
+      if (activeRollKey) lastRollReleaseByKey[activeRollKey] = performance.now();
       activeRollKey = null;
-      wasTilted = false;
+      virtualRollDeg = 0;
       sendAction('reset_roll_r');
     }
     btnRollToggle.classList.toggle('is-active', rollEnabled);
@@ -1606,8 +1541,6 @@
       virtualRollDeg = 0;
       activeRollKey = null;
       activeRollSince = 0;
-      lastRollDir = null;
-      wasTilted = false;
       rollArmedAt = performance.now() + 450;
       renderCalUi();
     }
@@ -1622,8 +1555,6 @@
     virtualRollDeg = 0;
     activeRollKey = null;
     activeRollSince = 0;
-    lastRollDir = null;
-    wasTilted = false;
     rollArmedAt = performance.now() + 450;
     renderCalUi();
   });
