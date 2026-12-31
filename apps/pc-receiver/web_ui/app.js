@@ -49,6 +49,7 @@
   const btnAspect = document.getElementById('btnAspect');
   const btnCamMove = document.getElementById('btnCamMove');
   const btnCamLook = document.getElementById('btnCamLook');
+  const btnScanOverlay = document.getElementById('btnScanOverlay');
   const camMoveSensSlider = document.getElementById('camMoveSensSlider');
   const camMoveSensReadout = document.getElementById('camMoveSensReadout');
   const camDistSlider = document.getElementById('camDistSlider');
@@ -184,6 +185,8 @@
   if (!Number.isFinite(camMoveSens) || camMoveSens < 0.4 || camMoveSens > 2.5) camMoveSens = 1.0;
   let camDistScale = readNumParam('camDist', Number(localStorage.getItem('cdid_cam_dist') || '1.2'), 0.5, 2.5);
   if (!Number.isFinite(camDistScale) || camDistScale < 0.5 || camDistScale > 2.5) camDistScale = 1.2;
+  let showScanOverlay = localStorage.getItem('cdid_scan_overlay') !== '0';
+  let cdidScan = { inliers: 0, dir: 'Diam', div: 0, pts: [] };
   let basePxPerRad = Number(localStorage.getItem('cdid_px_per_rad') || '360');
   if (!Number.isFinite(basePxPerRad) || basePxPerRad < 140 || basePxPerRad > 900) {
     basePxPerRad = 360;
@@ -635,7 +638,19 @@
       btnCamMove.setAttribute('aria-pressed', camMoveEnabled ? 'true' : 'false');
       setBtnTitle(btnCamMove, camMoveEnabled ? 'Kamera Aktif' : 'Kamera Gerak');
     }
-    if (btnCamLook) {
+    if (btnScanOverlay) {
+    btnScanOverlay.classList.toggle('is-active', showScanOverlay);
+    btnScanOverlay.setAttribute('aria-pressed', showScanOverlay ? 'true' : 'false');
+    btnScanOverlay.addEventListener('click', () => {
+      showScanOverlay = !showScanOverlay;
+      localStorage.setItem('cdid_scan_overlay', showScanOverlay ? '1' : '0');
+      btnScanOverlay.classList.toggle('is-active', showScanOverlay);
+      btnScanOverlay.setAttribute('aria-pressed', showScanOverlay ? 'true' : 'false');
+      haptic(8);
+    });
+  }
+
+  if (btnCamLook) {
       btnCamLook.classList.toggle('is-active', camLookMode && camMoveEnabled);
       btnCamLook.setAttribute('aria-pressed', (camLookMode && camMoveEnabled) ? 'true' : 'false');
       setBtnTitle(btnCamLook, (camLookMode && camMoveEnabled) ? 'Putar Aktif' : 'Kamera Putar');
@@ -823,8 +838,10 @@
         matches.push({
           px,
           py,
-          nx: (px - CAM_W * 0.5) / (CAM_W * 0.5),
-          ny: (py - CAM_H * 0.5) / (CAM_H * 0.5),
+          xn: (px - CAM_W * 0.5) / (0.5 * Math.min(CAM_W, CAM_H)),
+          yn: (py - CAM_H * 0.5) / (0.5 * Math.min(CAM_W, CAM_H)),
+          un: subX / (0.5 * Math.min(CAM_W, CAM_H)),
+          vn: subY / (0.5 * Math.min(CAM_W, CAM_H)),
           u: subX,
           v: subY,
           inlier: true,
@@ -834,9 +851,10 @@
 
     camPrevGray = currGray;
 
-    // 3-iteration IRLS 4-parameter similarity solver: (tx, ty, divS, rotTheta).
-    let tx = 0;
-    let ty = 0;
+    // 3-iteration IRLS isotropic 4-parameter similarity solver: (tx, ty, divS, rotTheta).
+    const halfS = 0.5 * Math.min(CAM_W, CAM_H);
+    let txN = 0;
+    let tyN = 0;
     let divS = 0;
     let rotTheta = 0;
     let inliers = 0;
@@ -854,12 +872,12 @@
           const m = matches[i];
           const w = weights[i];
           sumW += w;
-          sumX += w * m.nx;
-          sumY += w * m.ny;
-          sumU += w * m.u;
-          sumV += w * m.v;
+          sumX += w * m.xn;
+          sumY += w * m.yn;
+          sumU += w * m.un;
+          sumV += w * m.vn;
         }
-        if (sumW < 1e-4) break;
+        if (sumW < 1e-6) break;
         const meanX = sumX / sumW;
         const meanY = sumY / sumW;
         const meanU = sumU / sumW;
@@ -870,38 +888,40 @@
         for (let i = 0; i < matches.length; i += 1) {
           const m = matches[i];
           const w = weights[i];
-          const dx = m.nx - meanX;
-          const dy = m.ny - meanY;
-          const du = m.u - meanU;
-          const dv = m.v - meanV;
+          const dx = m.xn - meanX;
+          const dy = m.yn - meanY;
+          const du = m.un - meanU;
+          const dv = m.vn - meanV;
           sNum += w * (dx * du + dy * dv);
           rNum += w * (dx * dv - dy * du);
           den += w * (dx * dx + dy * dy);
         }
-        if (den > 1e-4) {
+        if (den > 1e-6) {
           divS = sNum / den;
           rotTheta = rNum / den;
         }
-        tx = meanU - divS * meanX + rotTheta * meanY;
-        ty = meanV - divS * meanY - rotTheta * meanX;
+        txN = meanU - divS * meanX + rotTheta * meanY;
+        tyN = meanV - divS * meanY - rotTheta * meanX;
 
         for (let i = 0; i < matches.length; i += 1) {
           const m = matches[i];
-          const ru = m.u - (tx + divS * m.nx - rotTheta * m.ny);
-          const rv = m.v - (ty + divS * m.ny + rotTheta * m.nx);
+          const ru = (m.un - (txN + divS * m.xn - rotTheta * m.yn)) * halfS;
+          const rv = (m.vn - (tyN + divS * m.yn + rotTheta * m.xn)) * halfS;
           weights[i] = 1 / (1 + (ru * ru + rv * rv) / 0.64);
         }
       }
 
       for (let i = 0; i < matches.length; i += 1) {
         const m = matches[i];
-        const ru = m.u - (tx + divS * m.nx - rotTheta * m.ny);
-        const rv = m.v - (ty + divS * m.ny + rotTheta * m.nx);
-        const ok = Math.hypot(ru, rv) < 1.35;
+        const ru = (m.un - (txN + divS * m.xn - rotTheta * m.yn)) * halfS;
+        const rv = (m.vn - (tyN + divS * m.yn + rotTheta * m.xn)) * halfS;
+        const ok = Math.hypot(ru, rv) < 1.5;
         m.inlier = ok;
         if (ok) inliers += 1;
       }
     }
+    const tx = txN * halfS;
+    const ty = tyN * halfS;
 
     const nowMs = performance.now();
     const lowTexture = inliers < 8;
@@ -920,7 +940,7 @@
       camLowTexSince = 0;
     }
 
-    const divGain = 1.85 * camMoveSens * camDistScale;
+    const divGain = camMoveSens * camDistScale;
     const latGain = 1.15 * camMoveSens * camDistScale;
     const rotGate = 1 / (1 + Math.pow(Math.abs(dYaw) / 0.055, 2) + Math.pow(Math.abs(dPitch) / 0.055, 2));
     let divRaw = 0;
@@ -940,7 +960,7 @@
         }
       } else {
         // Standard mode: gyro handles look; calibrated focal length compensates lateral strafe.
-        if (Math.abs(dYaw) > 0.025 && inliers >= 16 && Math.abs(divS) < 0.25) {
+        if (Math.abs(dYaw) > 0.025 && inliers >= 16 && Math.abs(divS) < 0.06) {
           const estFocal = -tx / dYaw;
           if (estFocal > 80 && estFocal < 230) {
             camFocalPx += 0.08 * (estFocal - camFocalPx);
@@ -951,12 +971,12 @@
       }
     }
 
-    camDivSmooth += 0.38 * (divRaw * divGain - camDivSmooth);
+    camDivSmooth += 0.42 * (divRaw * divGain - camDivSmooth);
     camStrafeSmooth += 0.36 * (strafeRaw * latGain - camStrafeSmooth);
 
-    // Calibrated Schmitt-trigger hysteresis thresholds for distance and speed response.
-    const fwdOn = 0.42;
-    const fwdOff = 0.22;
+    // Exact dimensionless radial expansion thresholds for accurate forward/backward motion.
+    const fwdOn = 0.018;
+    const fwdOff = 0.009;
     if (camFwdState === 0) {
       if (camDivSmooth > fwdOn) camFwdState = 1;
       else if (camDivSmooth < -fwdOn) camFwdState = -1;
@@ -992,7 +1012,7 @@
     }
 
     camKeys = nextKeys;
-    const fwdNorm = camFwdState !== 0 ? Math.pow(Math.min(1, Math.abs(camDivSmooth) / 2.2), 0.85) : 0;
+    const fwdNorm = camFwdState !== 0 ? Math.pow(Math.min(1, Math.abs(camDivSmooth) / 0.085), 0.85) : 0;
     const latNorm = camLatState !== 0 ? Math.pow(Math.min(1, Math.abs(camStrafeSmooth) / 3.4), 0.85) : 0;
     camMag = Math.max(fwdNorm, latNorm);
 
@@ -1015,23 +1035,23 @@
       camPipCtx.fillStyle = 'rgba(13, 14, 16, 0.30)';
       camPipCtx.fillRect(0, 0, pw, ph);
 
-      // Draw live tracked corner points and flow vectors.
+      // Draw live tracked corner points with long flow vectors.
       for (let i = 0; i < matches.length; i += 1) {
         const m = matches[i];
         const mx = m.px * sx;
         const my = m.py * sy;
         if (m.inlier) {
-          camPipCtx.strokeStyle = 'rgba(16, 185, 129, 0.8)';
-          camPipCtx.lineWidth = 1;
+          camPipCtx.strokeStyle = 'rgba(16, 185, 129, 0.9)';
+          camPipCtx.lineWidth = 1.25;
           camPipCtx.beginPath();
           camPipCtx.moveTo(mx, my);
-          camPipCtx.lineTo(mx + m.u * sx * 1.4, my + m.v * sy * 1.4);
+          camPipCtx.lineTo(mx + m.u * sx * 4.5, my + m.v * sy * 4.5);
           camPipCtx.stroke();
           camPipCtx.fillStyle = '#10B981';
-          camPipCtx.fillRect(mx - 1, my - 1, 2, 2);
+          camPipCtx.fillRect(mx - 1.2, my - 1.2, 2.4, 2.4);
         } else {
           camPipCtx.fillStyle = 'rgba(245, 158, 11, 0.55)';
-          camPipCtx.fillRect(mx - 0.5, my - 0.5, 1.5, 1.5);
+          camPipCtx.fillRect(mx - 0.8, my - 0.8, 1.6, 1.6);
         }
       }
 
@@ -1247,6 +1267,13 @@
         prevTargetMode = targetState.state;
       }
       renderTrackLockUi();
+    }
+
+    if (st.scan && typeof st.scan === 'object') {
+      cdidScan.inliers = Number(st.scan.inliers) || 0;
+      cdidScan.dir = typeof st.scan.dir === 'string' && st.scan.dir ? st.scan.dir : 'Diam';
+      cdidScan.div = Number(st.scan.div) || 0;
+      cdidScan.pts = Array.isArray(st.scan.pts) ? st.scan.pts : [];
     }
 
     if (st.last_media && (!latestMedia || st.last_media.id !== latestMedia.id)) {
@@ -2166,6 +2193,18 @@
     });
   }
 
+  if (btnScanOverlay) {
+    btnScanOverlay.classList.toggle('is-active', showScanOverlay);
+    btnScanOverlay.setAttribute('aria-pressed', showScanOverlay ? 'true' : 'false');
+    btnScanOverlay.addEventListener('click', () => {
+      showScanOverlay = !showScanOverlay;
+      localStorage.setItem('cdid_scan_overlay', showScanOverlay ? '1' : '0');
+      btnScanOverlay.classList.toggle('is-active', showScanOverlay);
+      btnScanOverlay.setAttribute('aria-pressed', showScanOverlay ? 'true' : 'false');
+      haptic(8);
+    });
+  }
+
   if (btnCamLook) {
     btnCamLook.addEventListener('click', async () => {
       if (camLookMode && camMoveEnabled) {
@@ -3006,6 +3045,66 @@
 
     // Subtle mode indicator pills on viewfinder
     if (cineStarted) {
+      // Live in-game CDID scan dots, long motion vectors, and artificial horizon roll bar.
+      if (showScanOverlay && cdidScan.pts.length > 0) {
+        ctx.save();
+        for (let i = 0; i < cdidScan.pts.length; i += 1) {
+          const pt = cdidScan.pts[i];
+          const px = fx + pt[0] * fw;
+          const py = fy + pt[1] * fh;
+          const ux = pt[2] * 5.5;
+          const vy = pt[3] * 5.5;
+          if (pt[4]) {
+            if (Math.hypot(ux, vy) > 1.2) {
+              const ex = Math.max(fx + 4, Math.min(fx + fw - 4, px + ux));
+              const ey = Math.max(fy + 4, Math.min(fy + fh - 4, py + vy));
+              ctx.strokeStyle = 'rgba(16, 185, 129, 0.85)';
+              ctx.lineWidth = 1.6;
+              ctx.beginPath();
+              ctx.moveTo(px, py);
+              ctx.lineTo(ex, ey);
+              ctx.stroke();
+            }
+            ctx.fillStyle = '#10B981';
+            ctx.beginPath();
+            ctx.arc(px, py, 2.2, 0, Math.PI * 2);
+            ctx.fill();
+          } else {
+            ctx.fillStyle = 'rgba(245, 158, 11, 0.65)';
+            ctx.beginPath();
+            ctx.arc(px, py, 1.5, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+
+        // Artificial horizon tilt bar at bottom-center of viewfinder
+        const hx = fx + fw * 0.5;
+        const hy = fy + fh - 26;
+        const hLen = Math.min(82, fw * 0.22);
+        const hRad = (-inGameRot.roll * Math.PI) / 180;
+        const dxH = Math.cos(hRad) * hLen;
+        const dyH = Math.sin(hRad) * hLen;
+        ctx.strokeStyle = 'rgba(92, 157, 255, 0.85)';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(hx - dxH, hy - dyH);
+        ctx.lineTo(hx + dxH, hy + dyH);
+        ctx.stroke();
+
+        ctx.fillStyle = 'rgba(13, 14, 16, 0.78)';
+        ctx.fillRect(hx - 110, hy + 8, 220, 15);
+        ctx.font = '700 9.5px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = '#F8FAFC';
+        ctx.fillText(
+          `${cdidScan.dir} · Miring ${Math.round(inGameRot.roll)}° · ${cdidScan.inliers} titik`,
+          hx,
+          hy + 15.5
+        );
+        ctx.restore();
+      }
+
       const cx = fx + fw / 2;
       let pillY = fy + 26;
       const drawPill = (text, color, border) => {

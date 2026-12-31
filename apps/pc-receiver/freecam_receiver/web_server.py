@@ -358,6 +358,7 @@ class _WebRequestHandler(socketserver.BaseRequestHandler):
             ui_state=status.get("ui_state", ""),
             cam_rot=status.get("cam_rot"),
             target=status.get("target"),
+            scan=status.get("scan"),
         )
         return raw.decode("utf-8")
 
@@ -444,6 +445,15 @@ class _WebRequestHandler(socketserver.BaseRequestHandler):
                     "vy": snap.target_vel[1],
                     "state": snap.target_mode,
                 },
+                "scan": {
+                    "inliers": snap.scan_inliers,
+                    "dir": snap.scan_dir,
+                    "div": round(snap.scan_div, 4),
+                    "pts": [
+                        [p[0], p[1], p[2], p[3], 1 if p[4] else 0]
+                        for p in snap.scan_points[:80]
+                    ],
+                },
             }
             return send_text(self._build_status_text(ws, st, host_ip))
 
@@ -455,7 +465,7 @@ class _WebRequestHandler(socketserver.BaseRequestHandler):
                     frame = _ws_read_frame(sock)
                 except socket.timeout:
                     now = time.monotonic()
-                    if now - last_push >= 0.25:
+                    if now - last_push >= 0.10:
                         last_push = now
                         if not push_snapshot():
                             break
@@ -493,7 +503,7 @@ class _WebRequestHandler(socketserver.BaseRequestHandler):
                     st = ws.controller.handle_input(pkt, addr)
                     if st is not None:
                         now = time.monotonic()
-                        if now - last_push >= 0.20:
+                        if now - last_push >= 0.10:
                             last_push = now
                             send_text(self._build_status_text(ws, st, host_ip))
                 elif pkt_type == "action":

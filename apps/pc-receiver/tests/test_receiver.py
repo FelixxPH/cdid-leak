@@ -1711,11 +1711,11 @@ class V2StudioTests(unittest.TestCase):
         css = (web_dir / "style.css").read_text(encoding="utf-8")
         js = (web_dir / "app.js").read_text(encoding="utf-8")
 
-        for token in ("btnCamMove", "btnCamLook", "camDistSlider", "camPip", "camPipCanvas", "camPipPts", "camMoveSensSlider", "hudToast", "smartNotif", "Auto Fokus"):
+        for token in ("btnCamMove", "btnCamLook", "btnScanOverlay", "camDistSlider", "camPip", "camPipCanvas", "camPipPts", "camMoveSensSlider", "hudToast", "smartNotif", "Auto Fokus"):
             self.assertIn(token, html)
         for token in (".cam-pip", ".hud-toast", ".smart-notif"):
             self.assertIn(token, css)
-        for token in ("startCameraMotion", "stopCameraMotion", "analyzeCameraFrame", "showSmartNotif", "CAM_W = 160", "gridCols = 12", "gridRows = 9", "camLookMode", "IRLS", "AUTO FOKUS", "PREDIKSI", "MENCARI"):
+        for token in ("startCameraMotion", "stopCameraMotion", "analyzeCameraFrame", "showSmartNotif", "CAM_W = 160", "gridCols = 12", "gridRows = 9", "camLookMode", "cdidScan", "showScanOverlay", "IRLS", "AUTO FOKUS", "PREDIKSI", "MENCARI"):
             self.assertIn(token, js)
         self.assertNotIn("DRONE AF", js)
         self.assertNotIn("Drone Auto Focus", html)
@@ -1725,12 +1725,13 @@ class V2StudioTests(unittest.TestCase):
 
         w, h = 200, 112
 
-        def _make_grid_scene(dx: int = 0, dy: int = 0) -> bytes:
+        def _make_grid_scene(dx: int = 0, dy: int = 0, zoom: float = 1.0) -> bytes:
             buf = bytearray([35, 38, 44] * (w * h))
+            cx0, cy0 = w * 0.5, h * 0.5
             for y in range(h):
+                sy = int(round((y - cy0) / zoom + cy0 - dy))
                 for x in range(w):
-                    sx = x - dx
-                    sy = y - dy
+                    sx = int(round((x - cx0) / zoom + cx0 - dx))
                     if (sx % 24) < 6 and (sy % 20) < 6:
                         i = (y * w + x) * 3
                         buf[i] = 210
@@ -1739,17 +1740,68 @@ class V2StudioTests(unittest.TestCase):
             return bytes(buf)
 
         tracker = CameraRotationTracker()
-        f0 = _make_grid_scene(0, 0)
+        f0 = _make_grid_scene(0, 0, 1.0)
         tracker.scan_features_rgb(w, h, f0)
 
         # Shift scene left by 8px -> camera panned right.
-        f1 = _make_grid_scene(-8, 0)
+        f1 = _make_grid_scene(-8, 0, 1.0)
         res = tracker.scan_features_rgb(w, h, f1)
         snap = tracker.scan_snapshot()
         self.assertGreaterEqual(res["inliers"], 8)
         self.assertGreater(res["d_yaw"], 0.5)
         self.assertEqual(snap["dir"], "Putar Kanan")
         self.assertGreaterEqual(len(snap["points"]), 8)
+
+        # Reset and expand radially (zoom 1.06) -> Maju.
+        tracker.reset()
+        tracker.scan_features_rgb(w, h, f0)
+        f_fwd = _make_grid_scene(0, 0, 1.06)
+        res_fwd = tracker.scan_features_rgb(w, h, f_fwd)
+        self.assertGreater(res_fwd["div"], 0.014)
+        self.assertEqual(res_fwd["dir"], "Maju")
+
+    def test_controller_scans_even_when_unfocused_and_encodes_scan(self) -> None:
+        from freecam_receiver.protocol import encode_status
+
+        driver = FakeDriver()
+        now = {"t": 1.0}
+        w, h = 200, 112
+
+        def _make_scene(dx: int = 0) -> tuple[int, int, bytes]:
+            buf = bytearray([35, 38, 44] * (w * h))
+            for y in range(h):
+                for x in range(w):
+                    if ((x - dx) % 24) < 6 and (y % 20) < 6:
+                        i = (y * w + x) * 3
+                        buf[i] = 210
+                        buf[i + 1] = 195
+                        buf[i + 2] = 150
+            return (w, h, bytes(buf))
+
+        frames = iter([_make_scene(0), _make_scene(-6)])
+        ctrl = FreecamController(
+            driver=driver,
+            focus_checker=lambda: FocusInfo(False, "Studio", "cdid-freecam-pc.exe"),
+            auto_freecam_enabled=False,
+            sleep_fn=lambda _s: None,
+            clock_fn=lambda: now["t"],
+            frame_capturer=lambda: next(frames, _make_scene(-6)),
+        )
+        ctrl.tick_watchdog()
+        now["t"] += 0.25
+        ctrl.tick_watchdog()
+        snap = ctrl.snapshot()
+        self.assertGreaterEqual(snap.scan_inliers, 6)
+        self.assertGreaterEqual(len(snap.scan_points), 6)
+
+        encoded = encode_status(
+            roblox_focused=False,
+            connected=True,
+            auto_freecam_triggered=False,
+            active_keys=[],
+            scan={"inliers": snap.scan_inliers, "dir": snap.scan_dir, "div": 0.0, "pts": []},
+        )
+        self.assertIn(b'"scan":', encoded)
 
     def test_update_poller_checks_periodically_and_deduplicates(self) -> None:
         import time

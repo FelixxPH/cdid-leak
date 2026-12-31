@@ -65,6 +65,8 @@ class ControllerSnapshot:
     scan_points: tuple[tuple[float, float, float, float, bool], ...] = ()
     scan_inliers: int = 0
     scan_dir: str = "Diam"
+    scan_div: float = 0.0
+    scan_roll_delta: float = 0.0
 
 
 class FreecamController:
@@ -789,8 +791,6 @@ class FreecamController:
         )
         if (
             self._frame_capturer is not None
-            and info.is_roblox
-            and self._cine_active
             and not self._calibrating
             and (now_pre - self._last_rot_poll_at) >= poll_interval
         ):
@@ -975,6 +975,15 @@ class FreecamController:
             "ui_state": self._ui_state,
             "cam_rot": self._rot_tracker.snapshot(),
             "target": self._target_tracker.snapshot(),
+            "scan": {
+                "inliers": self._rot_tracker.scan_inliers,
+                "dir": self._rot_tracker.scan_dir,
+                "div": round(self._rot_tracker.scan_div, 4),
+                "pts": [
+                    [p[0], p[1], p[2], p[3], 1 if p[4] else 0]
+                    for p in self._rot_tracker.scan_points[:80]
+                ],
+            },
         }
 
     def _build_snapshot_locked(self) -> ControllerSnapshot:
@@ -1009,6 +1018,8 @@ class FreecamController:
             scan_points=scn["points"],
             scan_inliers=int(scn["inliers"]),
             scan_dir=str(scn["dir"]),
+            scan_div=float(scn.get("div", 0.0)),
+            scan_roll_delta=float(scn.get("roll_delta", 0.0)),
         )
 
     def snapshot(self) -> ControllerSnapshot:

@@ -91,6 +91,8 @@ class CameraRotationTracker:
         self.scan_points: list[tuple[float, float, float, float, bool]] = []
         self.scan_inliers = 0
         self.scan_dir = "Diam"
+        self.scan_div = 0.0
+        self.scan_roll_delta = 0.0
 
     def reset(self, yaw: bool = True, pitch: bool = True, roll: bool = True) -> None:
         if yaw:
@@ -108,6 +110,8 @@ class CameraRotationTracker:
             self.scan_points = []
             self.scan_inliers = 0
             self.scan_dir = "Diam"
+            self.scan_div = 0.0
+            self.scan_roll_delta = 0.0
         if roll:
             self.roll_deg = 0.0
             self._last_roll_ts = None
@@ -312,11 +316,13 @@ class CameraRotationTracker:
         return (pitch_est, conf)
 
     def scan_features_rgb(self, width: int, height: int, rgb: bytes) -> dict[str, Any]:
-        """Scan up to 60 2D corners and fit 4-parameter similarity (tx, ty, div, rot) via IRLS."""
+        """Scan up to 144 2D corners (16x9) and fit isotropic 4-param similarity via IRLS."""
         if width < 48 or height < 36 or len(rgb) < width * height * 3:
             self.scan_points = []
             self.scan_inliers = 0
             self.scan_dir = "Diam"
+            self.scan_div = 0.0
+            self.scan_roll_delta = 0.0
             return {"d_yaw": 0.0, "d_pitch": 0.0, "d_roll": 0.0, "div": 0.0, "inliers": 0, "dir": "Diam"}
 
         step_ds = 2 if width >= 140 else 1
@@ -337,22 +343,27 @@ class CameraRotationTracker:
             self.scan_points = []
             self.scan_inliers = 0
             self.scan_dir = "Diam"
+            self.scan_div = 0.0
+            self.scan_roll_delta = 0.0
             return {"d_yaw": 0.0, "d_pitch": 0.0, "d_roll": 0.0, "div": 0.0, "inliers": 0, "dir": "Diam"}
 
         prev = self._prev_scan_luma
-        grid_cols = 10
-        grid_rows = 6
-        x_start = 8
-        x_end = sw - 8
-        y_start = 7
-        y_end = sh - 7
+        grid_cols = 16
+        grid_rows = 9
+        x_start = 4
+        x_end = sw - 4
+        y_start = 4
+        y_end = sh - 4
         if x_end - x_start < grid_cols * 2 or y_end - y_start < grid_rows * 2:
             self._prev_scan_luma = curr
             return {"d_yaw": 0.0, "d_pitch": 0.0, "d_roll": 0.0, "div": 0.0, "inliers": 0, "dir": "Diam"}
 
         cell_w = (x_end - x_start) / grid_cols
         cell_h = (y_end - y_start) / grid_rows
-        matches: list[tuple[float, float, float, float, float, float]] = []
+        half_s = 0.5 * float(min(sw, sh))
+        cx_mid = sw * 0.5
+        cy_mid = sh * 0.5
+        matches: list[tuple[float, float, float, float, float, float, float, float]] = []
 
         for gr in range(grid_rows):
             cy0 = int(y_start + gr * cell_h)
@@ -364,7 +375,11 @@ class CameraRotationTracker:
                 px = -1
                 py = -1
                 for y in range(cy0, cy1, 2):
+                    if y < 2 or y >= sh - 2:
+                        continue
                     for x in range(cx0, cx1, 2):
+                        if x < 2 or x >= sw - 2:
+                            continue
                         gx2 = 0
                         gy2 = 0
                         for oy in (-1, 0, 1):
@@ -380,7 +395,7 @@ class CameraRotationTracker:
                             best_score = score
                             px = x
                             py = y
-                if best_score < 120 or px < 0 or py < 0:
+                if best_score < 36 or px < 0 or py < 0:
                     continue
 
                 def _sad3(dx: int, dy: int) -> int:
@@ -423,7 +438,7 @@ class CameraRotationTracker:
                             best_dx = dx
                             best_dy = dy
 
-                if best_err > 180:
+                if best_err > 220:
                     continue
 
                 sub_x = float(best_dx)
@@ -439,17 +454,20 @@ class CameraRotationTracker:
                 if denom_y > 1 and eu < 900000 and ed < 900000:
                     sub_y += _clamp(0.5 * (eu - ed) / denom_y, -0.5, 0.5)
 
-                nx = (px - sw * 0.5) / (sw * 0.5)
-                ny = (py - sh * 0.5) / (sh * 0.5)
-                matches.append((px / float(sw), py / float(sh), nx, ny, sub_x, sub_y))
+                # Isotropic normalized coordinates & flow so div_s and rot_t are exact.
+                xn = (px - cx_mid) / half_s
+                yn = (py - cy_mid) / half_s
+                un = sub_x / half_s
+                vn = sub_y / half_s
+                matches.append((px / float(sw), py / float(sh), xn, yn, un, vn, sub_x, sub_y))
 
         self._prev_scan_luma = curr
 
-        tx = ty = div_s = rot_t = 0.0
+        tx_n = ty_n = div_s = rot_t = 0.0
         inliers = 0
         pts_out: list[tuple[float, float, float, float, bool]] = []
 
-        if len(matches) >= 5:
+        if len(matches) >= 4:
             weights = [1.0] * len(matches)
             for _ in range(2):
                 sw_sum = mx = my = mu = mv = 0.0
@@ -459,7 +477,7 @@ class CameraRotationTracker:
                     my += w * m[3]
                     mu += w * m[4]
                     mv += w * m[5]
-                if sw_sum < 1e-5:
+                if sw_sum < 1e-6:
                     break
                 mx /= sw_sum
                 my /= sw_sum
@@ -474,52 +492,58 @@ class CameraRotationTracker:
                     s_num += w * (dx * du + dy * dv)
                     r_num += w * (dx * dv - dy * du)
                     den += w * (dx * dx + dy * dy)
-                if den > 1e-5:
+                if den > 1e-6:
                     div_s = s_num / den
                     rot_t = r_num / den
-                tx = mu - div_s * mx + rot_t * my
-                ty = mv - div_s * my - rot_t * mx
+                tx_n = mu - div_s * mx + rot_t * my
+                ty_n = mv - div_s * my - rot_t * mx
 
                 for i, m in enumerate(matches):
-                    ru = m[4] - (tx + div_s * m[2] - rot_t * m[3])
-                    rv = m[5] - (ty + div_s * m[3] + rot_t * m[2])
+                    ru = (m[4] - (tx_n + div_s * m[2] - rot_t * m[3])) * half_s
+                    rv = (m[5] - (ty_n + div_s * m[3] + rot_t * m[2])) * half_s
                     weights[i] = 1.0 / (1.0 + (ru * ru + rv * rv))
 
             for m in matches:
-                ru = m[4] - (tx + div_s * m[2] - rot_t * m[3])
-                rv = m[5] - (ty + div_s * m[3] + rot_t * m[2])
-                ok = math.hypot(ru, rv) < 1.6
+                ru = (m[4] - (tx_n + div_s * m[2] - rot_t * m[3])) * half_s
+                rv = (m[5] - (ty_n + div_s * m[3] + rot_t * m[2])) * half_s
+                ok = math.hypot(ru, rv) < 1.8
                 if ok:
                     inliers += 1
-                pts_out.append((round(m[0], 3), round(m[1], 3), round(m[4], 2), round(m[5], 2), ok))
+                pts_out.append((round(m[0], 3), round(m[1], 3), round(m[6], 2), round(m[7], 2), ok))
         else:
             for m in matches:
-                pts_out.append((round(m[0], 3), round(m[1], 3), round(m[4], 2), round(m[5], 2), False))
+                pts_out.append((round(m[0], 3), round(m[1], 3), round(m[6], 2), round(m[7], 2), False))
 
-        d_yaw = -(tx / sw) * HFOV_DEG
-        d_pitch = (ty / sh) * VFOV_DEG
+        tx_px = tx_n * half_s
+        ty_px = ty_n * half_s
+        d_yaw = -(tx_px / sw) * HFOV_DEG
+        d_pitch = (ty_px / sh) * VFOV_DEG
         d_roll = math.degrees(rot_t)
 
-        if inliers < 5:
+        if inliers < 4:
             direction = "Diam"
-        elif div_s > 0.22:
+        elif abs(d_roll) > 0.7:
+            direction = "Miring Kanan" if d_roll > 0.0 else "Miring Kiri"
+        elif div_s > 0.014:
             direction = "Maju"
-        elif div_s < -0.22:
+        elif div_s < -0.014:
             direction = "Mundur"
-        elif d_yaw > 0.6:
+        elif d_yaw > 0.55:
             direction = "Putar Kanan"
-        elif d_yaw < -0.6:
+        elif d_yaw < -0.55:
             direction = "Putar Kiri"
-        elif d_pitch > 0.5:
-            direction = "Atas"
-        elif d_pitch < -0.5:
-            direction = "Bawah"
+        elif d_pitch > 0.45:
+            direction = "Dongak"
+        elif d_pitch < -0.45:
+            direction = "Tunduk"
         else:
             direction = "Diam"
 
         self.scan_points = pts_out
         self.scan_inliers = inliers
         self.scan_dir = direction
+        self.scan_div = div_s
+        self.scan_roll_delta = d_roll
         return {
             "d_yaw": d_yaw,
             "d_pitch": d_pitch,
@@ -534,10 +558,12 @@ class CameraRotationTracker:
             "points": tuple(self.scan_points),
             "inliers": self.scan_inliers,
             "dir": self.scan_dir,
+            "div": round(self.scan_div, 4),
+            "roll_delta": round(self.scan_roll_delta, 2),
         }
 
     def analyze_rgb_frame(self, width: int, height: int, rgb: bytes, now: float) -> dict[str, float]:
-        """Fuse visual roll, horizon pitch anchor, 60-point scanner, and 1D optical flow."""
+        """Fuse visual roll, horizon pitch anchor, 144-point scanner, and 1D optical flow."""
         _ = now
         vis_roll, roll_conf = self.detect_roll_from_rgb(width, height, rgb)
         vis_pitch, pitch_conf = self.detect_pitch_from_horizon_rgb(width, height, rgb)
@@ -548,8 +574,8 @@ class CameraRotationTracker:
             d_yaw_use = scan["d_yaw"]
             d_pitch_use = scan["d_pitch"]
             flow_conf = max(flow_conf, min(1.0, scan["inliers"] / 24.0))
-            if abs(scan["d_roll"]) > 0.25 and abs(scan["d_roll"]) < 15.0:
-                self.roll_deg = _clamp(self.roll_deg + scan["d_roll"] * 0.35, -60.0, 60.0)
+            if 0.15 < abs(scan["d_roll"]) < 20.0:
+                self.roll_deg = _clamp(self.roll_deg + scan["d_roll"] * 0.45, -60.0, 60.0)
         else:
             d_yaw_use = d_yaw_vis
             d_pitch_use = d_pitch_vis

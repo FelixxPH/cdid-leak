@@ -253,6 +253,7 @@ def encode_status(
     ui_state: str = "",
     cam_rot: dict[str, float] | None = None,
     target: dict[str, Any] | None = None,
+    scan: dict[str, Any] | None = None,
 ) -> bytes:
     payload: dict[str, Any] = {
         "v": PROTOCOL_VERSION,
@@ -281,4 +282,6 @@ def encode_status(
         payload["cam_rot"] = cam_rot
     if target is not None:
         payload["target"] = target
+    if scan is not None:
+        payload["scan"] = scan
     return json.dumps(payload, separators=(",", ":")).encode("utf-8")
