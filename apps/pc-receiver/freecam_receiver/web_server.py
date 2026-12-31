@@ -259,6 +259,7 @@ class _WebRequestHandler(socketserver.BaseRequestHandler):
                 "requires_code": bool(ws.access_code),
                 "code_valid": ws.verify_code(supplied_code),
                 "session_busy": ws.has_active_session(),
+                "update_version": ws.latest_update_version,
             }
             body = json.dumps(info, separators=(",", ":")).encode("utf-8")
             self._send_response("200 OK", "application/json; charset=utf-8", body if method == "GET" else b"")
@@ -552,6 +553,7 @@ class WebControllerServer:
         self._active_stream_sock: socket.socket | None = None
         self.https_enabled = False
         self.roblox_running = False
+        self.latest_update_version = ""
         self._stop_event = threading.Event()
         self._http_server: _ReusableTCPServer | None = None
         self._https_server: _ReusableTCPServer | None = None

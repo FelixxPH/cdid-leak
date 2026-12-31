@@ -25,7 +25,7 @@ from .permissions import (
 from .protocol import CONTROL_PORT, DISCOVERY_PORT, generate_access_code
 from .qrcode_mini import encode_qr
 from .server import FreecamServer, get_local_ip_for
-from .updater import UpdateInfo, check_for_update, download_update, launch_installer_update
+from .updater import UPDATE_POLL_INTERVAL_SEC, UpdateInfo, UpdatePoller, download_update, launch_installer_update
 from .web_server import WEB_HTTP_PORT, WEB_HTTPS_PORT, WebControllerServer
 from .win32_input import create_input_driver
 from .window_focus import WindowFocusChecker, center_cursor_in_roblox, set_roblox_topmost
@@ -170,6 +170,9 @@ def _run_studio_gui(
         "closing": False,
         "update_info": None,
         "update_busy": False,
+        "update_dismissed_version": "",
+        "update_status": "",
+        "update_banner_shown": False,
         "last_connected_ui": None,
     }
 
@@ -206,14 +209,28 @@ def _run_studio_gui(
         if info is None or state["update_busy"]:
             return
         state["update_busy"] = True
+        state["update_dismissed_version"] = ""
+        state["update_status"] = "Mengunduh update..."
         update_btn.configure(state="disabled", text="Mengunduh...")
+        banner_btn_now.configure(state="disabled", text="Mengunduh...")
+        banner_btn_later.configure(state="disabled")
+
+        def _on_progress(received: int, total: int) -> None:
+            if total > 0:
+                pct = min(100, int(received * 100 / total))
+                state["update_status"] = f"Mengunduh {pct}%..."
+            else:
+                mb = received / (1024 * 1024)
+                state["update_status"] = f"Mengunduh {mb:.1f} MB..."
 
         def _worker() -> None:
             try:
-                dl = download_update(info)
+                dl = download_update(info, on_progress=_on_progress)
+                state["update_status"] = "Membuka installer update..."
                 launch_installer_update(dl)
                 state["closing"] = True
             except Exception:
+                state["update_status"] = "Gagal mengunduh update. Coba lagi."
                 state["update_busy"] = False
 
         threading.Thread(target=_worker, name="fc-update-dl", daemon=True).start()
@@ -237,6 +254,71 @@ def _run_studio_gui(
     # Single-column body
     body = tk.Frame(root, bg=bg, padx=16, pady=14)
     body.pack(fill="both", expand=True)
+
+    # Inline update suggestion banner (shown automatically when 5s poller finds a newer version)
+    update_banner = tk.Frame(body, bg=raised, highlightbackground=accent, highlightthickness=1, padx=12, pady=10)
+    update_title_lbl = tk.Label(
+        update_banner,
+        text="Update tersedia",
+        font=(ui_font, 9, "bold"),
+        fg=text_primary,
+        bg=raised,
+        anchor="w",
+    )
+    update_title_lbl.pack(fill="x")
+    update_sub_lbl = tk.Label(
+        update_banner,
+        text="Versi baru aplikasi sudah siap dipasang.",
+        font=(ui_font, 8),
+        fg="#CBD5E1",
+        bg=raised,
+        anchor="w",
+        wraplength=332,
+        justify="left",
+    )
+    update_sub_lbl.pack(fill="x", pady=(2, 8))
+    banner_btns = tk.Frame(update_banner, bg=raised)
+    banner_btns.pack(fill="x")
+    banner_btn_now = tk.Button(
+        banner_btns,
+        text="Update sekarang",
+        command=start_auto_update,
+        bg=cta,
+        fg="#FFFFFF",
+        activebackground="#2D7BEF",
+        activeforeground="#FFFFFF",
+        relief="flat",
+        bd=0,
+        font=(ui_font, 8, "bold"),
+        padx=10,
+        pady=5,
+        cursor="hand2",
+    )
+    banner_btn_now.pack(side="left")
+
+    def dismiss_update_banner() -> None:
+        info: UpdateInfo | None = state["update_info"]
+        if info is not None:
+            state["update_dismissed_version"] = info.version
+
+    banner_btn_later = tk.Button(
+        banner_btns,
+        text="Nanti",
+        command=dismiss_update_banner,
+        bg=surface,
+        fg=text_primary,
+        activebackground=border,
+        activeforeground=text_primary,
+        relief="flat",
+        bd=0,
+        highlightbackground=border,
+        highlightthickness=1,
+        font=(ui_font, 8, "bold"),
+        padx=10,
+        pady=5,
+        cursor="hand2",
+    )
+    banner_btn_later.pack(side="left", padx=(6, 0))
 
     # Pairing card (hides QR while connected)
     pair_card = tk.Frame(body, bg=surface, highlightbackground=border, highlightthickness=1, padx=14, pady=12)
@@ -432,8 +514,20 @@ def _run_studio_gui(
     fit_window()
     _apply_dark_titlebar(root)
 
+    def _on_update_found(info: UpdateInfo) -> None:
+        state["update_info"] = info
+        state["update_status"] = "Versi baru aplikasi sudah siap dipasang."
+        web_server.latest_update_version = info.version
+
+    update_poller = UpdatePoller(
+        current_version=__version__,
+        interval_sec=UPDATE_POLL_INTERVAL_SEC,
+        on_update=_on_update_found,
+    )
+
     def on_close() -> None:
         state["closing"] = True
+        update_poller.stop()
         root.withdraw()
         root.destroy()
 
@@ -455,13 +549,8 @@ def _run_studio_gui(
         if not skip_firewall:
             state["fw_ok"] = has_firewall_rule() if sys.platform == "win32" else perm_init_ok
 
-    def update_check_worker() -> None:
-        info = check_for_update(__version__, timeout=5.0)
-        if info is not None:
-            state["update_info"] = info
-
     threading.Thread(target=startup_worker, name="fc-startup", daemon=True).start()
-    threading.Thread(target=update_check_worker, name="fc-upd-check", daemon=True).start()
+    update_poller.start()
 
     def refresh() -> None:
         if state["closing"]:
@@ -493,10 +582,30 @@ def _run_studio_gui(
         if snap.connected:
             conn_ip_lbl.configure(text=f"Terhubung · {snap.client_ip}")
 
-        if state["update_info"] is not None and not state["update_busy"]:
-            update_btn.configure(text=f"Update v{state['update_info'].version}")
+        upd_info: UpdateInfo | None = state["update_info"]
+        if upd_info is not None:
+            update_title_lbl.configure(text=f"Update v{upd_info.version} tersedia")
+            sub_msg = state["update_status"] or "Versi baru aplikasi sudah siap dipasang."
+            update_sub_lbl.configure(text=sub_msg)
+            if state["update_busy"]:
+                update_btn.configure(state="disabled", text="Mengunduh...")
+                banner_btn_now.configure(state="disabled", text="Mengunduh...")
+                banner_btn_later.configure(state="disabled")
+            else:
+                update_btn.configure(state="normal", text=f"Update v{upd_info.version}")
+                banner_btn_now.configure(state="normal", text="Update sekarang")
+                banner_btn_later.configure(state="normal")
             if not update_btn.winfo_ismapped():
                 update_btn.pack(side="left")
+
+            should_show_banner = upd_info.version != state["update_dismissed_version"]
+            if should_show_banner != state["update_banner_shown"]:
+                state["update_banner_shown"] = should_show_banner
+                if should_show_banner:
+                    update_banner.pack(before=pair_card, fill="x", pady=(0, 10))
+                else:
+                    update_banner.pack_forget()
+                fit_window()
 
         if state["https_ok"]:
             srv_val.configure(text=f"HTTPS :{web_server.https_port}", fg=ok)

@@ -2731,6 +2731,27 @@
     });
   }, 16);
 
+  // Check every 5s if the PC app detected a newer release.
+  setInterval(async () => {
+    try {
+      const res = await fetch(withCode('/api/info'), { cache: 'no-store' });
+      if (!res.ok) return;
+      const info = await res.json();
+      const nextVer = String(info.update_version || '').trim();
+      if (nextVer && !shownTips.has(`upd_${nextVer}`)) {
+        shownTips.add(`upd_${nextVer}`);
+        showSmartNotif(
+          `Update v${nextVer} tersedia. Buka aplikasi CDID Freecam Studio di PC untuk memasang.`,
+          '',
+          null,
+          10000
+        );
+      }
+    } catch (_err) {
+      // Ignore transient LAN poll failures.
+    }
+  }, 5000);
+
   setInterval(() => {
     if (ws && ws.readyState === WebSocket.OPEN) {
       sendJson({ v: 1, type: 'ping', ts: Date.now() });

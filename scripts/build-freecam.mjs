@@ -9,4 +9,4 @@ console.log('[freecam] Packaging macOS (.zip) and Linux (.tar.gz)...');
 run('python scripts/package-unix-freecam.py');
 
 console.log('[freecam] Staging downloads manifest...');
-run('node scripts/stage-freecam-downloads.mjs --version 3.1.1');
+run('node scripts/stage-freecam-downloads.mjs --version 3.1.2');

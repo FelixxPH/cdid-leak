@@ -1720,6 +1720,40 @@ class V2StudioTests(unittest.TestCase):
         self.assertNotIn("DRONE AF", js)
         self.assertNotIn("Drone Auto Focus", html)
 
+    def test_update_poller_checks_periodically_and_deduplicates(self) -> None:
+        import time
+        from freecam_receiver.updater import UPDATE_POLL_INTERVAL_SEC, UpdateInfo, UpdatePoller
+
+        self.assertEqual(UPDATE_POLL_INTERVAL_SEC, 5.0)
+        seq = iter([
+            None,
+            UpdateInfo("3.2.0", "https://example.com/3.2.0.exe", "", 100),
+            UpdateInfo("3.2.0", "https://example.com/3.2.0.exe", "", 100),
+            UpdateInfo("3.3.0", "https://example.com/3.3.0.exe", "", 120),
+        ])
+        calls = {"n": 0}
+        notified: list[str] = []
+
+        def _fake_check(_ver: str, timeout: float = 4.0) -> UpdateInfo | None:
+            _ = timeout
+            calls["n"] += 1
+            return next(seq, None)
+
+        poller = UpdatePoller(
+            current_version="3.1.1",
+            on_update=lambda info: notified.append(info.version),
+            interval_sec=0.05,
+            checker=_fake_check,
+        )
+        poller.start()
+        deadline = time.monotonic() + 2.0
+        while len(notified) < 2 and time.monotonic() < deadline:
+            time.sleep(0.02)
+        poller.stop()
+
+        self.assertGreaterEqual(calls["n"], 4)
+        self.assertEqual(notified, ["3.2.0", "3.3.0"])
+
 
 if __name__ == "__main__":
     unittest.main()

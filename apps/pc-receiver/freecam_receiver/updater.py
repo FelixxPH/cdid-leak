@@ -9,6 +9,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.request
 from dataclasses import dataclass
@@ -18,6 +19,7 @@ from typing import Callable
 SITE_ORIGIN = "https://cdid-leak.pages.dev"
 MANIFEST_URL = f"{SITE_ORIGIN}/downloads/release.json"
 DOWNLOAD_CHUNK = 65536
+UPDATE_POLL_INTERVAL_SEC = 5.0
 
 
 @dataclass(frozen=True)
@@ -177,3 +179,49 @@ def launch_installer_update(installer_path: Path) -> None:
         creationflags=flags,
         close_fds=True,
     )
+
+
+class UpdatePoller:
+    """Periodically checks for newer app releases in a background daemon thread."""
+
+    def __init__(
+        self,
+        current_version: str,
+        on_update: Callable[[UpdateInfo], None],
+        interval_sec: float = UPDATE_POLL_INTERVAL_SEC,
+        checker: Callable[..., UpdateInfo | None] = check_for_update,
+    ) -> None:
+        self._current_version = current_version
+        self._on_update = on_update
+        self._interval_sec = max(0.05, float(interval_sec))
+        self._checker = checker
+        self._stop_event = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._last_notified_version = ""
+
+    def start(self) -> None:
+        if self._thread is not None and self._thread.is_alive():
+            return
+        self._stop_event.clear()
+        self._thread = threading.Thread(target=self._run, name="fc-upd-poll", daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop_event.set()
+        if self._thread is not None:
+            self._thread.join(timeout=1.5)
+            self._thread = None
+
+    def _run(self) -> None:
+        while not self._stop_event.is_set():
+            try:
+                info = self._checker(self._current_version, timeout=4.0)
+            except Exception:
+                info = None
+            if info is not None and info.version != self._last_notified_version:
+                self._last_notified_version = info.version
+                try:
+                    self._on_update(info)
+                except Exception:
+                    pass
+            self._stop_event.wait(self._interval_sec)
