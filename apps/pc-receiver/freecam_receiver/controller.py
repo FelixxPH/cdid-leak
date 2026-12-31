@@ -27,6 +27,9 @@ SPEED_GYRO_SCALE: dict[str, float] = {
 RMB_IDLE_RELEASE_SEC = 0.18
 CHORD_HOLD_SEC = 0.035
 REC_COOLDOWN_SEC = 1.5
+REC_RETRY_INTERVAL_SEC = 3.0
+REC_WAIT_POLL_SEC = 0.35
+REC_CHORD_GUARD_SEC = 0.35
 ROLL_DOUBLE_TAP_GUARD_SEC = 0.55
 ROTATION_POLL_SEC = 0.12
 TARGET_POLL_SEC = 0.05
@@ -118,6 +121,8 @@ class FreecamController:
         self._recording = False
         self._recording_busy = False
         self._last_rec_toggle_at = -10.0
+        self._rec_chord_guard_until = -10.0
+        self._rec_wait_cancel = threading.Event()
         self._rec_started_at = 0.0
         self._cine_active = False
 
@@ -156,6 +161,8 @@ class FreecamController:
 
     def force_disconnect(self, reason: str = "Sesi diputus dari PC") -> None:
         with self._lock:
+            self._rec_wait_cancel.set()
+            self._recording_busy = False
             self._set_topmost_locked(False)
             self._target_tracker.unlock()
             self._pending_lock_pos = None
@@ -171,6 +178,8 @@ class FreecamController:
 
     def rotate_access_code(self) -> str:
         with self._lock:
+            self._rec_wait_cancel.set()
+            self._recording_busy = False
             self._set_topmost_locked(False)
             new_code = generate_access_code()
             self._access_code = new_code
@@ -388,6 +397,10 @@ class FreecamController:
             if not self._apply_focus_locked(info):
                 return self._status_dict_locked()
 
+            # Pause keys and RMB briefly while Win+Alt+R fires so chords never collide.
+            if now < self._rec_chord_guard_until:
+                return self._status_dict_locked()
+
             self._last_message = "Mengontrol Roblox"
             speed = pkt["speed"]
             desired = set(pkt["keys"])
@@ -590,54 +603,96 @@ class FreecamController:
                     self._record_event_locked("Gagal ambil foto")
             elif action == "toggle_video":
                 if self._recording_busy or (now - self._last_rec_toggle_at) < REC_COOLDOWN_SEC:
-                    self._last_message = "Tunggu status rekam..."
+                    self._last_message = "Menunggu status rekam..."
                     return self._status_dict_locked()
                 self._last_rec_toggle_at = now
                 self._recording_busy = True
-                prev_rec = self._recording
-                self._driver.send_win_alt_r()
-                if self._recording_detector is not None:
-                    self._last_message = "Menunggu status rekam dari layar..."
-                    self._record_event_locked("Toggle rekam (menunggu deteksi layar)")
-                else:
-                    target_rec = not prev_rec
-                    self._recording = target_rec
-                    if target_rec:
-                        self._rec_started_at = time.time()
-                        self._last_message = "Merekam video"
-                        self._record_event_locked("Mulai rekam video")
+                target_rec = not self._recording
+                self._rec_wait_cancel.clear()
+
+                if self._recording_detector is None or self._sleep is not time.sleep:
+                    if self._held_keys or self._rmb_held:
+                        self._release_all_locked()
+                    self._driver.send_win_alt_r()
+                    if self._recording_detector is not None:
+                        detected = self._recording_detector()
+                        if detected is not None:
+                            self._apply_recording_state_locked(detected)
                     else:
-                        self._last_message = "Video berhenti"
-                        self._record_event_locked("Stop rekam video")
-                        hub = self._media_hub
-                        cb = self._on_media_ready
-                        if hub is not None:
-                            def _on_found(item) -> None:
+                        self._recording = target_rec
+                        if target_rec:
+                            self._rec_started_at = time.time()
+                            self._last_message = "Merekam video"
+                            self._record_event_locked("Mulai rekam video")
+                        else:
+                            self._last_message = "Video berhenti"
+                            self._record_event_locked("Stop rekam video")
+                            hub = self._media_hub
+                            cb = self._on_media_ready
+                            if hub is not None:
+                                def _on_found(item) -> None:
+                                    with self._lock:
+                                        self._last_message = f"Video: {item.name}"
+                                    if cb is not None:
+                                        cb()
+
+                                hub.watch_new_video(self._rec_started_at, _on_found)
+                    self._recording_busy = False
+                    return self._status_dict_locked()
+
+                self._last_message = "Memulai rekam..." if target_rec else "Menghentikan rekam..."
+                self._record_event_locked("Menunggu rekam mulai..." if target_rec else "Menunggu rekam berhenti...")
+
+                def _wait_recording_confirm() -> None:
+                    from .window_focus import focus_roblox_window
+
+                    while not self._rec_wait_cancel.is_set():
+                        with self._lock:
+                            if not self._connected:
+                                self._recording_busy = False
+                                self._cached_snapshot = self._build_snapshot_locked()
+                                return
+                        focus_roblox_window()
+                        self._sleep(0.08)
+                        with self._lock:
+                            if self._rec_wait_cancel.is_set() or not self._connected:
+                                self._recording_busy = False
+                                self._cached_snapshot = self._build_snapshot_locked()
+                                return
+                            if self._held_keys or self._rmb_held:
+                                self._release_all_locked()
+                            self._rec_chord_guard_until = self._clock() + REC_CHORD_GUARD_SEC
+                            self._driver.send_win_alt_r()
+                        deadline = self._clock() + REC_RETRY_INTERVAL_SEC
+                        while self._clock() < deadline:
+                            if self._rec_wait_cancel.wait(REC_WAIT_POLL_SEC):
                                 with self._lock:
-                                    self._last_message = f"Video: {item.name}"
-                                if cb is not None:
-                                    cb()
-
-                            hub.watch_new_video(self._rec_started_at, _on_found)
-
-                # Clear busy flag after Game Bar settles so rapid spam cannot desync state.
-                def _release_rec_busy() -> None:
-                    self._sleep(REC_COOLDOWN_SEC)
+                                    self._recording_busy = False
+                                    self._cached_snapshot = self._build_snapshot_locked()
+                                return
+                            with self._lock:
+                                connected_now = self._connected
+                                detector = self._recording_detector
+                            if not connected_now:
+                                with self._lock:
+                                    self._recording_busy = False
+                                    self._cached_snapshot = self._build_snapshot_locked()
+                                return
+                            detected = detector() if detector is not None else None
+                            if detected is not None and detected == target_rec:
+                                with self._lock:
+                                    self._apply_recording_state_locked(target_rec)
+                                    self._recording_busy = False
+                                    self._cached_snapshot = self._build_snapshot_locked()
+                                cb_done = self._on_media_ready
+                                if cb_done is not None:
+                                    cb_done()
+                                return
                     with self._lock:
                         self._recording_busy = False
-                        if self._recording_detector is not None:
-                            detected = self._recording_detector()
-                            if detected is not None:
-                                self._apply_recording_state_locked(detected)
                         self._cached_snapshot = self._build_snapshot_locked()
-                    cb_done = self._on_media_ready
-                    if cb_done is not None:
-                        cb_done()
 
-                if self._sleep is time.sleep:
-                    threading.Thread(target=_release_rec_busy, name="fc-rec-settle", daemon=True).start()
-                else:
-                    self._recording_busy = False
+                threading.Thread(target=_wait_recording_confirm, name="fc-rec-wait", daemon=True).start()
 
             return self._status_dict_locked()
 
@@ -659,6 +714,8 @@ class FreecamController:
     def handle_bye(self, addr: tuple[str, int]) -> dict[str, Any]:
         with self._lock:
             if self._client_addr == addr or self._client_addr is None:
+                self._rec_wait_cancel.set()
+                self._recording_busy = False
                 self._set_topmost_locked(False)
                 self._target_tracker.unlock()
                 self._pending_lock_pos = None
@@ -757,6 +814,8 @@ class FreecamController:
                         changed = True
 
             if self._connected and (now - self._last_packet_at) > HEARTBEAT_TIMEOUT_SEC:
+                self._rec_wait_cancel.set()
+                self._recording_busy = False
                 self._set_topmost_locked(False)
                 self._target_tracker.unlock()
                 self._pending_lock_pos = None

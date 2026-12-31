@@ -115,6 +115,8 @@ class Win32SendInputDriver:
                 ctypes.c_int,
             ]
             self._user32.SendInput.restype = ctypes.c_uint
+            self._user32.MapVirtualKeyW.argtypes = [ctypes.c_uint, ctypes.c_uint]
+            self._user32.MapVirtualKeyW.restype = ctypes.c_uint
 
     def _send(self, event: _INPUT) -> None:
         if self._user32 is None:
@@ -203,16 +205,21 @@ class Win32SendInputDriver:
         import time
 
         def _vk(vk: int, flags: int = 0) -> None:
+            scan = int(self._user32.MapVirtualKeyW(vk, 0)) if self._user32 is not None else 0
             evt = _INPUT(type=INPUT_KEYBOARD)
-            evt.ki = _KEYBDINPUT(wVk=vk, wScan=0, dwFlags=flags, time=0, dwExtraInfo=0)
+            evt.ki = _KEYBDINPUT(wVk=vk, wScan=scan, dwFlags=flags, time=0, dwExtraInfo=0)
             self._send(evt)
 
         _vk(VK_LWIN, KEYEVENTF_EXTENDEDKEY)
+        time.sleep(0.02)
         _vk(VK_LMENU, 0)
+        time.sleep(0.02)
         _vk(VK_R, 0)
-        time.sleep(0.04)
+        time.sleep(0.08)
         _vk(VK_R, KEYEVENTF_KEYUP)
+        time.sleep(0.02)
         _vk(VK_LMENU, KEYEVENTF_KEYUP)
+        time.sleep(0.02)
         _vk(VK_LWIN, KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP)
 
     def release_all(self) -> None:

@@ -57,7 +57,7 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<'PLIST'
   <key>CFBundleIdentifier</key>
   <string>id.lixlabs.cdid-freecam</string>
   <key>CFBundleVersion</key>
-  <string>3.0.2</string>
+  <string>3.0.3</string>
   <key>CFBundleExecutable</key>
   <string>cdid-freecam</string>
   <key>CFBundlePackageType</key>

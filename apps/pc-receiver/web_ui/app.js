@@ -52,6 +52,9 @@
   const btnRollToggle = document.getElementById('btnRollToggle');
   const btnAutoSync = document.getElementById('btnAutoSync');
   const btnHandheld = document.getElementById('btnHandheld');
+  const btnNoOis = document.getElementById('btnNoOis');
+  const shakePowerSlider = document.getElementById('shakePowerSlider');
+  const shakePowerReadout = document.getElementById('shakePowerReadout');
   const btnSound = document.getElementById('btnSound');
   const btnFlipY = document.getElementById('btnFlipY');
   const btnCal = document.getElementById('btnCal');
@@ -125,6 +128,9 @@
   let rollEnabled = readBoolParam('roll', localStorage.getItem('cdid_roll_on') !== '0');
   let autoSync = readBoolParam('sync', localStorage.getItem('cdid_auto_sync') !== '0');
   let handheldSway = readBoolParam('handheld', false);
+  let noOis = readBoolParam('noOis', localStorage.getItem('cdid_no_ois') === '1');
+  let shakePower = readNumParam('shakePower', Number(localStorage.getItem('cdid_shake_power') || '3.0'), 0, 6);
+  if (!Number.isFinite(shakePower) || shakePower < 0 || shakePower > 6) shakePower = 3.0;
   let zoomSpringPos = 0;
   let zoomSpringVel = 0;
   let soundEnabled = readBoolParam('sound', localStorage.getItem('cdid_sound_on') !== '0');
@@ -177,6 +183,8 @@
       setOrDel('roll', rollEnabled ? '1' : '0', rollEnabled === true);
       setOrDel('sync', '0', autoSync === true);
       setOrDel('handheld', '1', !handheldSway);
+      setOrDel('noOis', '1', !noOis);
+      setOrDel('shakePower', shakePower.toFixed(1), Math.abs(shakePower - 3.0) < 0.001);
       setOrDel('sound', soundEnabled ? '1' : '0', soundEnabled === true);
       setOrDel('invertY', '1', !invertY);
       setOrDel('clean', '1', !cleanHud);
@@ -209,9 +217,22 @@
   let glideY = 0;
   let lastMotionTs = 0;
   let lastLoopTs = performance.now();
-  let swayX = 0;
-  let swayY = 0;
-  let swayT = 0;
+  const SHAKE_STEPS = 2;
+  const OIS_SHAKE = 3.5;
+  const OIS_RATE = 18;
+  let shakeX = 0;
+  let shakeY = 0;
+  let shakeStep = 0;
+  let shakeWalking = 0;
+  let shakeNoiseX = 0;
+  let shakeNoiseY = 0;
+  let oisClock = 0;
+  let oisNextJump = 0;
+  let oisJitterX = 0;
+  let oisJitterY = 0;
+  let oisThud = 0;
+  let oisThudX = 0;
+  let oisStride = 0;
   let upGravity = null;
   let gotGenericMotion = false;
   let usingOldMotion = false;
@@ -556,6 +577,7 @@
     if (serverRec !== isRecording) {
       isRecording = serverRec;
       if (isRecording) recStartedAt = Date.now();
+      playRecSound(isRecording);
     }
     if (!serverBusy && recPending) {
       recPending = false;
@@ -622,8 +644,14 @@
     accDy = 0;
     glideX = 0;
     glideY = 0;
-    swayX = 0;
-    swayY = 0;
+    shakeX = 0;
+    shakeY = 0;
+    shakeWalking = 0;
+    shakeNoiseX = 0;
+    shakeNoiseY = 0;
+    oisThud = 0;
+    oisThudX = 0;
+    oisStride = 0;
     lastMotionTs = 0;
     neutralYawDeg = latestYawDeg;
     neutralPitchDeg = latestPitchDeg;
@@ -800,6 +828,13 @@
       }
     };
     ws.onclose = () => {
+      recPending = false;
+      if (recPendingTimer) {
+        clearTimeout(recPendingTimer);
+        recPendingTimer = null;
+      }
+      btnShutter.disabled = false;
+      btnShutter.classList.remove('is-busy');
       updateStatusUi({ connected: false });
       if (!authBlocked && !sessionBusy) {
         wsReconnectTimer = setTimeout(() => {
@@ -1222,6 +1257,9 @@
       setBtnTitle(btnAutoSync, autoSync ? 'Sinkron Aktif' : 'Sinkron Mati');
     }
     if (btnHandheld) btnHandheld.classList.toggle('is-active', handheldSway);
+    if (btnNoOis) btnNoOis.classList.toggle('is-active', noOis);
+    if (shakePowerSlider) shakePowerSlider.value = String(shakePower);
+    if (shakePowerReadout) shakePowerReadout.textContent = `${shakePower.toFixed(1)}x`;
     btnSound.classList.toggle('is-active', soundEnabled);
     setBtnTitle(btnSound, soundEnabled ? 'Efek Suara' : 'Bisu');
   }
@@ -1450,6 +1488,25 @@
     });
   }
 
+  if (btnNoOis) {
+    btnNoOis.addEventListener('click', () => {
+      noOis = !noOis;
+      localStorage.setItem('cdid_no_ois', noOis ? '1' : '0');
+      btnNoOis.classList.toggle('is-active', noOis);
+      haptic(8);
+      syncUrlParams();
+    });
+  }
+
+  if (shakePowerSlider) {
+    shakePowerSlider.addEventListener('input', () => {
+      shakePower = Number(shakePowerSlider.value);
+      localStorage.setItem('cdid_shake_power', String(shakePower));
+      if (shakePowerReadout) shakePowerReadout.textContent = `${shakePower.toFixed(1)}x`;
+      syncUrlParams();
+    });
+  }
+
   speedSlider.addEventListener('input', () => {
     joySpeed = Number(speedSlider.value);
     localStorage.setItem('cdid_joy_speed', String(joySpeed));
@@ -1670,13 +1727,7 @@
       btnShutter.disabled = true;
       btnShutter.classList.add('is-busy');
       haptic([18, 42, 18]);
-      playRecSound(!isRecording);
-      if (recPendingTimer) clearTimeout(recPendingTimer);
-      recPendingTimer = setTimeout(() => {
-        recPending = false;
-        btnShutter.disabled = false;
-        btnShutter.classList.remove('is-busy');
-      }, 4000);
+      // Wait for server confirmation with no client-side timeout.
       sendAction('toggle_video', aspect);
     }
   });
@@ -1923,24 +1974,81 @@
     accDx = 0;
     accDy = 0;
 
-    // Gentle organic handheld camera breathing/micro-sway (zero footsteps, zero drift).
-    if (cineStarted && !document.hidden && handheldSway) {
-      swayT += dt;
-      const sx = 2.0 * Math.sin(swayT * 0.95) + 0.9 * Math.sin(swayT * 2.13);
-      const sy = 1.6 * Math.sin(swayT * 0.71 + 1.1) + 0.7 * Math.sin(swayT * 1.87);
-      dx += sx - swayX;
-      dy += sy - swayY;
-      swayX = sx;
-      swayY = sy;
-    } else if (swayX !== 0 || swayY !== 0) {
-      dx -= swayX;
-      dy -= swayY;
-      swayX = 0;
-      swayY = 0;
+    let runJoyKeys = joyKeys;
+    let runJoyMag = joyMag;
+    let runAltKeys = altKeys;
+    let runAltMag = altMag;
+    if (cruiseActive) {
+      if (runJoyKeys.size === 0 && cruiseJoyKeys.size > 0) {
+        runJoyKeys = cruiseJoyKeys;
+        runJoyMag = cruiseJoyMag;
+      }
+      if (runAltKeys.size === 0 && cruiseAltKeys.size > 0) {
+        runAltKeys = cruiseAltKeys;
+        runAltMag = cruiseAltMag;
+      }
     }
+
+    const effectiveJoy = runJoyKeys.size > 0 ? runJoyMag * joySpeed : 0;
+    const effectiveAlt = runAltKeys.size > 0 ? runAltMag * altSpeed : 0;
+    const hasJoy = runJoyKeys.size > 0 && runJoyMag > 0;
+    const hasAlt = runAltKeys.size > 0 && runAltMag > 0;
+    const isWalking = hasJoy || hasAlt;
+
+    // Handheld walking shake & No-OIS raw tremor (ported from cdidphonecamera-main/gyro.py).
+    if (cineStarted && !document.hidden && (handheldSway || noOis)) {
+      let sx = 0;
+      let sy = 0;
+      if (handheldSway) {
+        shakeWalking += ((isWalking ? 1.0 : 0.15) - shakeWalking) * Math.min(1.0, dt * 4);
+        shakeStep += dt * 2 * Math.PI * SHAKE_STEPS;
+        shakeNoiseX = 0.85 * shakeNoiseX + (Math.random() - 0.5);
+        shakeNoiseY = 0.85 * shakeNoiseY + (Math.random() - 0.5);
+        sx = 7 * shakeWalking * Math.sin(shakeStep / 2) + 2 * Math.sin(shakeStep * 0.31) + shakeNoiseX;
+        sy = 10 * shakeWalking * Math.sin(shakeStep) + 2 * Math.sin(shakeStep * 0.23) + shakeNoiseY;
+      }
+      if (noOis) {
+        oisClock += dt;
+        if (oisClock >= oisNextJump) {
+          oisNextJump = oisClock + 1 / OIS_RATE;
+          const signX = oisJitterX >= 0 ? -1 : 1;
+          oisJitterX = signX * (0.5 + Math.random() * 0.5) * OIS_SHAKE;
+          if (Math.random() < 0.7) {
+            const signY = oisJitterY >= 0 ? -1 : 1;
+            oisJitterY = signY * (0.5 + Math.random() * 0.5) * OIS_SHAKE;
+          }
+        }
+        oisThud *= Math.exp(-12 * dt);
+        if (isWalking) {
+          oisStride += dt * SHAKE_STEPS;
+          if (oisStride >= 1) {
+            oisStride -= 1;
+            oisThud = 1.0;
+            oisThudX = Math.random() * 4 - 2;
+          }
+        }
+        sx += oisJitterX + oisThudX * oisThud;
+        sy += oisJitterY + 4.5 * oisThud;
+      }
+      sx *= shakePower;
+      sy *= shakePower;
+      dx += sx - shakeX;
+      dy += sy - shakeY;
+      shakeX = sx;
+      shakeY = sy;
+    } else if (shakeX !== 0 || shakeY !== 0) {
+      dx -= shakeX;
+      dy -= shakeY;
+      shakeX = 0;
+      shakeY = 0;
+      shakeWalking = 0;
+    }
+
     if (
       autoSync &&
       cineStarted &&
+      !handheldSway &&
+      !noOis &&
       !targetState.locked &&
       !isClutchActive() &&
       activeRollKey === null &&
@@ -1963,25 +2071,6 @@
     }
     seq += 1;
 
-    let runJoyKeys = joyKeys;
-    let runJoyMag = joyMag;
-    let runAltKeys = altKeys;
-    let runAltMag = altMag;
-    if (cruiseActive) {
-      if (runJoyKeys.size === 0 && cruiseJoyKeys.size > 0) {
-        runJoyKeys = cruiseJoyKeys;
-        runJoyMag = cruiseJoyMag;
-      }
-      if (runAltKeys.size === 0 && cruiseAltKeys.size > 0) {
-        runAltKeys = cruiseAltKeys;
-        runAltMag = cruiseAltMag;
-      }
-    }
-
-    const effectiveJoy = runJoyKeys.size > 0 ? runJoyMag * joySpeed : 0;
-    const effectiveAlt = runAltKeys.size > 0 ? runAltMag * altSpeed : 0;
-    const hasJoy = runJoyKeys.size > 0 && runJoyMag > 0;
-    const hasAlt = runAltKeys.size > 0 && runAltMag > 0;
     const useSlow = (hasJoy && effectiveJoy < 0.65) || (hasAlt && effectiveAlt < 0.65);
     const useFast = (hasJoy && effectiveJoy >= 1.25) || (hasAlt && effectiveAlt >= 1.25);
     const speedMode = useSlow ? 'slow' : (useFast ? 'fast' : 'normal');

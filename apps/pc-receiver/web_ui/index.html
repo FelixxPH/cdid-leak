@@ -65,7 +65,11 @@
       </button>
       <button id="btnHandheld" class="chip" type="button">
         <span class="menu-btn-title">Goyang Halus</span>
-        <span class="menu-btn-desc">Gerakan napas kamera agar tidak kaku</span>
+        <span class="menu-btn-desc">Goyang jalan &amp; tangan ala kamera HP</span>
+      </button>
+      <button id="btnNoOis" class="chip" type="button">
+        <span class="menu-btn-title">Tanpa OIS</span>
+        <span class="menu-btn-desc">Getaran tangan mentah &amp; hentakan langkah</span>
       </button>
       <button id="btnFlipY" class="chip" type="button">
         <span class="menu-btn-title">Balik Atas-Bawah</span>
@@ -147,6 +151,14 @@
           </div>
           <input id="gyroSmoothSlider" class="zoom-slider" type="range" min="0.10" max="0.60" step="0.05" value="0.30" aria-label="Kehalusan gyro" />
           <span class="menu-hint">Redaman gerak gyro (lebih tinggi = lebih halus).</span>
+        </div>
+        <div class="menu-slider-row">
+          <div class="menu-row-head">
+            <span class="menu-label">Kekuatan Goyang</span>
+            <span id="shakePowerReadout" class="menu-value">3.0x</span>
+          </div>
+          <input id="shakePowerSlider" class="zoom-slider" type="range" min="0" max="6" step="0.5" value="3" aria-label="Kekuatan goyang kamera" />
+          <span class="menu-hint">Intensitas Goyang Halus dan Tanpa OIS.</span>
         </div>
       </div>
     </details>
