@@ -17,12 +17,12 @@ VSVersionInfo(
         [
           StringStruct('CompanyName', 'LixLabs'),
           StringStruct('FileDescription', 'CDID Freecam Studio Installer & Receiver'),
-          StringStruct('FileVersion', '3.0.1.0'),
+          StringStruct('FileVersion', '3.0.2.0'),
           StringStruct('InternalName', 'cdid-freecam-setup'),
           StringStruct('LegalCopyright', 'Copyright (c) 2026 LixLabs'),
           StringStruct('OriginalFilename', 'cdid-freecam-setup.exe'),
           StringStruct('ProductName', 'LixLabs CDID Freecam Studio'),
-          StringStruct('ProductVersion', '3.0.1.0')
+          StringStruct('ProductVersion', '3.0.2.0')
         ]
       )
     ]),
