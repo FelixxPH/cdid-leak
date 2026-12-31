@@ -11,6 +11,10 @@
   --badge-updated: #d97706;
   --badge-ob: #047857;
   --badge-unob: #b91c1c;
+  --stroke-limited: #eab308;
+  --stroke-limited-hover: #facc15;
+  --stroke-exclusive: #a855f7;
+  --stroke-exclusive-hover: #c084fc;
   --ok: #10b981;
   --text: #f8fafc;
   --sub: #94a3b8;
@@ -35,6 +39,10 @@
   --badge-updated: #b45309;
   --badge-ob: #047857;
   --badge-unob: #b91c1c;
+  --stroke-limited: #ca8a04;
+  --stroke-limited-hover: #a16207;
+  --stroke-exclusive: #9333ea;
+  --stroke-exclusive-hover: #7e22ce;
   --ok: #059669;
   --text: #0f172a;
   --sub: #475569;

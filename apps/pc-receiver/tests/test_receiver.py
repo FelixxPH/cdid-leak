@@ -1878,6 +1878,64 @@ class V2StudioTests(unittest.TestCase):
         self.assertGreaterEqual(calls["n"], 4)
         self.assertEqual(notified, ["3.2.0", "3.3.0"])
 
+    def test_launch_installer_update_forwards_source_installer(self) -> None:
+        from freecam_receiver.updater import launch_installer_update
+
+        with patch("freecam_receiver.updater.subprocess.Popen") as mock_popen:
+            launch_installer_update(Path("C:/tmp/setup-new.exe"))
+            cmd_without = mock_popen.call_args[0][0]
+            self.assertNotIn("--source-installer", cmd_without)
+
+            launch_installer_update(
+                Path("C:/tmp/setup-new.exe"),
+                source_installer=Path("C:/Downloads/cdid-freecam-setup.exe"),
+            )
+            cmd_with = mock_popen.call_args[0][0]
+            self.assertIn("--source-installer", cmd_with)
+            idx = cmd_with.index("--source-installer")
+            self.assertEqual(cmd_with[idx + 1], str(Path("C:/Downloads/cdid-freecam-setup.exe")))
+
+    def test_update_source_installer_overwrites_existing_external_exe(self) -> None:
+        import tempfile
+        from freecam_receiver import installer_ui
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            install_dir = base / "Programs" / "CDID Freecam"
+            install_dir.mkdir(parents=True)
+            target_exe = install_dir / "cdid-freecam-pc.exe"
+            target_exe.write_bytes(b"old-app")
+
+            src_exe = base / "temp" / "cdid-freecam-setup-3.3.1.exe"
+            src_exe.parent.mkdir(parents=True)
+            src_exe.write_bytes(b"new-installer-payload")
+
+            old_installer = base / "Downloads" / "cdid-freecam-setup.exe"
+            old_installer.parent.mkdir(parents=True)
+            old_installer.write_bytes(b"old-installer-payload")
+
+            # Overwrites valid existing external .exe
+            updated = installer_ui._update_source_installer(
+                src_exe, target_exe, install_dir, old_installer
+            )
+            self.assertEqual(updated, old_installer.resolve())
+            self.assertEqual(old_installer.read_bytes(), b"new-installer-payload")
+
+            # Skips missing file (never recreates deleted installer)
+            missing = base / "Downloads" / "missing-setup.exe"
+            self.assertIsNone(
+                installer_ui._update_source_installer(src_exe, target_exe, install_dir, missing)
+            )
+            self.assertFalse(missing.exists())
+
+            # Skips file inside install_dir
+            inside = install_dir / "other-setup.exe"
+            inside.write_bytes(b"keep-me")
+            self.assertIsNone(
+                installer_ui._update_source_installer(src_exe, target_exe, install_dir, inside)
+            )
+            self.assertEqual(inside.read_bytes(), b"keep-me")
+
 
 if __name__ == "__main__":
     unittest.main()

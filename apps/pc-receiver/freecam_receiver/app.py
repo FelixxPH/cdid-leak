@@ -48,6 +48,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--uninstall", action="store_true")
     parser.add_argument("--silent", action="store_true")
     parser.add_argument("--wait-pid", type=int, default=None)
+    parser.add_argument("--source-installer", type=str, default="")
     parser.add_argument("--run-portable", action="store_true")
     return parser
 
@@ -739,6 +740,7 @@ def main(argv: list[str] | None = None) -> int:
             auto_update=args.update,
             silent=args.silent,
             wait_pid=args.wait_pid,
+            source_installer=Path(args.source_installer) if args.source_installer else None,
         )
 
     driver = create_input_driver()

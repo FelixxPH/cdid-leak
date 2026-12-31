@@ -1384,6 +1384,26 @@ time,
   background: var(--raised);
 }
 
+.card-limited {
+  border-color: var(--stroke-limited);
+  box-shadow: inset 0 0 0 1px var(--stroke-limited);
+}
+
+.card-limited:hover {
+  border-color: var(--stroke-limited-hover);
+  box-shadow: inset 0 0 0 1px var(--stroke-limited-hover);
+}
+
+.card-exclusive {
+  border-color: var(--stroke-exclusive);
+  box-shadow: inset 0 0 0 1px var(--stroke-exclusive);
+}
+
+.card-exclusive:hover {
+  border-color: var(--stroke-exclusive-hover);
+  box-shadow: inset 0 0 0 1px var(--stroke-exclusive-hover);
+}
+
 .card-media {
   position: relative;
   aspect-ratio: 16 / 10;

@@ -6,6 +6,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -41,6 +42,29 @@ def get_installed_version() -> str:
             return str(val).strip()
     except OSError:
         return ""
+
+
+def get_saved_installer_path() -> Path | None:
+    if sys.platform != "win32":
+        return None
+    import winreg
+
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, UNINSTALL_REG_KEY) as key:
+            val, _ = winreg.QueryValueEx(key, "InstallerPath")
+            text = str(val).strip()
+            return Path(text) if text else None
+    except OSError:
+        return None
+
+
+def _is_temp_path(path: Path) -> bool:
+    try:
+        p_res = path.resolve()
+        tmp_res = Path(tempfile.gettempdir()).resolve()
+        return p_res == tmp_res or tmp_res in p_res.parents
+    except OSError:
+        return False
 
 
 def perform_uninstall(
@@ -180,7 +204,12 @@ def _create_shortcut(lnk_path: Path, target: Path, work_dir: Path, icon_path: Pa
     )
 
 
-def _write_uninstall_registry(install_dir: Path, exe_path: Path, icon_path: Path | None) -> None:
+def _write_uninstall_registry(
+    install_dir: Path,
+    exe_path: Path,
+    icon_path: Path | None,
+    installer_path: Path | None = None,
+) -> None:
     if sys.platform != "win32":
         return
     import winreg
@@ -192,6 +221,8 @@ def _write_uninstall_registry(install_dir: Path, exe_path: Path, icon_path: Path
         winreg.SetValueEx(key, "InstallLocation", 0, winreg.REG_SZ, str(install_dir))
         winreg.SetValueEx(key, "DisplayIcon", 0, winreg.REG_SZ, str(icon_path or exe_path))
         winreg.SetValueEx(key, "UninstallString", 0, winreg.REG_SZ, f'"{exe_path}" --uninstall')
+        if installer_path is not None:
+            winreg.SetValueEx(key, "InstallerPath", 0, winreg.REG_SZ, str(installer_path))
         winreg.SetValueEx(key, "NoModify", 0, winreg.REG_DWORD, 1)
         winreg.SetValueEx(key, "NoRepair", 0, winreg.REG_DWORD, 1)
         try:
@@ -233,12 +264,48 @@ def _stop_running_installed_exe(wait_pid: int | None = None) -> None:
     time.sleep(0.35)
 
 
+def _update_source_installer(
+    src_exe: Path,
+    target_exe: Path,
+    install_dir: Path,
+    source_installer: Path | None,
+) -> Path | None:
+    candidate = source_installer if source_installer is not None else get_saved_installer_path()
+    if candidate is None:
+        return None
+    try:
+        cand_res = candidate.resolve()
+        src_res = src_exe.resolve()
+        tgt_res = target_exe.resolve()
+        dir_res = install_dir.resolve()
+    except OSError:
+        return None
+    if (
+        not cand_res.is_file()
+        or cand_res.suffix.lower() != ".exe"
+        or cand_res == src_res
+        or cand_res == tgt_res
+        or cand_res.parent == dir_res
+    ):
+        return None
+    for attempt in range(8):
+        try:
+            shutil.copy2(src_res, cand_res)
+            return cand_res
+        except OSError:
+            if attempt == 7:
+                return None
+            time.sleep(0.4)
+    return None
+
+
 def perform_install(
     desktop_shortcut: bool = True,
     start_menu: bool = True,
     firewall: bool = True,
     on_progress: Callable[[int, str], None] | None = None,
     wait_pid: int | None = None,
+    source_installer: Path | None = None,
 ) -> Path:
     report = on_progress or (lambda _pct, _msg: None)
     report(10, "Menutup instance lama...")
@@ -261,6 +328,31 @@ def perform_install(
                     raise
                 time.sleep(0.5)
 
+    updated_installer: Path | None = None
+    if source_installer is not None or get_saved_installer_path() is not None:
+        report(45, "Memperbarui file installer...")
+        updated_installer = _update_source_installer(src_exe, target_exe, install_dir, source_installer)
+
+    installer_to_record: Path | None = None
+    if updated_installer is not None:
+        installer_to_record = updated_installer
+    elif source_installer is not None:
+        try:
+            cand_res = source_installer.resolve()
+            if cand_res.parent != install_dir.resolve() and not _is_temp_path(cand_res):
+                installer_to_record = cand_res
+        except OSError:
+            pass
+    else:
+        try:
+            src_res = src_exe.resolve()
+            if src_res.parent != install_dir.resolve() and not _is_temp_path(src_res):
+                installer_to_record = src_res
+            else:
+                installer_to_record = get_saved_installer_path()
+        except OSError:
+            installer_to_record = get_saved_installer_path()
+
     bundled_ico = _find_bundled_icon()
     if bundled_ico is not None:
         try:
@@ -278,7 +370,7 @@ def perform_install(
         _create_shortcut(desk, target_exe, install_dir, icon_for_lnk)
 
     report(75, "Mendaftarkan aplikasi di Windows...")
-    _write_uninstall_registry(install_dir, target_exe, icon_for_lnk)
+    _write_uninstall_registry(install_dir, target_exe, icon_for_lnk, installer_path=installer_to_record)
 
     if firewall:
         report(88, "Mengonfigurasi Firewall LAN...")
@@ -305,6 +397,7 @@ def run_installer_ui(
     auto_update: bool = False,
     silent: bool = False,
     wait_pid: int | None = None,
+    source_installer: Path | None = None,
 ) -> int:
     if silent:
         perform_install(
@@ -312,6 +405,7 @@ def run_installer_ui(
             start_menu=True,
             firewall=False,
             wait_pid=wait_pid,
+            source_installer=source_installer,
         )
         return 0
 
@@ -481,7 +575,7 @@ def run_installer_ui(
                         ),
                     )
                     on_progress(70, f"Menjalankan updater v{upd.version}...")
-                    launch_installer_update(dl_path)
+                    launch_installer_update(dl_path, source_installer=get_current_exe_path())
                     state["closing"] = True
                     return
 
@@ -491,6 +585,7 @@ def run_installer_ui(
                     firewall=fw_var.get(),
                     on_progress=on_progress,
                     wait_pid=wait_pid,
+                    source_installer=source_installer,
                 )
                 state["target_exe"] = exe
                 state["installed"] = True

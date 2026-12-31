@@ -23,7 +23,20 @@ export function CarCard({ car, index = 0 }: CarCardProps) {
   const [failed, setFailed] = useState(false);
   const isNew = isNewCar(car.added);
   const isUpdated = isUpdatedCar(car.updated);
-  const accessBadges = car.passes.filter((p) => !(p === 'NewCar' && isNew));
+  const isExclusive = car.passes.includes('ExclusiveCar');
+  const isLimited = car.passes.includes('LimitedCar');
+  const accessBadges = car.passes.filter(
+    (p) =>
+      p !== 'LimitedCar' &&
+      p !== 'ExclusiveCar' &&
+      !(p === 'NewCar' && isNew),
+  );
+  const cardClass = [
+    'card',
+    isExclusive ? 'card-exclusive' : isLimited ? 'card-limited' : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
   const price = formatRupiah(car.cost);
   const handlePrefetch = () => {
     void loadCarDetailPage();
@@ -36,7 +49,7 @@ export function CarCard({ car, index = 0 }: CarCardProps) {
       style={{ '--i': Math.min(index, 8) } as CSSProperties}
     >
       <Link
-        className="card"
+        className={cardClass}
         to={`/car/${car.slug}`}
         onMouseEnter={handlePrefetch}
         onFocus={handlePrefetch}

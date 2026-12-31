@@ -166,13 +166,19 @@ def download_update(
     return dest
 
 
-def launch_installer_update(installer_path: Path) -> None:
+def launch_installer_update(
+    installer_path: Path,
+    source_installer: Path | None = None,
+) -> None:
     """Spawn downloaded installer in --update mode detached from current process."""
     flags = 0
     if sys.platform == "win32":
         flags = 0x00000008 | 0x00000200  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+    cmd = [str(installer_path), "--update", "--wait-pid", str(os.getpid())]
+    if source_installer is not None:
+        cmd.extend(["--source-installer", str(source_installer)])
     subprocess.Popen(
-        [str(installer_path), "--update", "--wait-pid", str(os.getpid())],
+        cmd,
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
