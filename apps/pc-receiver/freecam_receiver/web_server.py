@@ -437,6 +437,11 @@ class _WebRequestHandler(socketserver.BaseRequestHandler):
                     "x": snap.target_state[1],
                     "y": snap.target_state[2],
                     "conf": snap.target_state[3],
+                    "w": snap.target_box[0],
+                    "h": snap.target_box[1],
+                    "vx": snap.target_vel[0],
+                    "vy": snap.target_vel[1],
+                    "state": snap.target_mode,
                 },
             }
             return send_text(self._build_status_text(ws, st, host_ip))

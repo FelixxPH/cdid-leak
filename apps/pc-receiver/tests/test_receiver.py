@@ -241,8 +241,10 @@ class ControllerTests(unittest.TestCase):
         self.assertEqual(
             driver.events,
             [
-                ("down", "R"),
-                ("up", "R"),
+                ("down", "Z"),
+                ("up", "Z"),
+                ("down", "Z"),
+                ("up", "Z"),
                 ("down", "X"),
                 ("up", "X"),
                 ("wheel", 1),
@@ -1566,6 +1568,119 @@ class V2StudioTests(unittest.TestCase):
         self.assertTrue(active_r)
         self.assertGreater(conf_r, 0.5)
         self.assertGreater(err_xr, 0.10)
+
+    def test_visual_target_tracker_drone_scale_velocity_and_background_rejection(self) -> None:
+        from freecam_receiver.target_tracker import VisualTargetTracker
+
+        w, h = 120, 80
+
+        def _make_rect(cx: int, cy: int, rw: int, rh: int, fg=(220, 170, 50), bg=(45, 52, 65)) -> bytes:
+            buf = bytearray(bg * (w * h))
+            for y in range(max(0, cy - rh), min(h, cy + rh + 1)):
+                for x in range(max(0, cx - rw), min(w, cx + rw + 1)):
+                    i = (y * w + x) * 3
+                    buf[i] = fg[0]
+                    buf[i + 1] = fg[1]
+                    buf[i + 2] = fg[2]
+            return bytes(buf)
+
+        tracker = VisualTargetTracker()
+        f0 = _make_rect(w // 2, h // 2, 8, 9)
+        self.assertTrue(tracker.lock_on_rgb(w, h, f0, 0.5, 0.5))
+        snap0 = tracker.snapshot()
+        self.assertEqual(snap0["state"], "locked")
+        self.assertGreaterEqual(snap0["w"], 0.08)
+        self.assertLessEqual(snap0["w"], 0.42)
+
+        # Move subject steadily right to build positive velocity.
+        for step in (6, 12, 18):
+            f_mv = _make_rect(w // 2 + step, h // 2, 8, 9)
+            _ex, _ey, conf, active = tracker.update_rgb(w, h, f_mv)
+            self.assertTrue(active)
+            self.assertGreater(conf, 0.55)
+        self.assertGreater(tracker.vx, 0.005)
+        self.assertEqual(tracker.state, "locked")
+
+        # Brief occlusion enters coasting before searching.
+        blank = bytes([20, 22, 26] * (w * h))
+        tracker.update_rgb(w, h, blank)
+        self.assertEqual(tracker.state, "coasting")
+        self.assertTrue(tracker.locked)
+        for _ in range(12):
+            tracker.update_rgb(w, h, blank)
+        self.assertEqual(tracker.state, "searching")
+        self.assertTrue(tracker.locked)
+
+    def test_controller_drone_gimbal_pd_and_coasting(self) -> None:
+        driver = FakeDriver()
+        now = {"t": 1.0}
+        w, h = 120, 80
+
+        def _make_scene(cx: int, cy: int) -> tuple[int, int, bytes]:
+            bg = (45, 50, 58)
+            buf = bytearray(bg * (w * h))
+            for y in range(max(0, cy - 7), min(h, cy + 8)):
+                for x in range(max(0, cx - 8), min(w, cx + 9)):
+                    i = (y * w + x) * 3
+                    buf[i] = 220
+                    buf[i + 1] = 160
+                    buf[i + 2] = 50
+            return (w, h, bytes(buf))
+
+        cur_frame = {"val": _make_scene(w // 2, h // 2)}
+        ctrl = FreecamController(
+            driver=driver,
+            focus_checker=lambda: FocusInfo(True, "Roblox", "RobloxPlayerBeta.exe"),
+            auto_freecam_enabled=False,
+            sleep_fn=lambda _s: None,
+            clock_fn=lambda: now["t"],
+            frame_capturer=lambda: cur_frame["val"],
+        )
+        addr = ("127.0.0.1", 5006)
+        ctrl._connected = True
+        ctrl._client_addr = addr
+        ctrl._last_packet_at = now["t"]
+        ctrl._cine_active = True
+
+        st_lock = ctrl.handle_action({"action": "lock_target", "tx": 0.5, "ty": 0.5}, addr)
+        self.assertIn("w", st_lock["target"])
+        self.assertIn("h", st_lock["target"])
+        self.assertIn("vx", st_lock["target"])
+        self.assertIn("vy", st_lock["target"])
+        self.assertEqual(st_lock["target"]["state"], "locked")
+
+        # Shift subject right and advance watchdog to verify PD gimbal mouse output.
+        cur_frame["val"] = _make_scene(w // 2 + 12, h // 2)
+        now["t"] += 0.1
+        ctrl._last_packet_at = now["t"]
+        ctrl.tick_watchdog()
+        moves = [e for e in driver.events if e[0] == "move"]
+        self.assertTrue(len(moves) > 0)
+        self.assertGreater(moves[-1][1], 0)
+
+        # Occlude for one frame -> coasting state keeps panning smoothly.
+        driver.events.clear()
+        cur_frame["val"] = (w, h, bytes([18, 18, 22] * (w * h)))
+        now["t"] += 0.1
+        ctrl._last_packet_at = now["t"]
+        ctrl.tick_watchdog()
+        snap = ctrl.snapshot()
+        self.assertEqual(snap.target_mode, "coasting")
+        self.assertEqual(len(snap.target_box), 2)
+        self.assertEqual(len(snap.target_vel), 2)
+
+    def test_web_ui_camera_motion_and_drone_af_assets(self) -> None:
+        web_dir = ROOT / "web_ui"
+        html = (web_dir / "index.html").read_text(encoding="utf-8")
+        css = (web_dir / "style.css").read_text(encoding="utf-8")
+        js = (web_dir / "app.js").read_text(encoding="utf-8")
+
+        for token in ("btnCamMove", "camPip", "camPipCanvas", "camMoveSensSlider", "hudToast"):
+            self.assertIn(token, html)
+        for token in (".cam-pip", ".hud-toast"):
+            self.assertIn(token, css)
+        for token in ("startCameraMotion", "stopCameraMotion", "analyzeCameraFrame", "DRONE AF", "PREDIKSI", "MENCARI"):
+            self.assertIn(token, js)
 
 
 if __name__ == "__main__":

@@ -59,6 +59,9 @@ class ControllerSnapshot:
     ui_state: str = "unknown"
     cam_rot: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 0.0)
     target_state: tuple[bool, float, float, float] = (False, 0.5, 0.5, 0.0)
+    target_box: tuple[float, float] = (0.14, 0.16)
+    target_vel: tuple[float, float] = (0.0, 0.0)
+    target_mode: str = "idle"
 
 
 class FreecamController:
@@ -97,6 +100,10 @@ class FreecamController:
         self._rot_tracker = CameraRotationTracker()
         self._target_tracker = VisualTargetTracker()
         self._pending_lock_pos: tuple[float, float] | None = None
+        self._tgt_acc_dx = 0.0
+        self._tgt_acc_dy = 0.0
+        self._tgt_prev_ex = 0.0
+        self._tgt_prev_ey = 0.0
         self._last_rot_poll_at = -10.0
         self._ui_state = "unknown"
         self._last_ui_poll_at = -10.0
@@ -158,6 +165,12 @@ class FreecamController:
         self._topmost_applied = enabled
         self._topmost_setter(enabled)
 
+    def _reset_target_gimbal_locked(self) -> None:
+        self._tgt_acc_dx = 0.0
+        self._tgt_acc_dy = 0.0
+        self._tgt_prev_ex = 0.0
+        self._tgt_prev_ey = 0.0
+
     def force_disconnect(self, reason: str = "Sesi diputus dari PC") -> None:
         with self._lock:
             self._rec_wait_cancel.set()
@@ -165,6 +178,7 @@ class FreecamController:
             self._set_topmost_locked(False)
             self._target_tracker.unlock()
             self._pending_lock_pos = None
+            self._reset_target_gimbal_locked()
             if self._connected or self._held_keys or self._rmb_held:
                 self._release_all_locked(reason)
                 self._record_event_locked(reason)
@@ -478,6 +492,7 @@ class FreecamController:
                 self._release_all_locked("Cine dihentikan")
                 self._target_tracker.unlock()
                 self._pending_lock_pos = None
+                self._reset_target_gimbal_locked()
                 if info is not None and info.is_roblox:
                     if self._ui_state_detector is not None:
                         for _attempt in range(3):
@@ -535,6 +550,7 @@ class FreecamController:
                 self._rot_tracker.reset()
                 self._target_tracker.unlock()
                 self._pending_lock_pos = None
+                self._reset_target_gimbal_locked()
                 self._set_topmost_locked(True)
                 self._trigger_cine_chord_locked()
                 self._sleep(0.18)
@@ -556,9 +572,18 @@ class FreecamController:
                 self._last_message = "Toggle freecam (Shift+P)"
                 self._record_event_locked("Toggle Freecam (Shift+P)")
             elif action == "reset_roll_r":
-                self._tap_key_locked("R")
+                if "Z" in self._held_keys or "C" in self._held_keys:
+                    for rk in ("Z", "C"):
+                        if rk in self._held_keys:
+                            self._driver.key_up(rk)
+                            self._held_keys.discard(rk)
+                    self._sleep(0.06)
+                self._tap_key_locked("Z")
+                self._sleep(0.08)
+                self._tap_key_locked("Z")
+                self._roll_key_released_at["Z"] = self._clock()
                 self._rot_tracker.reset(yaw=False, pitch=False, roll=True)
-                self._last_message = "Reset roll (R)"
+                self._last_message = "Reset roll (Z x2)"
             elif action == "reset_roll_x":
                 self._tap_key_locked("X")
                 self._rot_tracker.reset(yaw=False, pitch=False, roll=True)
@@ -566,6 +591,7 @@ class FreecamController:
             elif action == "lock_target":
                 tx = max(0.05, min(0.95, float(pkt.get("tx", 0.5))))
                 ty = max(0.05, min(0.95, float(pkt.get("ty", 0.5))))
+                self._reset_target_gimbal_locked()
                 frame = self._frame_capturer() if self._frame_capturer is not None else None
                 if frame is not None:
                     fw, fh, frgb = frame
@@ -581,6 +607,7 @@ class FreecamController:
             elif action == "unlock_target":
                 self._target_tracker.unlock()
                 self._pending_lock_pos = None
+                self._reset_target_gimbal_locked()
                 self._last_message = "Target dilepas"
                 self._record_event_locked("Target dilepas")
             elif action == "speed_step_up":
@@ -709,6 +736,7 @@ class FreecamController:
                 self._set_topmost_locked(False)
                 self._target_tracker.unlock()
                 self._pending_lock_pos = None
+                self._reset_target_gimbal_locked()
                 self._release_all_locked("HP terputus, semua tombol dilepas")
                 self._connected = False
                 self._client_id = ""
@@ -784,21 +812,56 @@ class FreecamController:
                     lx, ly = self._pending_lock_pos
                     if self._target_tracker.lock_on_rgb(fw, fh, frgb, lx, ly):
                         self._pending_lock_pos = None
+                        self._reset_target_gimbal_locked()
                         self._last_message = "Target terkunci"
                         self._record_event_locked("Target terkunci")
                         changed = True
                 elif self._target_tracker.locked and info.is_roblox and self._cine_active and not self._calibrating:
                     prev_tgt = self._target_tracker.snapshot()
                     err_x, err_y, conf, active_lock = self._target_tracker.update_rgb(fw, fh, frgb)
-                    if active_lock and conf >= 0.24 and (abs(err_x) > 0.014 or abs(err_y) > 0.014):
-                        if self._look_hold_rmb and not self._rmb_held:
-                            if self._cursor_centerer is not None:
-                                self._cursor_centerer()
-                            self._driver.mouse_right_down()
-                            self._rmb_held = True
-                        ix = int(max(-22.0, min(22.0, err_x * 145.0)))
-                        iy = int(max(-18.0, min(18.0, err_y * 120.0)))
+                    mode = self._target_tracker.state
+                    vx = self._target_tracker.vx
+                    vy = self._target_tracker.vy
+
+                    def _shape_err(err: float) -> float:
+                        ae = abs(err)
+                        if ae <= 0.008:
+                            return 0.0
+                        if ae < 0.04:
+                            norm = (ae - 0.008) / 0.032
+                            return (1.0 if err > 0.0 else -1.0) * (norm ** 1.6) * 0.04
+                        return err
+
+                    cmd_x = 0.0
+                    cmd_y = 0.0
+                    if active_lock and mode == "locked" and conf >= 0.24:
+                        sx = _shape_err(err_x)
+                        sy = _shape_err(err_y)
+                        fx = sx * 155.0 + (err_x - self._tgt_prev_ex) * 28.0 + vx * 95.0
+                        fy = sy * 125.0 + (err_y - self._tgt_prev_ey) * 22.0 + vy * 75.0
+                        cmd_x = max(-28.0, min(28.0, fx))
+                        cmd_y = max(-22.0, min(22.0, fy))
+                        self._tgt_prev_ex = err_x
+                        self._tgt_prev_ey = err_y
+                    elif active_lock and mode == "coasting":
+                        cmd_x = max(-12.0, min(12.0, vx * 65.0))
+                        cmd_y = max(-12.0, min(12.0, vy * 50.0))
+                    elif not active_lock:
+                        self._reset_target_gimbal_locked()
+
+                    if cmd_x != 0.0 or cmd_y != 0.0:
+                        self._tgt_acc_dx += cmd_x
+                        self._tgt_acc_dy += cmd_y
+                        ix = int(self._tgt_acc_dx)
+                        iy = int(self._tgt_acc_dy)
                         if ix != 0 or iy != 0:
+                            self._tgt_acc_dx -= ix
+                            self._tgt_acc_dy -= iy
+                            if self._look_hold_rmb and not self._rmb_held:
+                                if self._cursor_centerer is not None:
+                                    self._cursor_centerer()
+                                self._driver.mouse_right_down()
+                                self._rmb_held = True
                             self._driver.mouse_move_relative(ix, iy)
                             self._rot_tracker.on_mouse_delta(ix, iy)
                     if self._target_tracker.snapshot() != prev_tgt:
@@ -810,6 +873,7 @@ class FreecamController:
                 self._set_topmost_locked(False)
                 self._target_tracker.unlock()
                 self._pending_lock_pos = None
+                self._reset_target_gimbal_locked()
                 self._release_all_locked("Timeout > 1 detik, semua tombol dilepas")
                 self._record_event_locked("Timeout, semua tombol dilepas")
                 self._connected = False
@@ -919,6 +983,9 @@ class FreecamController:
             ui_state=self._ui_state,
             cam_rot=(rot["yaw"], rot["pitch"], rot["roll"], rot["conf"]),
             target_state=(bool(tgt["locked"]), float(tgt["x"]), float(tgt["y"]), float(tgt["conf"])),
+            target_box=(float(tgt["w"]), float(tgt["h"])),
+            target_vel=(float(tgt["vx"]), float(tgt["vy"])),
+            target_mode=str(tgt["state"]),
         )
 
     def snapshot(self) -> ControllerSnapshot:

@@ -28,6 +28,17 @@
 
   <button id="cleanRestoreBtn" class="chip clean-restore-btn" type="button" aria-label="Tampilkan kontrol HUD">HUD</button>
 
+  <div id="hudToast" class="hud-toast hidden" role="status" aria-live="polite"></div>
+
+  <div id="camPip" class="cam-pip hidden" aria-label="Preview kamera gerak">
+    <video id="camVideo" playsinline muted autoplay class="hidden"></video>
+    <canvas id="camPipCanvas" width="96" height="72" aria-label="Visualisasi arah gerak kamera HP"></canvas>
+    <div class="cam-pip-bar">
+      <span id="camPipDir" class="cam-pip-dir">DIAM</span>
+      <button id="btnCamPipClose" class="cam-pip-close" type="button" aria-label="Matikan kamera gerak">×</button>
+    </div>
+  </div>
+
   <aside id="menuPanel" class="menu-panel is-closed" aria-label="Menu kamera" aria-hidden="true">
     <div class="menu-section">
       <div class="menu-row-head">
@@ -39,6 +50,10 @@
     </div>
 
     <div class="menu-grid">
+      <button id="btnCamMove" class="chip" type="button" aria-pressed="false">
+        <span class="menu-btn-title">Kamera Gerak</span>
+        <span class="menu-btn-desc">Deteksi maju, mundur, kiri, kanan pakai kamera HP</span>
+      </button>
       <button id="btnAspect" class="chip" type="button">
         <span class="menu-btn-title">16:9</span>
         <span class="menu-btn-desc">Rasio bingkai foto dan video</span>
@@ -160,6 +175,14 @@
           <input id="shakePowerSlider" class="zoom-slider" type="range" min="0" max="6" step="0.5" value="3" aria-label="Kekuatan goyang kamera" />
           <span class="menu-hint">Intensitas Goyang Halus dan Tanpa OIS.</span>
         </div>
+        <div class="menu-slider-row">
+          <div class="menu-row-head">
+            <span class="menu-label">Sens Kamera</span>
+            <span id="camMoveSensReadout" class="menu-value">1.0x</span>
+          </div>
+          <input id="camMoveSensSlider" class="zoom-slider" type="range" min="0.4" max="2.5" step="0.1" value="1.0" aria-label="Sensitivitas kamera gerak" />
+          <span class="menu-hint">Sensitivitas deteksi gerak maju/mundur/kiri/kanan dari kamera HP.</span>
+        </div>
       </div>
     </details>
 
@@ -167,6 +190,7 @@
       <summary class="menu-summary">Panduan HUD</summary>
       <div class="menu-details-body">
         <ul class="menu-guide-list">
+          <li><strong>Kamera Gerak:</strong> Aktifkan kamera belakang HP untuk mendeteksi gerak fisik maju/mundur (W/S) dan geser kiri/kanan (A/D). Butuh koneksi HTTPS. Gabungkan dengan Fokus untuk rasa handheld orbit nyata.</li>
           <li><strong>Fokus:</strong> Kunci kamera ke objek di tengah layar. Saat aktif, gerakkan joystick kiri dan kanan untuk orbit manual mengelilingi objek.</li>
           <li><strong>Kunci Gyro:</strong> Tahan sebentar atau ketuk untuk menjeda putaran gyro.</li>
           <li><strong>Joystick Kiri (MOVE):</strong> Geser maju, mundur, kiri, dan kanan (WASD).</li>

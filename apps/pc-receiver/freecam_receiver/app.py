@@ -599,7 +599,7 @@ def main(argv: list[str] | None = None) -> int:
         recording_detector=capture_roblox_recording,
         topmost_setter=set_roblox_topmost,
         cursor_centerer=center_cursor_in_roblox,
-        frame_capturer=lambda: capture_roblox_rgb(128),
+        frame_capturer=lambda: capture_roblox_rgb(160),
     )
     server = FreecamServer(
         controller=controller,
