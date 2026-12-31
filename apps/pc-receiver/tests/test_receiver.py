@@ -1711,14 +1711,45 @@ class V2StudioTests(unittest.TestCase):
         css = (web_dir / "style.css").read_text(encoding="utf-8")
         js = (web_dir / "app.js").read_text(encoding="utf-8")
 
-        for token in ("btnCamMove", "camPip", "camPipCanvas", "camPipPts", "camMoveSensSlider", "hudToast", "smartNotif", "Auto Fokus"):
+        for token in ("btnCamMove", "btnCamLook", "camDistSlider", "camPip", "camPipCanvas", "camPipPts", "camMoveSensSlider", "hudToast", "smartNotif", "Auto Fokus"):
             self.assertIn(token, html)
         for token in (".cam-pip", ".hud-toast", ".smart-notif"):
             self.assertIn(token, css)
-        for token in ("startCameraMotion", "stopCameraMotion", "analyzeCameraFrame", "showSmartNotif", "CAM_W = 120", "IRLS", "AUTO FOKUS", "PREDIKSI", "MENCARI"):
+        for token in ("startCameraMotion", "stopCameraMotion", "analyzeCameraFrame", "showSmartNotif", "CAM_W = 160", "gridCols = 12", "gridRows = 9", "camLookMode", "IRLS", "AUTO FOKUS", "PREDIKSI", "MENCARI"):
             self.assertIn(token, js)
         self.assertNotIn("DRONE AF", js)
         self.assertNotIn("Drone Auto Focus", html)
+
+    def test_camera_rotation_tracker_60_point_scan_and_direction(self) -> None:
+        from freecam_receiver.rotation_tracker import CameraRotationTracker
+
+        w, h = 200, 112
+
+        def _make_grid_scene(dx: int = 0, dy: int = 0) -> bytes:
+            buf = bytearray([35, 38, 44] * (w * h))
+            for y in range(h):
+                for x in range(w):
+                    sx = x - dx
+                    sy = y - dy
+                    if (sx % 24) < 6 and (sy % 20) < 6:
+                        i = (y * w + x) * 3
+                        buf[i] = 210
+                        buf[i + 1] = 195
+                        buf[i + 2] = 150
+            return bytes(buf)
+
+        tracker = CameraRotationTracker()
+        f0 = _make_grid_scene(0, 0)
+        tracker.scan_features_rgb(w, h, f0)
+
+        # Shift scene left by 8px -> camera panned right.
+        f1 = _make_grid_scene(-8, 0)
+        res = tracker.scan_features_rgb(w, h, f1)
+        snap = tracker.scan_snapshot()
+        self.assertGreaterEqual(res["inliers"], 8)
+        self.assertGreater(res["d_yaw"], 0.5)
+        self.assertEqual(snap["dir"], "Putar Kanan")
+        self.assertGreaterEqual(len(snap["points"]), 8)
 
     def test_update_poller_checks_periodically_and_deduplicates(self) -> None:
         import time

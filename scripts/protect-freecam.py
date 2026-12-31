@@ -75,7 +75,7 @@ def _xor_ctr_stream(key: bytes, salt: bytes, data: bytes) -> bytes:
 def _extract_version() -> str:
     init_text = (PKG_DIR / "__init__.py").read_text(encoding="utf-8")
     m = re.search(r'__version__\s*=\s*["\']([^"\']+)["\']', init_text)
-    return m.group(1) if m else "3.1.2"
+    return m.group(1) if m else "3.2.0"
 
 
 def _strip_module_source(path: Path) -> str:

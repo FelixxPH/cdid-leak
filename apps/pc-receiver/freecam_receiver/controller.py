@@ -62,6 +62,9 @@ class ControllerSnapshot:
     target_box: tuple[float, float] = (0.14, 0.16)
     target_vel: tuple[float, float] = (0.0, 0.0)
     target_mode: str = "idle"
+    scan_points: tuple[tuple[float, float, float, float, bool], ...] = ()
+    scan_inliers: int = 0
+    scan_dir: str = "Diam"
 
 
 class FreecamController:
@@ -105,6 +108,7 @@ class FreecamController:
         self._tgt_prev_ex = 0.0
         self._tgt_prev_ey = 0.0
         self._last_rot_poll_at = -10.0
+        self._last_rot_analyze_at = -10.0
         self._ui_state = "unknown"
         self._last_ui_poll_at = -10.0
         self._last_rec_poll_at = -10.0
@@ -809,11 +813,13 @@ class FreecamController:
 
             if polled_frame is not None:
                 fw, fh, frgb = polled_frame
-                prev_rot = self._rot_tracker.snapshot()
                 self._rot_tracker.on_roll_keys(self._held_keys, now)
-                new_rot = self._rot_tracker.analyze_rgb_frame(fw, fh, frgb, now)
-                if new_rot != prev_rot:
-                    changed = True
+                if (now - self._last_rot_analyze_at) >= 0.10:
+                    self._last_rot_analyze_at = now
+                    prev_rot = self._rot_tracker.snapshot()
+                    new_rot = self._rot_tracker.analyze_rgb_frame(fw, fh, frgb, now)
+                    if new_rot != prev_rot:
+                        changed = True
 
                 if self._pending_lock_pos is not None:
                     lx, ly = self._pending_lock_pos
@@ -975,6 +981,7 @@ class FreecamController:
         client_ip = self._client_addr[0] if self._client_addr else ""
         rot = self._rot_tracker.snapshot()
         tgt = self._target_tracker.snapshot()
+        scn = self._rot_tracker.scan_snapshot()
         return ControllerSnapshot(
             connected=self._connected,
             client_id=self._client_id,
@@ -999,6 +1006,9 @@ class FreecamController:
             target_box=(float(tgt["w"]), float(tgt["h"])),
             target_vel=(float(tgt["vx"]), float(tgt["vy"])),
             target_mode=str(tgt["state"]),
+            scan_points=scn["points"],
+            scan_inliers=int(scn["inliers"]),
+            scan_dir=str(scn["dir"]),
         )
 
     def snapshot(self) -> ControllerSnapshot:

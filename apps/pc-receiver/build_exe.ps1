@@ -130,8 +130,8 @@ try {
                 --windows-icon-from-ico="assets/cdid_freecam.ico" `
                 --company-name="LixLabs" `
                 --product-name="CDID Freecam Studio" `
-                --file-version="3.1.2.0" `
-                --product-version="3.1.2.0" `
+                --file-version="3.2.0.0" `
+                --product-version="3.2.0.0" `
                 --file-description="CDID Freecam Studio" `
                 --output-dir="dist" `
                 --output-filename="cdid-freecam-setup.exe" `
@@ -181,7 +181,7 @@ try {
             throw "Gagal memaketkan bundle macOS/Linux."
         }
         Write-Host "[manifest] Updating downloads/release.json..."
-        node (Join-Path $RepoRoot "scripts\stage-freecam-downloads.mjs") --version 3.1.2
+        node (Join-Path $RepoRoot "scripts\stage-freecam-downloads.mjs") --version 3.2.0
         if ($LASTEXITCODE -ne 0) {
             throw "Gagal memperbarui downloads/release.json."
         }

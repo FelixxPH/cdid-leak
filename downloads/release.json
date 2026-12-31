@@ -1,41 +1,41 @@
 {
-  "version": "3.1.2",
-  "updatedAt": "2026-12-31T05:57:14.593Z",
+  "version": "3.2.0",
+  "updatedAt": "2026-12-31T06:18:18.654Z",
   "webController": true,
   "pc": {
     "filename": "cdid-freecam-setup.exe",
-    "url": "/downloads/cdid-freecam-setup.exe?v=3.1.2&h=037a2b66",
+    "url": "/downloads/cdid-freecam-setup.exe?v=3.2.0&h=8b649765",
     "available": true,
-    "sizeBytes": 12701640,
-    "sha256": "037a2b669a255daf200aa9df06fc542ec8efbf93d11d8d03bcb952ac286561e2"
+    "sizeBytes": 12730824,
+    "sha256": "8b649765321b420a11b545c8b1577ddb0acbef750bd689811ec27ea8c96cb1b7"
   },
   "platforms": {
     "windows": {
       "filename": "cdid-freecam-setup.exe",
-      "url": "/downloads/cdid-freecam-setup.exe?v=3.1.2&h=037a2b66",
+      "url": "/downloads/cdid-freecam-setup.exe?v=3.2.0&h=8b649765",
       "format": "exe",
       "arch": "x64",
       "available": true,
-      "sizeBytes": 12701640,
-      "sha256": "037a2b669a255daf200aa9df06fc542ec8efbf93d11d8d03bcb952ac286561e2"
+      "sizeBytes": 12730824,
+      "sha256": "8b649765321b420a11b545c8b1577ddb0acbef750bd689811ec27ea8c96cb1b7"
     },
     "macos": {
       "filename": "cdid-freecam-macos.zip",
-      "url": "/downloads/cdid-freecam-macos.zip?v=3.1.2&h=adb07ebd",
+      "url": "/downloads/cdid-freecam-macos.zip?v=3.2.0&h=f566ff1e",
       "format": "zip",
       "arch": "Apple Silicon & Intel",
       "available": true,
-      "sizeBytes": 85812,
-      "sha256": "adb07ebd80896a4cf40288f7b85b5829f4994d068426c75aafa0c12c40fefafe"
+      "sizeBytes": 89518,
+      "sha256": "f566ff1eb0b2273292a75c47330dc1c19e17a338391beb3720a1ac1b9db2efd3"
     },
     "linux": {
       "filename": "cdid-freecam-linux.tar.gz",
-      "url": "/downloads/cdid-freecam-linux.tar.gz?v=3.1.2&h=cfeffcd1",
+      "url": "/downloads/cdid-freecam-linux.tar.gz?v=3.2.0&h=a80b085d",
       "format": "tar.gz",
       "arch": "x86_64 & ARM64",
       "available": true,
-      "sizeBytes": 85405,
-      "sha256": "cfeffcd138623af50afa0e1d5dbe0216f9a3db8f481ca74f0bee3b4604b7f40c"
+      "sizeBytes": 89118,
+      "sha256": "a80b085db6cbdd336f092060abdc87eab295abdce3d6fd749a180f3c3a12f16e"
     }
   }
 }

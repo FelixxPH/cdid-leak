@@ -470,6 +470,37 @@ def _run_studio_gui(
     srv_dot, srv_oval, srv_val, _ = status_row(srv_card, "Server")
     fw_dot, fw_oval, fw_val, fw_right = status_row(srv_card, perm_label)
 
+    # Live CDID Scanner card (shows tracked corner dots, motion vectors, horizon roll, and Auto Fokus box)
+    scan_card = tk.Frame(body, bg=surface, highlightbackground=border, highlightthickness=1, padx=14, pady=10)
+    scan_card.pack(fill="x", pady=(10, 0))
+    scan_hdr = tk.Frame(scan_card, bg=surface)
+    scan_hdr.pack(fill="x", pady=(0, 6))
+    tk.Label(scan_hdr, text="SCANNER CDID", font=(ui_font, 8, "bold"), fg=text_sub, bg=surface).pack(side="left")
+    scan_meta_lbl = tk.Label(scan_hdr, text="0 titik · Diam", font=(ui_font, 8, "bold"), fg="#CBD5E1", bg=surface)
+    scan_meta_lbl.pack(side="right")
+
+    scan_canvas_w = 336
+    scan_canvas_h = 118
+    scan_canvas = tk.Canvas(
+        scan_card,
+        width=scan_canvas_w,
+        height=scan_canvas_h,
+        bg=bg,
+        highlightthickness=1,
+        highlightbackground=border,
+    )
+    scan_canvas.pack()
+
+    scan_rot_lbl = tk.Label(
+        scan_card,
+        text="Yaw +0°  Pitch +0°  Roll +0°",
+        font=(mono_font, 8),
+        fg=text_primary,
+        bg=surface,
+        anchor="center",
+    )
+    scan_rot_lbl.pack(fill="x", pady=(6, 0))
+
     def request_fw_async() -> None:
         if state["fw_busy"]:
             return
@@ -649,6 +680,64 @@ def _run_studio_gui(
         else:
             focus_val.configure(text="Buka Roblox", fg=text_sub)
             focus_dot.itemconfig(focus_oval, fill=muted)
+
+        # Render live CDID feature scanner dots, motion vectors, horizon roll, and Auto Fokus box
+        scan_meta_lbl.configure(text=f"{snap.scan_inliers} titik · {snap.scan_dir}")
+        scan_rot_lbl.configure(
+            text=f"Yaw {snap.cam_rot[0]:+.0f}°  Pitch {snap.cam_rot[1]:+.0f}°  Roll {snap.cam_rot[2]:+.0f}°"
+        )
+        scan_canvas.delete("all")
+        import math as _math
+
+        # Subtle 3x3 guide grid
+        for frac in (1 / 3, 2 / 3):
+            gx = scan_canvas_w * frac
+            gy = scan_canvas_h * frac
+            scan_canvas.create_line(gx, 0, gx, scan_canvas_h, fill=raised, width=1)
+            scan_canvas.create_line(0, gy, scan_canvas_w, gy, fill=raised, width=1)
+
+        # Horizon line reflecting current camera roll
+        roll_rad = _math.radians(snap.cam_rot[2])
+        cx_s = scan_canvas_w * 0.5
+        cy_s = scan_canvas_h * 0.5
+        half_len = scan_canvas_w * 0.36
+        hx = _math.cos(roll_rad) * half_len
+        hy = _math.sin(roll_rad) * half_len
+        scan_canvas.create_line(cx_s - hx, cy_s - hy, cx_s + hx, cy_s + hy, fill=accent, width=1, dash=(4, 4))
+
+        if snap.scan_points:
+            for nx, ny, ux, vy, is_inlier in snap.scan_points:
+                px = nx * scan_canvas_w
+                py = ny * scan_canvas_h
+                if is_inlier:
+                    if abs(ux) > 0.15 or abs(vy) > 0.15:
+                        scan_canvas.create_line(px, py, px + ux * 2.2, py + vy * 2.2, fill=ok, width=1)
+                    scan_canvas.create_oval(px - 2, py - 2, px + 2, py + 2, fill=ok, outline="")
+                else:
+                    scan_canvas.create_oval(px - 1.5, py - 1.5, px + 1.5, py + 1.5, fill=warn, outline="")
+        else:
+            scan_canvas.create_text(
+                cx_s,
+                cy_s,
+                text="Menunggu layar CDID...",
+                fill="#CBD5E1",
+                font=(ui_font, 8),
+            )
+
+        if snap.target_state[0]:
+            tx = snap.target_state[1] * scan_canvas_w
+            ty = snap.target_state[2] * scan_canvas_h
+            bw = max(18.0, snap.target_box[0] * scan_canvas_w)
+            bh = max(18.0, snap.target_box[1] * scan_canvas_h)
+            af_color = ok if snap.target_mode == "locked" else warn
+            scan_canvas.create_rectangle(
+                tx - bw * 0.5,
+                ty - bh * 0.5,
+                tx + bw * 0.5,
+                ty + bh * 0.5,
+                outline=af_color,
+                width=2,
+            )
 
         root.after(200, refresh)
 

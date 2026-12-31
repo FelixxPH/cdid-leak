@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from typing import Any
 
 HFOV_DEG = 70.0
 VFOV_DEG = 44.0
@@ -85,6 +86,12 @@ class CameraRotationTracker:
         self._pending_mouse_dx = 0.0
         self._pending_mouse_dy = 0.0
 
+        self._prev_scan_luma: list[int] | None = None
+        self._prev_scan_dims: tuple[int, int] | None = None
+        self.scan_points: list[tuple[float, float, float, float, bool]] = []
+        self.scan_inliers = 0
+        self.scan_dir = "Diam"
+
     def reset(self, yaw: bool = True, pitch: bool = True, roll: bool = True) -> None:
         if yaw:
             self.yaw_deg = 0.0
@@ -96,6 +103,11 @@ class CameraRotationTracker:
             self._prev_row_means = None
             self._prev_col_means = None
             self._prev_dims = None
+            self._prev_scan_luma = None
+            self._prev_scan_dims = None
+            self.scan_points = []
+            self.scan_inliers = 0
+            self.scan_dir = "Diam"
         if roll:
             self.roll_deg = 0.0
             self._last_roll_ts = None
@@ -299,12 +311,248 @@ class CameraRotationTracker:
         conf = _clamp((best_drop - 26.0) / 70.0, 0.0, 1.0)
         return (pitch_est, conf)
 
+    def scan_features_rgb(self, width: int, height: int, rgb: bytes) -> dict[str, Any]:
+        """Scan up to 60 2D corners and fit 4-parameter similarity (tx, ty, div, rot) via IRLS."""
+        if width < 48 or height < 36 or len(rgb) < width * height * 3:
+            self.scan_points = []
+            self.scan_inliers = 0
+            self.scan_dir = "Diam"
+            return {"d_yaw": 0.0, "d_pitch": 0.0, "d_roll": 0.0, "div": 0.0, "inliers": 0, "dir": "Diam"}
+
+        step_ds = 2 if width >= 140 else 1
+        sw = width // step_ds
+        sh = height // step_ds
+        stride = width * 3
+        curr: list[int] = [0] * (sw * sh)
+        for sy in range(sh):
+            src_y = sy * step_ds * stride
+            dst_y = sy * sw
+            for sx in range(sw):
+                i = src_y + sx * step_ds * 3
+                curr[dst_y + sx] = (rgb[i] * 77 + rgb[i + 1] * 150 + rgb[i + 2] * 29) >> 8
+
+        if self._prev_scan_dims != (sw, sh) or self._prev_scan_luma is None:
+            self._prev_scan_dims = (sw, sh)
+            self._prev_scan_luma = curr
+            self.scan_points = []
+            self.scan_inliers = 0
+            self.scan_dir = "Diam"
+            return {"d_yaw": 0.0, "d_pitch": 0.0, "d_roll": 0.0, "div": 0.0, "inliers": 0, "dir": "Diam"}
+
+        prev = self._prev_scan_luma
+        grid_cols = 10
+        grid_rows = 6
+        x_start = 8
+        x_end = sw - 8
+        y_start = 7
+        y_end = sh - 7
+        if x_end - x_start < grid_cols * 2 or y_end - y_start < grid_rows * 2:
+            self._prev_scan_luma = curr
+            return {"d_yaw": 0.0, "d_pitch": 0.0, "d_roll": 0.0, "div": 0.0, "inliers": 0, "dir": "Diam"}
+
+        cell_w = (x_end - x_start) / grid_cols
+        cell_h = (y_end - y_start) / grid_rows
+        matches: list[tuple[float, float, float, float, float, float]] = []
+
+        for gr in range(grid_rows):
+            cy0 = int(y_start + gr * cell_h)
+            cy1 = int(y_start + (gr + 1) * cell_h)
+            for gc in range(grid_cols):
+                cx0 = int(x_start + gc * cell_w)
+                cx1 = int(x_start + (gc + 1) * cell_w)
+                best_score = 0
+                px = -1
+                py = -1
+                for y in range(cy0, cy1, 2):
+                    for x in range(cx0, cx1, 2):
+                        gx2 = 0
+                        gy2 = 0
+                        for oy in (-1, 0, 1):
+                            row_off = (y + oy) * sw
+                            for ox in (-1, 0, 1):
+                                idx = row_off + x + ox
+                                dx_v = prev[idx + 1] - prev[idx - 1]
+                                dy_v = prev[idx + sw] - prev[idx - sw]
+                                gx2 += dx_v * dx_v
+                                gy2 += dy_v * dy_v
+                        score = gx2 if gx2 < gy2 else gy2
+                        if score > best_score:
+                            best_score = score
+                            px = x
+                            py = y
+                if best_score < 120 or px < 0 or py < 0:
+                    continue
+
+                def _sad3(dx: int, dy: int) -> int:
+                    sx_p = px + dx
+                    sy_p = py + dy
+                    if sx_p < 1 or sx_p >= sw - 1 or sy_p < 1 or sy_p >= sh - 1:
+                        return 999999
+                    s = 0
+                    for oy in (-1, 0, 1):
+                        pr = (py + oy) * sw + px
+                        cr = (sy_p + oy) * sw + sx_p
+                        s += (
+                            abs(curr[cr - 1] - prev[pr - 1])
+                            + abs(curr[cr] - prev[pr])
+                            + abs(curr[cr + 1] - prev[pr + 1])
+                        )
+                    return s
+
+                best_dx = 0
+                best_dy = 0
+                best_err = _sad3(0, 0)
+                for dy in (-6, -3, 0, 3, 6):
+                    for dx in (-6, -3, 0, 3, 6):
+                        if dx == 0 and dy == 0:
+                            continue
+                        err = _sad3(dx, dy)
+                        if err < best_err:
+                            best_err = err
+                            best_dx = dx
+                            best_dy = dy
+
+                f_cx, f_cy = best_dx, best_dy
+                cache: dict[tuple[int, int], int] = {}
+                for dy in range(f_cy - 1, f_cy + 2):
+                    for dx in range(f_cx - 1, f_cx + 2):
+                        err = _sad3(dx, dy)
+                        cache[(dx, dy)] = err
+                        if err < best_err:
+                            best_err = err
+                            best_dx = dx
+                            best_dy = dy
+
+                if best_err > 180:
+                    continue
+
+                sub_x = float(best_dx)
+                sub_y = float(best_dy)
+                el = cache.get((best_dx - 1, best_dy), _sad3(best_dx - 1, best_dy))
+                er = cache.get((best_dx + 1, best_dy), _sad3(best_dx + 1, best_dy))
+                denom_x = el - 2 * best_err + er
+                if denom_x > 1 and el < 900000 and er < 900000:
+                    sub_x += _clamp(0.5 * (el - er) / denom_x, -0.5, 0.5)
+                eu = cache.get((best_dx, best_dy - 1), _sad3(best_dx, best_dy - 1))
+                ed = cache.get((best_dx, best_dy + 1), _sad3(best_dx, best_dy + 1))
+                denom_y = eu - 2 * best_err + ed
+                if denom_y > 1 and eu < 900000 and ed < 900000:
+                    sub_y += _clamp(0.5 * (eu - ed) / denom_y, -0.5, 0.5)
+
+                nx = (px - sw * 0.5) / (sw * 0.5)
+                ny = (py - sh * 0.5) / (sh * 0.5)
+                matches.append((px / float(sw), py / float(sh), nx, ny, sub_x, sub_y))
+
+        self._prev_scan_luma = curr
+
+        tx = ty = div_s = rot_t = 0.0
+        inliers = 0
+        pts_out: list[tuple[float, float, float, float, bool]] = []
+
+        if len(matches) >= 5:
+            weights = [1.0] * len(matches)
+            for _ in range(2):
+                sw_sum = mx = my = mu = mv = 0.0
+                for m, w in zip(matches, weights):
+                    sw_sum += w
+                    mx += w * m[2]
+                    my += w * m[3]
+                    mu += w * m[4]
+                    mv += w * m[5]
+                if sw_sum < 1e-5:
+                    break
+                mx /= sw_sum
+                my /= sw_sum
+                mu /= sw_sum
+                mv /= sw_sum
+                s_num = r_num = den = 0.0
+                for m, w in zip(matches, weights):
+                    dx = m[2] - mx
+                    dy = m[3] - my
+                    du = m[4] - mu
+                    dv = m[5] - mv
+                    s_num += w * (dx * du + dy * dv)
+                    r_num += w * (dx * dv - dy * du)
+                    den += w * (dx * dx + dy * dy)
+                if den > 1e-5:
+                    div_s = s_num / den
+                    rot_t = r_num / den
+                tx = mu - div_s * mx + rot_t * my
+                ty = mv - div_s * my - rot_t * mx
+
+                for i, m in enumerate(matches):
+                    ru = m[4] - (tx + div_s * m[2] - rot_t * m[3])
+                    rv = m[5] - (ty + div_s * m[3] + rot_t * m[2])
+                    weights[i] = 1.0 / (1.0 + (ru * ru + rv * rv))
+
+            for m in matches:
+                ru = m[4] - (tx + div_s * m[2] - rot_t * m[3])
+                rv = m[5] - (ty + div_s * m[3] + rot_t * m[2])
+                ok = math.hypot(ru, rv) < 1.6
+                if ok:
+                    inliers += 1
+                pts_out.append((round(m[0], 3), round(m[1], 3), round(m[4], 2), round(m[5], 2), ok))
+        else:
+            for m in matches:
+                pts_out.append((round(m[0], 3), round(m[1], 3), round(m[4], 2), round(m[5], 2), False))
+
+        d_yaw = -(tx / sw) * HFOV_DEG
+        d_pitch = (ty / sh) * VFOV_DEG
+        d_roll = math.degrees(rot_t)
+
+        if inliers < 5:
+            direction = "Diam"
+        elif div_s > 0.22:
+            direction = "Maju"
+        elif div_s < -0.22:
+            direction = "Mundur"
+        elif d_yaw > 0.6:
+            direction = "Putar Kanan"
+        elif d_yaw < -0.6:
+            direction = "Putar Kiri"
+        elif d_pitch > 0.5:
+            direction = "Atas"
+        elif d_pitch < -0.5:
+            direction = "Bawah"
+        else:
+            direction = "Diam"
+
+        self.scan_points = pts_out
+        self.scan_inliers = inliers
+        self.scan_dir = direction
+        return {
+            "d_yaw": d_yaw,
+            "d_pitch": d_pitch,
+            "d_roll": d_roll,
+            "div": div_s,
+            "inliers": inliers,
+            "dir": direction,
+        }
+
+    def scan_snapshot(self) -> dict[str, Any]:
+        return {
+            "points": tuple(self.scan_points),
+            "inliers": self.scan_inliers,
+            "dir": self.scan_dir,
+        }
+
     def analyze_rgb_frame(self, width: int, height: int, rgb: bytes, now: float) -> dict[str, float]:
-        """Fuse visual roll, horizon pitch anchor, and 1D optical flow with kinematic state."""
+        """Fuse visual roll, horizon pitch anchor, 60-point scanner, and 1D optical flow."""
         _ = now
         vis_roll, roll_conf = self.detect_roll_from_rgb(width, height, rgb)
         vis_pitch, pitch_conf = self.detect_pitch_from_horizon_rgb(width, height, rgb)
+        scan = self.scan_features_rgb(width, height, rgb)
         d_yaw_vis, d_pitch_vis, flow_conf = self.detect_flow_from_rgb(width, height, rgb)
+
+        if scan["inliers"] >= 6:
+            d_yaw_use = scan["d_yaw"]
+            d_pitch_use = scan["d_pitch"]
+            flow_conf = max(flow_conf, min(1.0, scan["inliers"] / 24.0))
+            if abs(scan["d_roll"]) > 0.25 and abs(scan["d_roll"]) < 15.0:
+                self.roll_deg = _clamp(self.roll_deg + scan["d_roll"] * 0.35, -60.0, 60.0)
+        else:
+            d_yaw_use = d_yaw_vis
+            d_pitch_use = d_pitch_vis
 
         if roll_conf >= 0.40:
             alpha = 0.28 * roll_conf
@@ -317,17 +565,17 @@ class CameraRotationTracker:
         if flow_conf >= 0.35:
             pdx = self._pending_mouse_dx
             pdy = self._pending_mouse_dy
-            if abs(pdx) >= 4.0 and (d_yaw_vis * pdx) > 0.0:
-                est_scale = _clamp(abs(d_yaw_vis / pdx), 0.05, 0.45)
+            if abs(pdx) >= 4.0 and (d_yaw_use * pdx) > 0.0:
+                est_scale = _clamp(abs(d_yaw_use / pdx), 0.05, 0.45)
                 self.deg_per_px_x += 0.12 * (est_scale - self.deg_per_px_x)
-            elif abs(pdx) < 2.0 and abs(d_yaw_vis) >= 0.4:
-                self.yaw_deg = _wrap_deg(self.yaw_deg + d_yaw_vis)
+            elif abs(pdx) < 2.0 and abs(d_yaw_use) >= 0.4:
+                self.yaw_deg = _wrap_deg(self.yaw_deg + d_yaw_use)
 
-            if abs(pdy) >= 4.0 and (d_pitch_vis * (-pdy)) > 0.0:
-                est_scale_y = _clamp(abs(d_pitch_vis / pdy), 0.05, 0.45)
+            if abs(pdy) >= 4.0 and (d_pitch_use * (-pdy)) > 0.0:
+                est_scale_y = _clamp(abs(d_pitch_use / pdy), 0.05, 0.45)
                 self.deg_per_px_y += 0.12 * (est_scale_y - self.deg_per_px_y)
-            elif abs(pdy) < 2.0 and abs(d_pitch_vis) >= 0.4:
-                self.pitch_deg = _clamp(self.pitch_deg + d_pitch_vis, -88.0, 88.0)
+            elif abs(pdy) < 2.0 and abs(d_pitch_use) >= 0.4:
+                self.pitch_deg = _clamp(self.pitch_deg + d_pitch_use, -88.0, 88.0)
 
         self._pending_mouse_dx = 0.0
         self._pending_mouse_dy = 0.0

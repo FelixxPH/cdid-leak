@@ -65,6 +65,10 @@
         <span class="menu-btn-title">Kamera Gerak</span>
         <span class="menu-btn-desc">Deteksi maju, mundur, kiri, kanan pakai kamera HP</span>
       </button>
+      <button id="btnCamLook" class="chip" type="button" aria-pressed="false">
+        <span class="menu-btn-title">Kamera Putar</span>
+        <span class="menu-btn-desc">Putar arah kamera pakai kamera HP (tanpa gyro)</span>
+      </button>
       <button id="btnAspect" class="chip" type="button">
         <span class="menu-btn-title">16:9</span>
         <span class="menu-btn-desc">Rasio bingkai foto dan video</span>
@@ -194,6 +198,14 @@
           <input id="camMoveSensSlider" class="zoom-slider" type="range" min="0.4" max="2.5" step="0.1" value="1.0" aria-label="Sensitivitas kamera gerak" />
           <span class="menu-hint">Sensitivitas deteksi gerak maju/mundur/kiri/kanan dari kamera HP.</span>
         </div>
+        <div class="menu-slider-row">
+          <div class="menu-row-head">
+            <span class="menu-label">Jarak Kamera</span>
+            <span id="camDistReadout" class="menu-value">1.2x</span>
+          </div>
+          <input id="camDistSlider" class="zoom-slider" type="range" min="0.5" max="2.5" step="0.1" value="1.2" aria-label="Skala jarak kamera gerak" />
+          <span class="menu-hint">Skala jarak maju, mundur, dan geser saat memakai Kamera Gerak.</span>
+        </div>
       </div>
     </details>
 
@@ -201,7 +213,7 @@
       <summary class="menu-summary">Panduan HUD</summary>
       <div class="menu-details-body">
         <ul class="menu-guide-list">
-          <li><strong>Kamera Gerak:</strong> Aktifkan kamera belakang HP untuk mendeteksi gerak maju, mundur, kiri, dan kanan lewat titik sudut gambar. Memerlukan mode HTTPS.</li>
+          <li><strong>Kamera Gerak &amp; Putar:</strong> Memakai kamera belakang HP dengan 108 titik sudut untuk mendeteksi maju, mundur, kiri, kanan, dan putaran kamera. Aktifkan <strong>Kamera Putar</strong> jika HP tidak memiliki sensor gyro. Memerlukan mode HTTPS.</li>
           <li><strong>Auto Fokus:</strong> Kunci kamera ke objek di tengah layar. Saat aktif, gerakkan joystick atau Kamera Gerak untuk mengitari objek.</li>
           <li><strong>Kunci Gyro:</strong> Tahan sebentar atau ketuk untuk menjeda putaran gyro.</li>
           <li><strong>Joystick Kiri (MOVE):</strong> Geser maju, mundur, kiri, dan kanan (WASD).</li>

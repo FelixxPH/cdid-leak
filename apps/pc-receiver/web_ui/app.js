@@ -48,8 +48,11 @@
   const gyroSmoothReadout = document.getElementById('gyroSmoothReadout');
   const btnAspect = document.getElementById('btnAspect');
   const btnCamMove = document.getElementById('btnCamMove');
+  const btnCamLook = document.getElementById('btnCamLook');
   const camMoveSensSlider = document.getElementById('camMoveSensSlider');
   const camMoveSensReadout = document.getElementById('camMoveSensReadout');
+  const camDistSlider = document.getElementById('camDistSlider');
+  const camDistReadout = document.getElementById('camDistReadout');
   const camPip = document.getElementById('camPip');
   const camVideo = document.getElementById('camVideo');
   const camPipCanvas = document.getElementById('camPipCanvas');
@@ -179,6 +182,8 @@
   if (!Number.isFinite(gyroSmooth) || gyroSmooth < 0.1 || gyroSmooth > 0.6) gyroSmooth = 0.30;
   let camMoveSens = readNumParam('camSens', Number(localStorage.getItem('cdid_cam_sens') || '1.0'), 0.4, 2.5);
   if (!Number.isFinite(camMoveSens) || camMoveSens < 0.4 || camMoveSens > 2.5) camMoveSens = 1.0;
+  let camDistScale = readNumParam('camDist', Number(localStorage.getItem('cdid_cam_dist') || '1.2'), 0.5, 2.5);
+  if (!Number.isFinite(camDistScale) || camDistScale < 0.5 || camDistScale > 2.5) camDistScale = 1.2;
   let basePxPerRad = Number(localStorage.getItem('cdid_px_per_rad') || '360');
   if (!Number.isFinite(basePxPerRad) || basePxPerRad < 140 || basePxPerRad > 900) {
     basePxPerRad = 360;
@@ -213,6 +218,7 @@
       setOrDel('gyroSens', gyroSens.toFixed(1), Math.abs(gyroSens - 1.0) < 0.001);
       setOrDel('gyroSmooth', gyroSmooth.toFixed(2), Math.abs(gyroSmooth - 0.30) < 0.001);
       setOrDel('camSens', camMoveSens.toFixed(1), Math.abs(camMoveSens - 1.0) < 0.001);
+      setOrDel('camDist', camDistScale.toFixed(1), Math.abs(camDistScale - 1.2) < 0.001);
       if (url.toString() !== location.href) {
         history.replaceState(null, '', url.toString());
       }
@@ -282,10 +288,13 @@
   let inGameRot = { yaw: 0, pitch: 0, roll: 0, conf: 0 };
   let targetState = { locked: false, x: 0.5, y: 0.5, conf: 0, w: 0.14, h: 0.16, vx: 0, vy: 0, state: 'idle' };
 
-  // Phone Camera Visual Odometry ("Kamera Gerak" v2) state
-  const CAM_W = 120;
-  const CAM_H = 90;
+  // Phone Camera Visual Odometry ("Kamera Gerak" 108-point + No-Gyro "Kamera Putar") state
+  const CAM_W = 160;
+  const CAM_H = 120;
   let camMoveEnabled = false;
+  let camLookMode = false;
+  let hasGyroHardware = false;
+  let gyroCheckTimer = null;
   let camStream = null;
   let camTimer = null;
   let camOffCanvas = null;
@@ -297,7 +306,7 @@
   let camStrafeSmooth = 0;
   let camGyroYawAcc = 0;
   let camGyroPitchAcc = 0;
-  let camFocalPx = 104;
+  let camFocalPx = 138;
   let camFwdState = 0; // -1=S, 0=none, 1=W
   let camLatState = 0; // -1=A, 0=none, 1=D
   let camLowTexSince = 0;
@@ -626,6 +635,11 @@
       btnCamMove.setAttribute('aria-pressed', camMoveEnabled ? 'true' : 'false');
       setBtnTitle(btnCamMove, camMoveEnabled ? 'Kamera Aktif' : 'Kamera Gerak');
     }
+    if (btnCamLook) {
+      btnCamLook.classList.toggle('is-active', camLookMode && camMoveEnabled);
+      btnCamLook.setAttribute('aria-pressed', (camLookMode && camMoveEnabled) ? 'true' : 'false');
+      setBtnTitle(btnCamLook, (camLookMode && camMoveEnabled) ? 'Putar Aktif' : 'Kamera Putar');
+    }
     if (camPip) {
       camPip.classList.toggle('hidden', !camMoveEnabled);
       camPip.classList.toggle('is-moving', camMoveEnabled && camKeys.size > 0);
@@ -695,18 +709,18 @@
 
     const prev = camPrevGray;
     const half = 2; // 5x5 patch
-    const searchR = 9;
-    const gridCols = 8;
-    const gridRows = 6;
-    const xStart = 12;
-    const xEnd = CAM_W - 12;
-    const yStart = 10;
-    const yEnd = CAM_H - 10;
+    const searchR = 8;
+    const gridCols = 12;
+    const gridRows = 9;
+    const xStart = 14;
+    const xEnd = CAM_W - 14;
+    const yStart = 12;
+    const yEnd = CAM_H - 12;
     const cellW = (xEnd - xStart) / gridCols;
     const cellH = (yEnd - yStart) / gridRows;
     const matches = [];
 
-    // 48-cell 2D corner selection + coarse-to-fine block matching + parabolic sub-pixel refinement.
+    // 108-cell (12x9) 2D corner selection + coarse-to-fine block matching + parabolic sub-pixel refinement.
     for (let gr = 0; gr < gridRows; gr += 1) {
       const cy0 = Math.floor(yStart + gr * cellH);
       const cy1 = Math.floor(yStart + (gr + 1) * cellH);
@@ -739,7 +753,7 @@
             }
           }
         }
-        if (bestCornerScore < 90 || px < 0 || py < 0) continue;
+        if (bestCornerScore < 80 || px < 0 || py < 0) continue;
 
         const patchSad = (dx, dy) => {
           const sx = px + dx;
@@ -759,9 +773,9 @@
         let bestDx = 0;
         let bestDy = 0;
         let bestErr = patchSad(0, 0);
-        // Coarse pass: [-9..9, step 3]
-        for (let dy = -searchR; dy <= searchR; dy += 3) {
-          for (let dx = -searchR; dx <= searchR; dx += 3) {
+        // Coarse pass: [-8, -4, 0, 4, 8]
+        for (let dy = -searchR; dy <= searchR; dy += 4) {
+          for (let dx = -searchR; dx <= searchR; dx += 4) {
             if (dx === 0 && dy === 0) continue;
             const err = patchSad(dx, dy);
             if (err < bestErr) {
@@ -789,7 +803,7 @@
           }
         }
 
-        if (bestErr / 25 > 28) continue;
+        if (bestErr / 25 > 30) continue;
 
         let subX = bestDx;
         let subY = bestDy;
@@ -820,13 +834,14 @@
 
     camPrevGray = currGray;
 
-    // 3-iteration IRLS solver for joint translation (tx, ty) + radial divergence (s).
+    // 3-iteration IRLS 4-parameter similarity solver: (tx, ty, divS, rotTheta).
     let tx = 0;
     let ty = 0;
     let divS = 0;
+    let rotTheta = 0;
     let inliers = 0;
 
-    if (matches.length >= 6) {
+    if (matches.length >= 8) {
       const weights = new Float32Array(matches.length);
       weights.fill(1.0);
       for (let iter = 0; iter < 3; iter += 1) {
@@ -835,10 +850,6 @@
         let sumY = 0;
         let sumU = 0;
         let sumV = 0;
-        let sumXX = 0;
-        let sumYY = 0;
-        let sumXU = 0;
-        let sumYV = 0;
         for (let i = 0; i < matches.length; i += 1) {
           const m = matches[i];
           const w = weights[i];
@@ -847,35 +858,45 @@
           sumY += w * m.ny;
           sumU += w * m.u;
           sumV += w * m.v;
-          sumXX += w * m.nx * m.nx;
-          sumYY += w * m.ny * m.ny;
-          sumXU += w * m.nx * m.u;
-          sumYV += w * m.ny * m.v;
         }
         if (sumW < 1e-4) break;
         const meanX = sumX / sumW;
         const meanY = sumY / sumW;
         const meanU = sumU / sumW;
         const meanV = sumV / sumW;
-        const sNum = (sumXU - sumW * meanX * meanU) + (sumYV - sumW * meanY * meanV);
-        const sDen = (sumXX - sumW * meanX * meanX) + (sumYY - sumW * meanY * meanY);
-        divS = sDen > 1e-4 ? sNum / sDen : 0;
-        tx = meanU - divS * meanX;
-        ty = meanV - divS * meanY;
+        let sNum = 0;
+        let rNum = 0;
+        let den = 0;
+        for (let i = 0; i < matches.length; i += 1) {
+          const m = matches[i];
+          const w = weights[i];
+          const dx = m.nx - meanX;
+          const dy = m.ny - meanY;
+          const du = m.u - meanU;
+          const dv = m.v - meanV;
+          sNum += w * (dx * du + dy * dv);
+          rNum += w * (dx * dv - dy * du);
+          den += w * (dx * dx + dy * dy);
+        }
+        if (den > 1e-4) {
+          divS = sNum / den;
+          rotTheta = rNum / den;
+        }
+        tx = meanU - divS * meanX + rotTheta * meanY;
+        ty = meanV - divS * meanY - rotTheta * meanX;
 
         for (let i = 0; i < matches.length; i += 1) {
           const m = matches[i];
-          const ru = m.u - (tx + divS * m.nx);
-          const rv = m.v - (ty + divS * m.ny);
-          const r2 = ru * ru + rv * rv;
-          weights[i] = 1 / (1 + r2 / 0.64);
+          const ru = m.u - (tx + divS * m.nx - rotTheta * m.ny);
+          const rv = m.v - (ty + divS * m.ny + rotTheta * m.nx);
+          weights[i] = 1 / (1 + (ru * ru + rv * rv) / 0.64);
         }
       }
 
       for (let i = 0; i < matches.length; i += 1) {
         const m = matches[i];
-        const ru = m.u - (tx + divS * m.nx);
-        const rv = m.v - (ty + divS * m.ny);
+        const ru = m.u - (tx + divS * m.nx - rotTheta * m.ny);
+        const rv = m.v - (ty + divS * m.ny + rotTheta * m.nx);
         const ok = Math.hypot(ru, rv) < 1.35;
         m.inlier = ok;
         if (ok) inliers += 1;
@@ -883,7 +904,7 @@
     }
 
     const nowMs = performance.now();
-    const lowTexture = inliers < 6;
+    const lowTexture = inliers < 8;
     if (lowTexture) {
       if (!camLowTexSince) camLowTexSince = nowMs;
       if (nowMs - camLowTexSince > 2000 && nowMs - camLowTexWarnAt > 12000) {
@@ -899,29 +920,43 @@
       camLowTexSince = 0;
     }
 
+    const divGain = 1.85 * camMoveSens * camDistScale;
+    const latGain = 1.15 * camMoveSens * camDistScale;
     const rotGate = 1 / (1 + Math.pow(Math.abs(dYaw) / 0.055, 2) + Math.pow(Math.abs(dPitch) / 0.055, 2));
     let divRaw = 0;
     let strafeRaw = 0;
 
     if (!lowTexture) {
-      // Gently adapt focal length estimate during clean horizontal rotations.
-      if (Math.abs(dYaw) > 0.025 && inliers >= 12 && Math.abs(divS) < 0.25) {
-        const estFocal = -tx / dYaw;
-        if (estFocal > 60 && estFocal < 170) {
-          camFocalPx += 0.08 * (estFocal - camFocalPx);
-        }
-      }
       divRaw = divS;
-      const compTx = tx + dYaw * camFocalPx;
-      strafeRaw = -compTx * rotGate;
+      if (camLookMode && cineStarted && !isClutchActive() && calStage === 0) {
+        // No-gyro / Kamera Putar mode: visual translation drives look (yaw/pitch), similarity drives roll.
+        if (Math.hypot(tx, ty) > 0.35) {
+          glideX += -tx * 2.4 * gyroSens;
+          glideY += (invertY ? 1 : -1) * ty * 2.2 * gyroSens;
+        }
+        const rollDegEst = rotTheta * (180 / Math.PI) * 1.4;
+        if (Math.abs(rollDegEst) > 0.4) {
+          targetRollDeg = Math.max(-55, Math.min(55, targetRollDeg * 0.88 + rollDegEst * 0.45));
+        }
+      } else {
+        // Standard mode: gyro handles look; calibrated focal length compensates lateral strafe.
+        if (Math.abs(dYaw) > 0.025 && inliers >= 16 && Math.abs(divS) < 0.25) {
+          const estFocal = -tx / dYaw;
+          if (estFocal > 80 && estFocal < 230) {
+            camFocalPx += 0.08 * (estFocal - camFocalPx);
+          }
+        }
+        const compTx = tx + dYaw * camFocalPx;
+        strafeRaw = -compTx * rotGate;
+      }
     }
 
-    camDivSmooth += 0.34 * (divRaw * camMoveSens - camDivSmooth);
-    camStrafeSmooth += 0.34 * (strafeRaw * camMoveSens - camStrafeSmooth);
+    camDivSmooth += 0.38 * (divRaw * divGain - camDivSmooth);
+    camStrafeSmooth += 0.36 * (strafeRaw * latGain - camStrafeSmooth);
 
-    // Schmitt-trigger hysteresis so W/S/A/D never chatter.
-    const fwdOn = 0.65;
-    const fwdOff = 0.34;
+    // Calibrated Schmitt-trigger hysteresis thresholds for distance and speed response.
+    const fwdOn = 0.42;
+    const fwdOff = 0.22;
     if (camFwdState === 0) {
       if (camDivSmooth > fwdOn) camFwdState = 1;
       else if (camDivSmooth < -fwdOn) camFwdState = -1;
@@ -931,15 +966,19 @@
       camFwdState = 0;
     }
 
-    const latOn = 1.15;
-    const latOff = 0.65;
-    if (camLatState === 0) {
-      if (camStrafeSmooth > latOn) camLatState = 1;
-      else if (camStrafeSmooth < -latOn) camLatState = -1;
-    } else if (camLatState === 1 && camStrafeSmooth < latOff) {
+    if (camLookMode) {
       camLatState = 0;
-    } else if (camLatState === -1 && camStrafeSmooth > -latOff) {
-      camLatState = 0;
+    } else {
+      const latOn = 0.72;
+      const latOff = 0.38;
+      if (camLatState === 0) {
+        if (camStrafeSmooth > latOn) camLatState = 1;
+        else if (camStrafeSmooth < -latOn) camLatState = -1;
+      } else if (camLatState === 1 && camStrafeSmooth < latOff) {
+        camLatState = 0;
+      } else if (camLatState === -1 && camStrafeSmooth > -latOff) {
+        camLatState = 0;
+      }
     }
 
     const nextKeys = new Set();
@@ -948,10 +987,13 @@
     else if (camFwdState === -1) { nextKeys.add('S'); parts.push('Mundur'); }
     if (camLatState === -1) { nextKeys.add('A'); parts.push('Kiri'); }
     else if (camLatState === 1) { nextKeys.add('D'); parts.push('Kanan'); }
+    if (camLookMode && !lowTexture && Math.hypot(tx, ty) > 0.75) {
+      parts.push('Putar');
+    }
 
     camKeys = nextKeys;
-    const fwdNorm = camFwdState !== 0 ? Math.min(1, Math.abs(camDivSmooth) / 2.6) : 0;
-    const latNorm = camLatState !== 0 ? Math.min(1, Math.abs(camStrafeSmooth) / 4.2) : 0;
+    const fwdNorm = camFwdState !== 0 ? Math.pow(Math.min(1, Math.abs(camDivSmooth) / 2.2), 0.85) : 0;
+    const latNorm = camLatState !== 0 ? Math.pow(Math.min(1, Math.abs(camStrafeSmooth) / 3.4), 0.85) : 0;
     camMag = Math.max(fwdNorm, latNorm);
 
     if (camPipDir) {
@@ -1042,6 +1084,15 @@
       camPrevGray = null;
       camGyroYawAcc = 0;
       camGyroPitchAcc = 0;
+      if (!hasGyroHardware && !camLookMode) {
+        camLookMode = true;
+        showSmartNotif(
+          'Sensor gyro tidak terdeteksi. Kamera Putar diaktifkan agar arah kamera tetap mengikuti gerak HP.',
+          '',
+          null,
+          6500
+        );
+      }
       camTimer = setInterval(analyzeCameraFrame, 45);
       haptic(14);
       renderCamMoveUi();
@@ -1570,6 +1621,9 @@
     glideY += stepDy;
 
     // Track phone yaw/pitch estimates for continuous screen-sync correction.
+    if (Math.abs(rawYaw) > 0.002 || Math.abs(rawPitch) > 0.002) {
+      hasGyroHardware = true;
+    }
     if (camMoveEnabled) {
       camGyroYawAcc += fYaw * dt;
       camGyroPitchAcc += fPitch * dt;
@@ -1842,6 +1896,8 @@
     if (shakePowerReadout) shakePowerReadout.textContent = `${shakePower.toFixed(1)}x`;
     if (camMoveSensSlider) camMoveSensSlider.value = String(camMoveSens);
     if (camMoveSensReadout) camMoveSensReadout.textContent = `${camMoveSens.toFixed(1)}x`;
+    if (camDistSlider) camDistSlider.value = String(camDistScale);
+    if (camDistReadout) camDistReadout.textContent = `${camDistScale.toFixed(1)}x`;
     renderCamMoveUi();
     btnSound.classList.toggle('is-active', soundEnabled);
     setBtnTitle(btnSound, soundEnabled ? 'Efek Suara' : 'Bisu');
@@ -2110,6 +2166,35 @@
     });
   }
 
+  if (btnCamLook) {
+    btnCamLook.addEventListener('click', async () => {
+      if (camLookMode && camMoveEnabled) {
+        camLookMode = false;
+        haptic(8);
+        renderCamMoveUi();
+        showHudToast('Kamera Putar dimatikan', 1600);
+      } else {
+        camLookMode = true;
+        if (!camMoveEnabled) {
+          await startCameraMotion();
+        } else {
+          haptic(10);
+          renderCamMoveUi();
+          showHudToast('Kamera Putar aktif (mode tanpa gyro)', 2000);
+        }
+      }
+    });
+  }
+
+  if (camDistSlider) {
+    camDistSlider.addEventListener('input', () => {
+      camDistScale = Number(camDistSlider.value);
+      localStorage.setItem('cdid_cam_dist', String(camDistScale));
+      if (camDistReadout) camDistReadout.textContent = `${camDistScale.toFixed(1)}x`;
+      syncUrlParams();
+    });
+  }
+
   if (btnCamPipClose) {
     btnCamPipClose.addEventListener('click', () => {
       stopCameraMotion(false);
@@ -2182,6 +2267,22 @@
     sendAction('start_cine');
     startCalibration();
     scheduleCameraTip();
+    if (gyroCheckTimer) clearTimeout(gyroCheckTimer);
+    gyroCheckTimer = setTimeout(() => {
+      gyroCheckTimer = null;
+      if (!cineStarted || hasGyroHardware || camMoveEnabled) return;
+      if (window.isSecureContext && navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+        showSmartNotif(
+          'Sensor gyro tidak terdeteksi. Gunakan Kamera Putar untuk mengarahkan kamera tanpa gyro.',
+          'Aktifkan kamera',
+          async () => {
+            camLookMode = true;
+            await startCameraMotion();
+          },
+          10000
+        );
+      }
+    }, 2600);
   });
 
   btnFlipY.classList.toggle('is-active', invertY);
