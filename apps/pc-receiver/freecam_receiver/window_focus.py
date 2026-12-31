@@ -141,6 +141,29 @@ def is_roblox_running() -> bool:
     return find_roblox_hwnd() != 0
 
 
+def get_roblox_window_rect() -> tuple[int, int, int, int] | None:
+    """Return (x, y, width, height) of the visible, non-minimized Roblox window on Windows."""
+    if sys.platform != "win32":
+        return None
+    hwnd = find_roblox_hwnd()
+    if not hwnd:
+        return None
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    if user32.IsIconic(hwnd) or not user32.IsWindowVisible(hwnd):
+        return None
+    rect = wintypes.RECT()
+    if not user32.GetWindowRect(hwnd, ctypes.byref(rect)):
+        return None
+    w = rect.right - rect.left
+    h = rect.bottom - rect.top
+    if w < 64 or h < 48:
+        return None
+    return (int(rect.left), int(rect.top), int(w), int(h))
+
+
 def focus_roblox_window() -> bool:
     """Restore and bring Roblox to the foreground when Start Cine is pressed."""
     if sys.platform == "darwin":

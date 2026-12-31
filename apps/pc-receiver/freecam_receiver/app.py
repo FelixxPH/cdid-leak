@@ -16,6 +16,7 @@ from .capture import capture_roblox_recording, capture_roblox_rgb, capture_roblo
 from .controller import FreecamController
 from .installer_ui import is_installed_location, run_installer_ui, run_uninstaller_ui
 from .media_hub import MediaHub
+from .overlay import RobloxScannerOverlay
 from .permissions import (
     get_platform_permission_info,
     has_firewall_rule,
@@ -173,6 +174,7 @@ def _run_studio_gui(
         "update_dismissed_version": "",
         "update_status": "",
         "update_banner_shown": False,
+        "overlay_enabled": sys.platform == "win32",
         "last_connected_ui": None,
     }
 
@@ -469,37 +471,30 @@ def _run_studio_gui(
     focus_dot, focus_oval, focus_val, _ = status_row(srv_card, "Roblox", first=True)
     srv_dot, srv_oval, srv_val, _ = status_row(srv_card, "Server")
     fw_dot, fw_oval, fw_val, fw_right = status_row(srv_card, perm_label)
+    ov_dot, ov_oval, ov_val, ov_right = status_row(srv_card, "Overlay")
 
-    # Live CDID Scanner card (shows tracked corner dots, motion vectors, horizon roll, and Auto Fokus box)
-    scan_card = tk.Frame(body, bg=surface, highlightbackground=border, highlightthickness=1, padx=14, pady=10)
-    scan_card.pack(fill="x", pady=(10, 0))
-    scan_hdr = tk.Frame(scan_card, bg=surface)
-    scan_hdr.pack(fill="x", pady=(0, 6))
-    tk.Label(scan_hdr, text="SCANNER CDID", font=(ui_font, 8, "bold"), fg=text_sub, bg=surface).pack(side="left")
-    scan_meta_lbl = tk.Label(scan_hdr, text="0 titik · Diam", font=(ui_font, 8, "bold"), fg="#CBD5E1", bg=surface)
-    scan_meta_lbl.pack(side="right")
+    def toggle_overlay() -> None:
+        state["overlay_enabled"] = not state["overlay_enabled"]
+        if not state["overlay_enabled"]:
+            overlay.hide()
 
-    scan_canvas_w = 364
-    scan_canvas_h = 156
-    scan_canvas = tk.Canvas(
-        scan_card,
-        width=scan_canvas_w,
-        height=scan_canvas_h,
-        bg=bg,
-        highlightthickness=1,
-        highlightbackground=border,
-    )
-    scan_canvas.pack()
-
-    scan_rot_lbl = tk.Label(
-        scan_card,
-        text="Yaw +0°  Pitch +0°  Roll +0°",
-        font=(mono_font, 8),
+    ov_btn = tk.Button(
+        ov_right,
+        text="Matikan" if state["overlay_enabled"] else "Aktifkan",
+        command=toggle_overlay,
+        bg=raised,
         fg=text_primary,
-        bg=surface,
-        anchor="center",
+        relief="flat",
+        bd=0,
+        highlightbackground=border,
+        highlightthickness=1,
+        font=(ui_font, 8, "bold"),
+        padx=8,
+        pady=2,
+        cursor="hand2",
     )
-    scan_rot_lbl.pack(fill="x", pady=(6, 0))
+    if sys.platform == "win32":
+        ov_btn.pack(side="left", padx=(8, 0))
 
     def request_fw_async() -> None:
         if state["fw_busy"]:
@@ -534,7 +529,7 @@ def _run_studio_gui(
 
     def fit_window() -> None:
         root.update_idletasks()
-        win_w = 424
+        win_w = 396
         win_h = max(180, root.winfo_reqheight() + 4)
         scr_w = root.winfo_screenwidth()
         scr_h = root.winfo_screenheight()
@@ -556,9 +551,12 @@ def _run_studio_gui(
         on_update=_on_update_found,
     )
 
+    overlay = RobloxScannerOverlay(root)
+
     def on_close() -> None:
         state["closing"] = True
         update_poller.stop()
+        overlay.close()
         root.withdraw()
         root.destroy()
 
@@ -681,72 +679,28 @@ def _run_studio_gui(
             focus_val.configure(text="Buka Roblox", fg=text_sub)
             focus_dot.itemconfig(focus_oval, fill=muted)
 
-        # Render live CDID feature scanner dots, long motion vectors, horizon roll, and Auto Fokus box
-        scan_meta_lbl.configure(text=f"{snap.scan_inliers} titik · {snap.scan_dir}")
-        scan_rot_lbl.configure(
-            text=f"Yaw {snap.cam_rot[0]:+.0f}°  Pitch {snap.cam_rot[1]:+.0f}°  Miring {snap.cam_rot[2]:+.0f}°  Maju {snap.scan_div * 100:+.1f}%"
-        )
-        scan_canvas.delete("all")
-        import math as _math
-
-        # Subtle 3x3 guide grid + center crosshair
-        for frac in (1 / 3, 2 / 3):
-            gx = scan_canvas_w * frac
-            gy = scan_canvas_h * frac
-            scan_canvas.create_line(gx, 0, gx, scan_canvas_h, fill=raised, width=1)
-            scan_canvas.create_line(0, gy, scan_canvas_w, gy, fill=raised, width=1)
-
-        roll_rad = _math.radians(snap.cam_rot[2])
-        cx_s = scan_canvas_w * 0.5
-        cy_s = scan_canvas_h * 0.5
-        half_len = scan_canvas_w * 0.38
-        hx = _math.cos(roll_rad) * half_len
-        hy = _math.sin(roll_rad) * half_len
-        scan_canvas.create_line(cx_s - hx, cy_s - hy, cx_s + hx, cy_s + hy, fill=accent, width=1, dash=(4, 4))
-        scan_canvas.create_line(cx_s - 6, cy_s, cx_s + 6, cy_s, fill="#CBD5E1", width=1)
-        scan_canvas.create_line(cx_s, cy_s - 6, cx_s, cy_s + 6, fill="#CBD5E1", width=1)
-
-        if snap.scan_points:
-            for nx, ny, ux, vy, is_inlier in snap.scan_points:
-                px = nx * scan_canvas_w
-                py = ny * scan_canvas_h
-                if is_inlier:
-                    mag = _math.hypot(ux, vy)
-                    if mag > 0.08:
-                        vx_e = px + max(-48.0, min(48.0, ux * 6.5))
-                        vy_e = py + max(-36.0, min(36.0, vy * 6.5))
-                        scan_canvas.create_line(px, py, vx_e, vy_e, fill=ok, width=1.5)
-                        scan_canvas.create_oval(vx_e - 1.5, vy_e - 1.5, vx_e + 1.5, vy_e + 1.5, fill=ok, outline="")
-                    scan_canvas.create_oval(px - 2.5, py - 2.5, px + 2.5, py + 2.5, fill=ok, outline="")
-                else:
-                    scan_canvas.create_oval(px - 1.8, py - 1.8, px + 1.8, py + 1.8, fill=warn, outline="")
+        if state["overlay_enabled"] and sys.platform == "win32":
+            ov_val.configure(text="Aktif", fg=ok)
+            ov_dot.itemconfig(ov_oval, fill=ok)
+            ov_btn.configure(text="Matikan")
+        elif sys.platform == "win32":
+            ov_val.configure(text="Mati", fg=text_sub)
+            ov_dot.itemconfig(ov_oval, fill=muted)
+            ov_btn.configure(text="Aktifkan")
         else:
-            scan_canvas.create_text(
-                cx_s,
-                cy_s,
-                text="Menunggu layar CDID...",
-                fill="#CBD5E1",
-                font=(ui_font, 8),
-            )
-
-        if snap.target_state[0]:
-            tx = snap.target_state[1] * scan_canvas_w
-            ty = snap.target_state[2] * scan_canvas_h
-            bw = max(18.0, snap.target_box[0] * scan_canvas_w)
-            bh = max(18.0, snap.target_box[1] * scan_canvas_h)
-            af_color = ok if snap.target_mode == "locked" else warn
-            scan_canvas.create_rectangle(
-                tx - bw * 0.5,
-                ty - bh * 0.5,
-                tx + bw * 0.5,
-                ty + bh * 0.5,
-                outline=af_color,
-                width=2,
-            )
+            ov_val.configure(text="Win only", fg=text_sub)
+            ov_dot.itemconfig(ov_oval, fill=muted)
 
         root.after(200, refresh)
 
+    def refresh_overlay() -> None:
+        if state["closing"]:
+            return
+        overlay.update(server.snapshot(), bool(state["overlay_enabled"]))
+        root.after(50, refresh_overlay)
+
     refresh()
+    refresh_overlay()
     root.mainloop()
 
 

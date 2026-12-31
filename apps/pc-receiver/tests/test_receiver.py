@@ -1436,7 +1436,7 @@ class V2StudioTests(unittest.TestCase):
                     (
                         "import freecam_receiver, freecam_receiver.controller, "
                         "freecam_receiver.target_tracker, freecam_receiver.rotation_tracker, "
-                        "freecam_receiver.protocol; "
+                        "freecam_receiver.overlay, freecam_receiver.protocol; "
                         "assert freecam_receiver.__version__; "
                         "assert hasattr(freecam_receiver.target_tracker, 'VisualTargetTracker'); "
                         "print('PROTECTED_IMPORT_OK')"
@@ -1802,6 +1802,16 @@ class V2StudioTests(unittest.TestCase):
             scan={"inliers": snap.scan_inliers, "dir": snap.scan_dir, "div": 0.0, "pts": []},
         )
         self.assertIn(b'"scan":', encoded)
+
+    def test_roblox_scanner_overlay_module_and_window_rect(self) -> None:
+        from freecam_receiver import overlay, window_focus
+
+        self.assertEqual(overlay.WDA_EXCLUDEFROMCAPTURE, 0x00000011)
+        self.assertTrue(overlay.WS_EX_TRANSPARENT)
+        self.assertTrue(overlay.WS_EX_LAYERED)
+        self.assertTrue(overlay.WS_EX_NOACTIVATE)
+        with patch("freecam_receiver.window_focus.find_roblox_hwnd", return_value=0):
+            self.assertIsNone(window_focus.get_roblox_window_rect())
 
     def test_update_poller_checks_periodically_and_deduplicates(self) -> None:
         import time
