@@ -27,8 +27,7 @@ SPEED_GYRO_SCALE: dict[str, float] = {
 RMB_IDLE_RELEASE_SEC = 0.18
 CHORD_HOLD_SEC = 0.035
 REC_COOLDOWN_SEC = 1.5
-REC_RETRY_INTERVAL_SEC = 3.0
-REC_WAIT_POLL_SEC = 0.35
+REC_CHECK_DELAY_SEC = 2.0
 REC_CHORD_GUARD_SEC = 0.35
 ROLL_DOUBLE_TAP_GUARD_SEC = 0.55
 ROTATION_POLL_SEC = 0.12
@@ -646,48 +645,39 @@ class FreecamController:
                 def _wait_recording_confirm() -> None:
                     from .window_focus import focus_roblox_window
 
-                    while not self._rec_wait_cancel.is_set():
+                    with self._lock:
+                        if self._rec_wait_cancel.is_set() or not self._connected:
+                            self._recording_busy = False
+                            self._cached_snapshot = self._build_snapshot_locked()
+                            return
+                    focus_roblox_window()
+                    self._sleep(0.08)
+                    with self._lock:
+                        if self._rec_wait_cancel.is_set() or not self._connected:
+                            self._recording_busy = False
+                            self._cached_snapshot = self._build_snapshot_locked()
+                            return
+                        if self._held_keys or self._rmb_held:
+                            self._release_all_locked()
+                        self._rec_chord_guard_until = self._clock() + REC_CHORD_GUARD_SEC
+                        self._driver.send_win_alt_r()
+
+                    while not self._rec_wait_cancel.wait(REC_CHECK_DELAY_SEC):
                         with self._lock:
-                            if not self._connected:
-                                self._recording_busy = False
-                                self._cached_snapshot = self._build_snapshot_locked()
-                                return
-                        focus_roblox_window()
-                        self._sleep(0.08)
-                        with self._lock:
-                            if self._rec_wait_cancel.is_set() or not self._connected:
-                                self._recording_busy = False
-                                self._cached_snapshot = self._build_snapshot_locked()
-                                return
-                            if self._held_keys or self._rmb_held:
-                                self._release_all_locked()
-                            self._rec_chord_guard_until = self._clock() + REC_CHORD_GUARD_SEC
-                            self._driver.send_win_alt_r()
-                        deadline = self._clock() + REC_RETRY_INTERVAL_SEC
-                        while self._clock() < deadline:
-                            if self._rec_wait_cancel.wait(REC_WAIT_POLL_SEC):
-                                with self._lock:
-                                    self._recording_busy = False
-                                    self._cached_snapshot = self._build_snapshot_locked()
-                                return
+                            connected_now = self._connected
+                            detector = self._recording_detector
+                        if not connected_now:
+                            break
+                        detected = detector() if detector is not None else None
+                        if detected is not None and detected == target_rec:
                             with self._lock:
-                                connected_now = self._connected
-                                detector = self._recording_detector
-                            if not connected_now:
-                                with self._lock:
-                                    self._recording_busy = False
-                                    self._cached_snapshot = self._build_snapshot_locked()
-                                return
-                            detected = detector() if detector is not None else None
-                            if detected is not None and detected == target_rec:
-                                with self._lock:
-                                    self._apply_recording_state_locked(target_rec)
-                                    self._recording_busy = False
-                                    self._cached_snapshot = self._build_snapshot_locked()
-                                cb_done = self._on_media_ready
-                                if cb_done is not None:
-                                    cb_done()
-                                return
+                                self._apply_recording_state_locked(target_rec)
+                                self._recording_busy = False
+                                self._cached_snapshot = self._build_snapshot_locked()
+                            cb_done = self._on_media_ready
+                            if cb_done is not None:
+                                cb_done()
+                            return
                     with self._lock:
                         self._recording_busy = False
                         self._cached_snapshot = self._build_snapshot_locked()
@@ -746,6 +736,7 @@ class FreecamController:
             self._recording_detector is not None
             and info.is_roblox
             and not self._calibrating
+            and not self._recording_busy
             and (now_pre - self._last_rec_poll_at) >= REC_POLL_SEC
         ):
             self._last_rec_poll_at = now_pre
