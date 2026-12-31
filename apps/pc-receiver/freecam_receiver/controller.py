@@ -981,7 +981,7 @@ class FreecamController:
                 "div": round(self._rot_tracker.scan_div, 4),
                 "pts": [
                     [p[0], p[1], p[2], p[3], 1 if p[4] else 0]
-                    for p in self._rot_tracker.scan_points[:80]
+                    for p in self._rot_tracker.scan_points[:180]
                 ],
             },
         }

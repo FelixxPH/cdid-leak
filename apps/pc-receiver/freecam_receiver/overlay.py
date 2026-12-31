@@ -150,21 +150,21 @@ class RobloxScannerOverlay:
         fg = "#F8FAFC"
         sub = "#CBD5E1"
 
-        # Long, vivid CDID scan vectors and dots directly over the game window.
+        # Long, sharp CDID scan vectors and dots directly over the game window (up to 240 points).
         if snap.scan_points:
             for nx, ny, ux, vy, is_inlier in snap.scan_points:
                 px = nx * w
                 py = ny * h
                 if is_inlier:
                     mag = math.hypot(ux, vy)
-                    if mag > 0.08:
-                        vx_e = px + max(-110.0, min(110.0, ux * 10.0))
-                        vy_e = py + max(-90.0, min(90.0, vy * 10.0))
+                    if mag > 0.06:
+                        vx_e = px + max(-130.0, min(130.0, ux * 11.0))
+                        vy_e = py + max(-130.0, min(130.0, vy * 11.0))
                         canvas.create_line(px, py, vx_e, vy_e, fill=ok, width=2)
                         canvas.create_oval(vx_e - 2.2, vy_e - 2.2, vx_e + 2.2, vy_e + 2.2, fill=ok, outline="")
-                    canvas.create_oval(px - 3.5, py - 3.5, px + 3.5, py + 3.5, fill=ok, outline="")
+                    canvas.create_oval(px - 3.0, py - 3.0, px + 3.0, py + 3.0, fill=ok, outline="")
                 else:
-                    canvas.create_oval(px - 2.5, py - 2.5, px + 2.5, py + 2.5, fill=warn, outline="")
+                    canvas.create_oval(px - 2.0, py - 2.0, px + 2.0, py + 2.0, fill=warn, outline="")
 
         # Artificial horizon roll line near bottom-center.
         cx = w * 0.5

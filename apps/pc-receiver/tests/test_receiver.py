@@ -1743,22 +1743,30 @@ class V2StudioTests(unittest.TestCase):
         f0 = _make_grid_scene(0, 0, 1.0)
         tracker.scan_features_rgb(w, h, f0)
 
-        # Shift scene left by 8px -> camera panned right.
-        f1 = _make_grid_scene(-8, 0, 1.0)
+        # Shift scene left by 6px -> camera panned right with dense LK points.
+        f1 = _make_grid_scene(-6, 0, 1.0)
         res = tracker.scan_features_rgb(w, h, f1)
         snap = tracker.scan_snapshot()
-        self.assertGreaterEqual(res["inliers"], 8)
+        self.assertGreaterEqual(res["inliers"], 40)
         self.assertGreater(res["d_yaw"], 0.5)
         self.assertEqual(snap["dir"], "Putar Kanan")
-        self.assertGreaterEqual(len(snap["points"]), 8)
+        self.assertGreaterEqual(len(snap["points"]), 40)
 
-        # Reset and expand radially (zoom 1.06) -> Maju.
+        # Subtle forward zoom (1.018) -> Maju.
         tracker.reset()
         tracker.scan_features_rgb(w, h, f0)
-        f_fwd = _make_grid_scene(0, 0, 1.06)
+        f_fwd = _make_grid_scene(0, 0, 1.018)
         res_fwd = tracker.scan_features_rgb(w, h, f_fwd)
-        self.assertGreater(res_fwd["div"], 0.014)
+        self.assertGreater(res_fwd["div"], 0.0045)
         self.assertEqual(res_fwd["dir"], "Maju")
+
+        # Subtle backward zoom (0.982) -> Mundur.
+        tracker.reset()
+        tracker.scan_features_rgb(w, h, f0)
+        f_back = _make_grid_scene(0, 0, 0.982)
+        res_back = tracker.scan_features_rgb(w, h, f_back)
+        self.assertLess(res_back["div"], -0.0045)
+        self.assertEqual(res_back["dir"], "Mundur")
 
     def test_controller_scans_even_when_unfocused_and_encodes_scan(self) -> None:
         from freecam_receiver.protocol import encode_status

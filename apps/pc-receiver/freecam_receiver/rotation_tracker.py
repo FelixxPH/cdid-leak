@@ -86,8 +86,10 @@ class CameraRotationTracker:
         self._pending_mouse_dx = 0.0
         self._pending_mouse_dy = 0.0
 
-        self._prev_scan_luma: list[int] | None = None
+        self._prev_luma0: list[float] | None = None
+        self._prev_luma1: list[float] | None = None
         self._prev_scan_dims: tuple[int, int] | None = None
+        self._div_ema = 0.0
         self.scan_points: list[tuple[float, float, float, float, bool]] = []
         self.scan_inliers = 0
         self.scan_dir = "Diam"
@@ -105,8 +107,10 @@ class CameraRotationTracker:
             self._prev_row_means = None
             self._prev_col_means = None
             self._prev_dims = None
-            self._prev_scan_luma = None
+            self._prev_luma0 = None
+            self._prev_luma1 = None
             self._prev_scan_dims = None
+            self._div_ema = 0.0
             self.scan_points = []
             self.scan_inliers = 0
             self.scan_dir = "Diam"
@@ -315,54 +319,156 @@ class CameraRotationTracker:
         conf = _clamp((best_drop - 26.0) / 70.0, 0.0, 1.0)
         return (pitch_est, conf)
 
+    @staticmethod
+    def _sample_bilinear(img: list[float], w: int, h: int, x: float, y: float) -> float | None:
+        if x < 0.0 or y < 0.0 or x >= (w - 1) or y >= (h - 1):
+            return None
+        x0 = int(x)
+        y0 = int(y)
+        fx = x - x0
+        fy = y - y0
+        row0 = y0 * w + x0
+        row1 = row0 + w
+        top = img[row0] * (1.0 - fx) + img[row0 + 1] * fx
+        bot = img[row1] * (1.0 - fx) + img[row1 + 1] * fx
+        return top * (1.0 - fy) + bot * fy
+
+    @classmethod
+    def _lk_refine(
+        cls,
+        prev: list[float],
+        curr: list[float],
+        pw: int,
+        ph: int,
+        px: float,
+        py: float,
+        u: float,
+        v: float,
+        iters: int,
+        radius: int,
+    ) -> tuple[float, float, float, bool]:
+        """Iterative Lucas-Kanade optical flow refinement using bilinear interpolation."""
+        ix_list: list[float] = []
+        iy_list: list[float] = []
+        p_vals: list[float] = []
+        offs: list[tuple[int, int]] = []
+        gxx = gyy = gxy = 0.0
+        for oy in range(-radius, radius + 1):
+            yy = int(py) + oy
+            if yy < 1 or yy >= ph - 1:
+                return (u, v, 999.0, False)
+            row = yy * pw
+            for ox in range(-radius, radius + 1):
+                xx = int(px) + ox
+                if xx < 1 or xx >= pw - 1:
+                    return (u, v, 999.0, False)
+                idx = row + xx
+                ix = (prev[idx + 1] - prev[idx - 1]) * 0.5
+                iy = (prev[idx + pw] - prev[idx - pw]) * 0.5
+                ix_list.append(ix)
+                iy_list.append(iy)
+                p_vals.append(prev[idx])
+                offs.append((ox, oy))
+                gxx += ix * ix
+                gyy += iy * iy
+                gxy += ix * iy
+
+        det = gxx * gyy - gxy * gxy
+        if det < 1e-2:
+            return (u, v, 999.0, False)
+        inv_det = 1.0 / det
+        n_pix = len(p_vals)
+
+        for _ in range(iters):
+            bx = 0.0
+            by = 0.0
+            for k in range(n_pix):
+                ox, oy = offs[k]
+                c_val = cls._sample_bilinear(curr, pw, ph, px + ox + u, py + oy + v)
+                if c_val is None:
+                    return (u, v, 999.0, False)
+                it = c_val - p_vals[k]
+                bx += ix_list[k] * it
+                by += iy_list[k] * it
+            du = -(gyy * bx - gxy * by) * inv_det
+            dv = -(-gxy * bx + gxx * by) * inv_det
+            du = _clamp(du, -4.0, 4.0)
+            dv = _clamp(dv, -4.0, 4.0)
+            u += du
+            v += dv
+            if abs(du) + abs(dv) < 0.03:
+                break
+
+        res_sum = 0.0
+        for k in range(n_pix):
+            ox, oy = offs[k]
+            c_val = cls._sample_bilinear(curr, pw, ph, px + ox + u, py + oy + v)
+            if c_val is None:
+                return (u, v, 999.0, False)
+            res_sum += abs(c_val - p_vals[k])
+        return (u, v, res_sum / n_pix, True)
+
     def scan_features_rgb(self, width: int, height: int, rgb: bytes) -> dict[str, Any]:
-        """Scan up to 144 2D corners (16x9) and fit isotropic 4-param similarity via IRLS."""
+        """Scan up to 240 Shi-Tomasi corners (20x12) using 2-level Pyramidal Lucas-Kanade flow."""
         if width < 48 or height < 36 or len(rgb) < width * height * 3:
             self.scan_points = []
             self.scan_inliers = 0
             self.scan_dir = "Diam"
             self.scan_div = 0.0
             self.scan_roll_delta = 0.0
+            self._div_ema = 0.0
             return {"d_yaw": 0.0, "d_pitch": 0.0, "d_roll": 0.0, "div": 0.0, "inliers": 0, "dir": "Diam"}
 
-        step_ds = 2 if width >= 140 else 1
-        sw = width // step_ds
-        sh = height // step_ds
         stride = width * 3
-        curr: list[int] = [0] * (sw * sh)
-        for sy in range(sh):
-            src_y = sy * step_ds * stride
-            dst_y = sy * sw
-            for sx in range(sw):
-                i = src_y + sx * step_ds * 3
-                curr[dst_y + sx] = (rgb[i] * 77 + rgb[i + 1] * 150 + rgb[i + 2] * 29) >> 8
+        curr0: list[float] = [0.0] * (width * height)
+        for y in range(height):
+            src_y = y * stride
+            dst_y = y * width
+            for x in range(width):
+                i = src_y + x * 3
+                curr0[dst_y + x] = 0.299 * rgb[i] + 0.587 * rgb[i + 1] + 0.114 * rgb[i + 2]
 
-        if self._prev_scan_dims != (sw, sh) or self._prev_scan_luma is None:
-            self._prev_scan_dims = (sw, sh)
-            self._prev_scan_luma = curr
+        w1 = width // 2
+        h1 = height // 2
+        curr1: list[float] = [0.0] * (w1 * h1)
+        for y1 in range(h1):
+            r0 = (y1 * 2) * width
+            r1 = r0 + width
+            dst = y1 * w1
+            for x1 in range(w1):
+                x0 = x1 * 2
+                curr1[dst + x1] = 0.25 * (curr0[r0 + x0] + curr0[r0 + x0 + 1] + curr0[r1 + x0] + curr0[r1 + x0 + 1])
+
+        if self._prev_scan_dims != (width, height) or self._prev_luma0 is None or self._prev_luma1 is None:
+            self._prev_scan_dims = (width, height)
+            self._prev_luma0 = curr0
+            self._prev_luma1 = curr1
             self.scan_points = []
             self.scan_inliers = 0
             self.scan_dir = "Diam"
             self.scan_div = 0.0
             self.scan_roll_delta = 0.0
+            self._div_ema = 0.0
             return {"d_yaw": 0.0, "d_pitch": 0.0, "d_roll": 0.0, "div": 0.0, "inliers": 0, "dir": "Diam"}
 
-        prev = self._prev_scan_luma
-        grid_cols = 16
-        grid_rows = 9
-        x_start = 4
-        x_end = sw - 4
-        y_start = 4
-        y_end = sh - 4
+        prev0 = self._prev_luma0
+        prev1 = self._prev_luma1
+        grid_cols = 20
+        grid_rows = 12
+        x_start = 6
+        x_end = width - 6
+        y_start = 6
+        y_end = height - 6
         if x_end - x_start < grid_cols * 2 or y_end - y_start < grid_rows * 2:
-            self._prev_scan_luma = curr
+            self._prev_luma0 = curr0
+            self._prev_luma1 = curr1
             return {"d_yaw": 0.0, "d_pitch": 0.0, "d_roll": 0.0, "div": 0.0, "inliers": 0, "dir": "Diam"}
 
         cell_w = (x_end - x_start) / grid_cols
         cell_h = (y_end - y_start) / grid_rows
-        half_s = 0.5 * float(min(sw, sh))
-        cx_mid = sw * 0.5
-        cy_mid = sh * 0.5
+        half_s = 0.5 * float(min(width, height))
+        cx_mid = width * 0.5
+        cy_mid = height * 0.5
         matches: list[tuple[float, float, float, float, float, float, float, float]] = []
 
         for gr in range(grid_rows):
@@ -371,105 +477,91 @@ class CameraRotationTracker:
             for gc in range(grid_cols):
                 cx0 = int(x_start + gc * cell_w)
                 cx1 = int(x_start + (gc + 1) * cell_w)
-                best_score = 0
+                best_eig = 0.0
                 px = -1
                 py = -1
                 for y in range(cy0, cy1, 2):
-                    if y < 2 or y >= sh - 2:
+                    if y < 3 or y >= height - 3:
                         continue
                     for x in range(cx0, cx1, 2):
-                        if x < 2 or x >= sw - 2:
+                        if x < 3 or x >= width - 3:
                             continue
-                        gx2 = 0
-                        gy2 = 0
+                        gxx = gyy = gxy = 0.0
                         for oy in (-1, 0, 1):
-                            row_off = (y + oy) * sw
+                            row_off = (y + oy) * width
                             for ox in (-1, 0, 1):
                                 idx = row_off + x + ox
-                                dx_v = prev[idx + 1] - prev[idx - 1]
-                                dy_v = prev[idx + sw] - prev[idx - sw]
-                                gx2 += dx_v * dx_v
-                                gy2 += dy_v * dy_v
-                        score = gx2 if gx2 < gy2 else gy2
-                        if score > best_score:
-                            best_score = score
+                                dx_v = prev0[idx + 1] - prev0[idx - 1]
+                                dy_v = prev0[idx + width] - prev0[idx - width]
+                                gxx += dx_v * dx_v
+                                gyy += dy_v * dy_v
+                                gxy += dx_v * dy_v
+                        diff = gxx - gyy
+                        eig_min = 0.5 * ((gxx + gyy) - math.sqrt(diff * diff + 4.0 * gxy * gxy))
+                        if eig_min > best_eig:
+                            best_eig = eig_min
                             px = x
                             py = y
-                if best_score < 36 or px < 0 or py < 0:
+                if best_eig < 45.0 or px < 0 or py < 0:
                     continue
 
-                def _sad3(dx: int, dy: int) -> int:
-                    sx_p = px + dx
-                    sy_p = py + dy
-                    if sx_p < 1 or sx_p >= sw - 1 or sy_p < 1 or sy_p >= sh - 1:
-                        return 999999
-                    s = 0
-                    for oy in (-1, 0, 1):
-                        pr = (py + oy) * sw + px
-                        cr = (sy_p + oy) * sw + sx_p
-                        s += (
-                            abs(curr[cr - 1] - prev[pr - 1])
-                            + abs(curr[cr] - prev[pr])
-                            + abs(curr[cr + 1] - prev[pr + 1])
-                        )
-                    return s
-
-                best_dx = 0
-                best_dy = 0
-                best_err = _sad3(0, 0)
-                for dy in (-6, -3, 0, 3, 6):
-                    for dx in (-6, -3, 0, 3, 6):
-                        if dx == 0 and dy == 0:
+                # Fast coarse integer seed on Level 1 (handles large sharp-edge jumps up to +-10px).
+                p1x = px // 2
+                p1y = py // 2
+                s1_dx = 0
+                s1_dy = 0
+                best_s1 = 999999.0
+                if 2 <= p1x < w1 - 2 and 2 <= p1y < h1 - 2:
+                    for oy_c in (-4, -2, 0, 2, 4):
+                        cy_c = p1y + oy_c
+                        if cy_c < 1 or cy_c >= h1 - 1:
                             continue
-                        err = _sad3(dx, dy)
-                        if err < best_err:
-                            best_err = err
-                            best_dx = dx
-                            best_dy = dy
+                        for ox_c in (-4, -2, 0, 2, 4):
+                            cx_c = p1x + ox_c
+                            if cx_c < 1 or cx_c >= w1 - 1:
+                                continue
+                            err_c = 0.0
+                            for r_o in (-1, 0, 1):
+                                pr = (p1y + r_o) * w1 + p1x
+                                cr = (cy_c + r_o) * w1 + cx_c
+                                err_c += (
+                                    abs(curr1[cr - 1] - prev1[pr - 1])
+                                    + abs(curr1[cr] - prev1[pr])
+                                    + abs(curr1[cr + 1] - prev1[pr + 1])
+                                )
+                            if err_c < best_s1:
+                                best_s1 = err_c
+                                s1_dx = ox_c
+                                s1_dy = oy_c
 
-                f_cx, f_cy = best_dx, best_dy
-                cache: dict[tuple[int, int], int] = {}
-                for dy in range(f_cy - 1, f_cy + 2):
-                    for dx in range(f_cx - 1, f_cx + 2):
-                        err = _sad3(dx, dy)
-                        cache[(dx, dy)] = err
-                        if err < best_err:
-                            best_err = err
-                            best_dx = dx
-                            best_dy = dy
-
-                if best_err > 220:
+                # Level 1 coarse LK (radius 1 = 3x3), then Level 0 fine LK (radius 2 = 5x5).
+                u1, v1, _r1, ok1 = self._lk_refine(
+                    prev1, curr1, w1, h1, px * 0.5, py * 0.5, float(s1_dx), float(s1_dy), 3, 1
+                )
+                if not ok1:
+                    u1, v1 = float(s1_dx), float(s1_dy)
+                u0, v0, res0, ok0 = self._lk_refine(
+                    prev0, curr0, width, height, float(px), float(py), u1 * 2.0, v1 * 2.0, 3, 2
+                )
+                if not ok0 or res0 > 22.0 or math.hypot(u0, v0) > 20.0:
                     continue
 
-                sub_x = float(best_dx)
-                sub_y = float(best_dy)
-                el = cache.get((best_dx - 1, best_dy), _sad3(best_dx - 1, best_dy))
-                er = cache.get((best_dx + 1, best_dy), _sad3(best_dx + 1, best_dy))
-                denom_x = el - 2 * best_err + er
-                if denom_x > 1 and el < 900000 and er < 900000:
-                    sub_x += _clamp(0.5 * (el - er) / denom_x, -0.5, 0.5)
-                eu = cache.get((best_dx, best_dy - 1), _sad3(best_dx, best_dy - 1))
-                ed = cache.get((best_dx, best_dy + 1), _sad3(best_dx, best_dy + 1))
-                denom_y = eu - 2 * best_err + ed
-                if denom_y > 1 and eu < 900000 and ed < 900000:
-                    sub_y += _clamp(0.5 * (eu - ed) / denom_y, -0.5, 0.5)
-
-                # Isotropic normalized coordinates & flow so div_s and rot_t are exact.
                 xn = (px - cx_mid) / half_s
                 yn = (py - cy_mid) / half_s
-                un = sub_x / half_s
-                vn = sub_y / half_s
-                matches.append((px / float(sw), py / float(sh), xn, yn, un, vn, sub_x, sub_y))
+                un = u0 / half_s
+                vn = v0 / half_s
+                matches.append((px / float(width), py / float(height), xn, yn, un, vn, u0, v0))
 
-        self._prev_scan_luma = curr
+        self._prev_luma0 = curr0
+        self._prev_luma1 = curr1
 
         tx_n = ty_n = div_s = rot_t = 0.0
         inliers = 0
         pts_out: list[tuple[float, float, float, float, bool]] = []
 
-        if len(matches) >= 4:
+        if len(matches) >= 6:
             weights = [1.0] * len(matches)
-            for _ in range(2):
+            for _ in range(3):
                 sw_sum = mx = my = mu = mv = 0.0
                 for m, w in zip(matches, weights):
                     sw_sum += w
@@ -501,12 +593,12 @@ class CameraRotationTracker:
                 for i, m in enumerate(matches):
                     ru = (m[4] - (tx_n + div_s * m[2] - rot_t * m[3])) * half_s
                     rv = (m[5] - (ty_n + div_s * m[3] + rot_t * m[2])) * half_s
-                    weights[i] = 1.0 / (1.0 + (ru * ru + rv * rv))
+                    weights[i] = 1.0 / (1.0 + (ru * ru + rv * rv) / 0.64)
 
             for m in matches:
                 ru = (m[4] - (tx_n + div_s * m[2] - rot_t * m[3])) * half_s
                 rv = (m[5] - (ty_n + div_s * m[3] + rot_t * m[2])) * half_s
-                ok = math.hypot(ru, rv) < 1.8
+                ok = math.hypot(ru, rv) < 1.4
                 if ok:
                     inliers += 1
                 pts_out.append((round(m[0], 3), round(m[1], 3), round(m[6], 2), round(m[7], 2), ok))
@@ -516,39 +608,42 @@ class CameraRotationTracker:
 
         tx_px = tx_n * half_s
         ty_px = ty_n * half_s
-        d_yaw = -(tx_px / sw) * HFOV_DEG
-        d_pitch = (ty_px / sh) * VFOV_DEG
+        d_yaw = -(tx_px / width) * HFOV_DEG
+        d_pitch = (ty_px / height) * VFOV_DEG
         d_roll = math.degrees(rot_t)
 
-        if inliers < 4:
+        if inliers < 6:
+            self._div_ema = 0.0
             direction = "Diam"
-        elif abs(d_roll) > 0.7:
-            direction = "Miring Kanan" if d_roll > 0.0 else "Miring Kiri"
-        elif div_s > 0.014:
-            direction = "Maju"
-        elif div_s < -0.014:
-            direction = "Mundur"
-        elif d_yaw > 0.55:
-            direction = "Putar Kanan"
-        elif d_yaw < -0.55:
-            direction = "Putar Kiri"
-        elif d_pitch > 0.45:
-            direction = "Dongak"
-        elif d_pitch < -0.45:
-            direction = "Tunduk"
         else:
-            direction = "Diam"
+            self._div_ema = 0.40 * self._div_ema + 0.60 * div_s
+            if abs(d_roll) > 0.65:
+                direction = "Miring Kanan" if d_roll > 0.0 else "Miring Kiri"
+            elif self._div_ema > 0.0045:
+                direction = "Maju"
+            elif self._div_ema < -0.0045:
+                direction = "Mundur"
+            elif d_yaw > 0.50:
+                direction = "Putar Kanan"
+            elif d_yaw < -0.50:
+                direction = "Putar Kiri"
+            elif d_pitch > 0.42:
+                direction = "Dongak"
+            elif d_pitch < -0.42:
+                direction = "Tunduk"
+            else:
+                direction = "Diam"
 
         self.scan_points = pts_out
         self.scan_inliers = inliers
         self.scan_dir = direction
-        self.scan_div = div_s
+        self.scan_div = self._div_ema
         self.scan_roll_delta = d_roll
         return {
             "d_yaw": d_yaw,
             "d_pitch": d_pitch,
             "d_roll": d_roll,
-            "div": div_s,
+            "div": self._div_ema,
             "inliers": inliers,
             "dir": direction,
         }
