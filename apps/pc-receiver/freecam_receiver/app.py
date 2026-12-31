@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 
 from . import __version__
-from .capture import capture_roblox_rgb, capture_roblox_ui_state
+from .capture import capture_roblox_recording, capture_roblox_rgb, capture_roblox_ui_state
 from .controller import FreecamController
 from .installer_ui import is_installed_location, run_installer_ui, run_uninstaller_ui
 from .media_hub import MediaHub
@@ -596,6 +596,7 @@ def main(argv: list[str] | None = None) -> int:
         media_hub=media_hub,
         access_code=access_code,
         ui_state_detector=capture_roblox_ui_state,
+        recording_detector=capture_roblox_recording,
         topmost_setter=set_roblox_topmost,
         cursor_centerer=center_cursor_in_roblox,
         frame_capturer=lambda: capture_roblox_rgb(128),

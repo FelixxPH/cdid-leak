@@ -833,3 +833,75 @@ def capture_roblox_ui_state(max_width: int = 320) -> str:
         return "unknown"
     dst_w, dst_h, rgb = frame
     return classify_roblox_ui_rgb(dst_w, dst_h, rgb)
+
+
+def detect_recording_rgb(width: int, height: int, rgb: bytes) -> bool:
+    """Detect Xbox Game Bar recording widget in the top-right corner of the Roblox window.
+
+    Verified against 1920x1128 capture:
+      - Bright red Stop button around x=0.811..0.835, y=0.124..0.167
+      - Dark charcoal bar extending right of the Stop button with white timer digits
+    """
+    if width < 64 or height < 48 or len(rgb) < width * height * 3:
+        return False
+
+    stride = width * 3
+
+    def px(x: int, y: int) -> tuple[int, int, int]:
+        i = y * stride + x * 3
+        return (rgb[i], rgb[i + 1], rgb[i + 2])
+
+    x0 = max(0, int(0.74 * width))
+    x1 = min(width, int(0.99 * width))
+    y0 = max(0, int(0.06 * height))
+    y1 = min(height, int(0.24 * height))
+
+    red_xs: list[int] = []
+    red_ys: list[int] = []
+    for y in range(y0, y1):
+        for x in range(x0, x1):
+            r, g, b = px(x, y)
+            if r >= 175 and g <= 75 and b <= 75 and (r - max(g, b)) >= 100:
+                red_xs.append(x)
+                red_ys.append(y)
+
+    # Require a compact cluster of red pixels proportional to the downscaled frame size.
+    min_red = max(4, int(round((width * height) * 0.00020)))
+    if len(red_xs) < min_red:
+        return False
+
+    cx = sum(red_xs) // len(red_xs)
+    cy = sum(red_ys) // len(red_ys)
+
+    # Verify dark charcoal widget bar & white timer text to the right of the red stop button.
+    bx0 = min(width - 1, cx + max(2, int(0.020 * width)))
+    bx1 = min(width, cx + max(6, int(0.115 * width)))
+    by0 = max(0, cy - max(2, int(0.024 * height)))
+    by1 = min(height, cy + max(2, int(0.024 * height)))
+    if bx1 <= bx0 or by1 <= by0:
+        return False
+
+    dark = white = total = 0
+    for y in range(by0, by1):
+        for x in range(bx0, bx1):
+            r, g, b = px(x, y)
+            total += 1
+            if r < 62 and g < 62 and b < 68:
+                dark += 1
+            elif r >= 120 and g >= 120 and b >= 120 and abs(r - b) < 32:
+                white += 1
+
+    if total == 0:
+        return False
+    dark_ratio = dark / total
+    white_ratio = white / total
+    return dark_ratio >= 0.50 and white_ratio >= 0.012
+
+
+def capture_roblox_recording(max_width: int = 320) -> bool | None:
+    """Capture a small frame of Roblox and detect whether the Game Bar recording bar is visible."""
+    frame = capture_roblox_rgb(max_width)
+    if frame is None:
+        return None
+    dst_w, dst_h, rgb = frame
+    return detect_recording_rgb(dst_w, dst_h, rgb)

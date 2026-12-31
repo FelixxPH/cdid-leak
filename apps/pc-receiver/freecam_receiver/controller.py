@@ -32,6 +32,7 @@ ROTATION_POLL_SEC = 0.12
 TARGET_POLL_SEC = 0.05
 AUTO_UI_POLL_SEC = 0.85
 AUTO_UI_FIX_COOLDOWN_SEC = 1.6
+REC_POLL_SEC = 0.75
 
 
 @dataclass(frozen=True)
@@ -72,6 +73,7 @@ class FreecamController:
         on_media_ready: Callable[[], None] | None = None,
         access_code: str | None = None,
         ui_state_detector: Callable[[], str] | None = None,
+        recording_detector: Callable[[], bool | None] | None = None,
         topmost_setter: Callable[[bool], bool] | None = None,
         frame_capturer: Callable[[], tuple[int, int, bytes] | None] | None = None,
         cursor_centerer: Callable[[], bool] | None = None,
@@ -85,6 +87,7 @@ class FreecamController:
         self._on_media_ready = on_media_ready
         self._access_code = (access_code or "").strip().upper()
         self._ui_state_detector = ui_state_detector
+        self._recording_detector = recording_detector
         self._topmost_setter = topmost_setter
         self._frame_capturer = frame_capturer
         self._cursor_centerer = cursor_centerer
@@ -95,6 +98,7 @@ class FreecamController:
         self._last_rot_poll_at = -10.0
         self._ui_state = "unknown"
         self._last_ui_poll_at = -10.0
+        self._last_rec_poll_at = -10.0
         self._last_ui_fix_at = -10.0
         self._calibrating = False
         self._lock = threading.RLock()
@@ -590,32 +594,41 @@ class FreecamController:
                     return self._status_dict_locked()
                 self._last_rec_toggle_at = now
                 self._recording_busy = True
-                target_rec = not self._recording
+                prev_rec = self._recording
                 self._driver.send_win_alt_r()
-                self._recording = target_rec
-                if target_rec:
-                    self._rec_started_at = time.time()
-                    self._last_message = "Merekam video"
-                    self._record_event_locked("Mulai rekam video")
+                if self._recording_detector is not None:
+                    self._last_message = "Menunggu status rekam dari layar..."
+                    self._record_event_locked("Toggle rekam (menunggu deteksi layar)")
                 else:
-                    self._last_message = "Video berhenti"
-                    self._record_event_locked("Stop rekam video")
-                    hub = self._media_hub
-                    cb = self._on_media_ready
-                    if hub is not None:
-                        def _on_found(item) -> None:
-                            with self._lock:
-                                self._last_message = f"Video: {item.name}"
-                            if cb is not None:
-                                cb()
+                    target_rec = not prev_rec
+                    self._recording = target_rec
+                    if target_rec:
+                        self._rec_started_at = time.time()
+                        self._last_message = "Merekam video"
+                        self._record_event_locked("Mulai rekam video")
+                    else:
+                        self._last_message = "Video berhenti"
+                        self._record_event_locked("Stop rekam video")
+                        hub = self._media_hub
+                        cb = self._on_media_ready
+                        if hub is not None:
+                            def _on_found(item) -> None:
+                                with self._lock:
+                                    self._last_message = f"Video: {item.name}"
+                                if cb is not None:
+                                    cb()
 
-                        hub.watch_new_video(self._rec_started_at, _on_found)
+                            hub.watch_new_video(self._rec_started_at, _on_found)
 
                 # Clear busy flag after Game Bar settles so rapid spam cannot desync state.
                 def _release_rec_busy() -> None:
                     self._sleep(REC_COOLDOWN_SEC)
                     with self._lock:
                         self._recording_busy = False
+                        if self._recording_detector is not None:
+                            detected = self._recording_detector()
+                            if detected is not None:
+                                self._apply_recording_state_locked(detected)
                         self._cached_snapshot = self._build_snapshot_locked()
                     cb_done = self._on_media_ready
                     if cb_done is not None:
@@ -671,6 +684,16 @@ class FreecamController:
             self._last_ui_poll_at = now_pre
             polled_ui = self._ui_state_detector()
 
+        polled_rec: bool | None = None
+        if (
+            self._recording_detector is not None
+            and info.is_roblox
+            and not self._calibrating
+            and (now_pre - self._last_rec_poll_at) >= REC_POLL_SEC
+        ):
+            self._last_rec_poll_at = now_pre
+            polled_rec = self._recording_detector()
+
         polled_frame: tuple[int, int, bytes] | None = None
         poll_interval = (
             TARGET_POLL_SEC
@@ -695,6 +718,10 @@ class FreecamController:
 
             if polled_ui is not None and polled_ui != self._ui_state:
                 self._ui_state = polled_ui
+                changed = True
+
+            if polled_rec is not None and polled_rec != self._recording:
+                self._apply_recording_state_locked(polled_rec)
                 changed = True
 
             if polled_frame is not None:
@@ -779,6 +806,28 @@ class FreecamController:
 
             self._cached_snapshot = self._build_snapshot_locked()
             return changed
+
+    def _apply_recording_state_locked(self, active: bool) -> None:
+        if active == self._recording:
+            return
+        self._recording = active
+        if active:
+            self._rec_started_at = time.time()
+            self._last_message = "Merekam video"
+            self._record_event_locked("Rekam aktif (terdeteksi layar)")
+        else:
+            self._last_message = "Video berhenti"
+            self._record_event_locked("Rekam berhenti (terdeteksi layar)")
+            hub = self._media_hub
+            cb = self._on_media_ready
+            if hub is not None:
+                def _on_found(item) -> None:
+                    with self._lock:
+                        self._last_message = f"Video: {item.name}"
+                    if cb is not None:
+                        cb()
+
+                hub.watch_new_video(self._rec_started_at, _on_found)
 
     def _status_dict_locked(self) -> dict[str, Any]:
         self._cached_snapshot = self._build_snapshot_locked()

@@ -1982,22 +1982,15 @@
     const effectiveAlt = runAltKeys.size > 0 ? runAltMag * altSpeed : 0;
     const hasJoy = runJoyKeys.size > 0 && runJoyMag > 0;
     const hasAlt = runAltKeys.size > 0 && runAltMag > 0;
-    const useSlow = (hasJoy && effectiveJoy < 0.55) || (hasAlt && effectiveAlt < 0.55);
+    const useSlow = (hasJoy && effectiveJoy < 0.65) || (hasAlt && effectiveAlt < 0.65);
     const useFast = (hasJoy && effectiveJoy >= 1.25) || (hasAlt && effectiveAlt >= 1.25);
     const speedMode = useSlow ? 'slow' : (useFast ? 'fast' : 'normal');
 
-    const allowJoy = !hasJoy
-      ? false
-      : (effectiveJoy >= 0.95 ||
-        ((nowLoop % 90) < Math.max(18, (effectiveJoy < 0.55 ? effectiveJoy / 0.55 : effectiveJoy / 0.95) * 90)));
-    const allowAlt = !hasAlt
-      ? false
-      : (effectiveAlt >= 0.95 ||
-        ((nowLoop % 90) < Math.max(18, (effectiveAlt < 0.55 ? effectiveAlt / 0.55 : effectiveAlt / 0.95) * 90)));
-
+    // Keep movement keys held continuously so Roblox Freecam's built-in damping gives smooth motion
+    // instead of choppy 90ms PWM tap-release pulses.
     const activeMove = [
-      ...(allowJoy ? runJoyKeys : []),
-      ...(allowAlt ? runAltKeys : []),
+      ...(hasJoy ? runJoyKeys : []),
+      ...(hasAlt ? runAltKeys : []),
     ];
     const keys = cineStarted && calStage !== 1 && !document.hidden
       ? Array.from(new Set(activeRollKey ? [...activeMove, activeRollKey] : activeMove))
