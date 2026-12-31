@@ -55,8 +55,13 @@
   const camPipCanvas = document.getElementById('camPipCanvas');
   const camPipCtx = camPipCanvas ? camPipCanvas.getContext('2d') : null;
   const camPipDir = document.getElementById('camPipDir');
+  const camPipPts = document.getElementById('camPipPts');
   const btnCamPipClose = document.getElementById('btnCamPipClose');
   const hudToast = document.getElementById('hudToast');
+  const smartNotif = document.getElementById('smartNotif');
+  const smartNotifText = document.getElementById('smartNotifText');
+  const btnSmartNotifAction = document.getElementById('btnSmartNotifAction');
+  const btnSmartNotifClose = document.getElementById('btnSmartNotifClose');
   const btnGrid = document.getElementById('btnGrid');
   const btnLevel = document.getElementById('btnLevel');
   const btnRollToggle = document.getElementById('btnRollToggle');
@@ -277,9 +282,9 @@
   let inGameRot = { yaw: 0, pitch: 0, roll: 0, conf: 0 };
   let targetState = { locked: false, x: 0.5, y: 0.5, conf: 0, w: 0.14, h: 0.16, vx: 0, vy: 0, state: 'idle' };
 
-  // Phone Camera Visual Odometry ("Kamera Gerak") state
-  const CAM_W = 80;
-  const CAM_H = 60;
+  // Phone Camera Visual Odometry ("Kamera Gerak" v2) state
+  const CAM_W = 120;
+  const CAM_H = 90;
   let camMoveEnabled = false;
   let camStream = null;
   let camTimer = null;
@@ -292,9 +297,17 @@
   let camStrafeSmooth = 0;
   let camGyroYawAcc = 0;
   let camGyroPitchAcc = 0;
+  let camFocalPx = 104;
   let camFwdState = 0; // -1=S, 0=none, 1=W
   let camLatState = 0; // -1=A, 0=none, 1=D
+  let camLowTexSince = 0;
+  let camLowTexWarnAt = 0;
   let hudToastTimer = null;
+  let smartNotifTimer = null;
+  let smartNotifActionFn = null;
+  let cineTipTimer = null;
+  const shownTips = new Set();
+  let prevTargetMode = 'idle';
 
   let clutchHeld = false;
   let clutchLocked = false;
@@ -534,6 +547,68 @@
     btnStartCine.disabled = false;
   }
 
+  function hideSmartNotif() {
+    if (smartNotifTimer) {
+      clearTimeout(smartNotifTimer);
+      smartNotifTimer = null;
+    }
+    smartNotifActionFn = null;
+    if (smartNotif) smartNotif.classList.add('hidden');
+  }
+
+  function showSmartNotif(text, actionLabel, onAction, durationMs = 9000) {
+    if (!smartNotif || !smartNotifText) return;
+    smartNotifText.textContent = text;
+    if (btnSmartNotifAction) {
+      if (actionLabel && typeof onAction === 'function') {
+        smartNotifActionFn = onAction;
+        btnSmartNotifAction.textContent = actionLabel;
+        btnSmartNotifAction.classList.remove('hidden');
+      } else {
+        smartNotifActionFn = null;
+        btnSmartNotifAction.classList.add('hidden');
+      }
+    }
+    smartNotif.classList.remove('hidden');
+    if (smartNotifTimer) clearTimeout(smartNotifTimer);
+    smartNotifTimer = setTimeout(hideSmartNotif, durationMs);
+  }
+
+  if (btnSmartNotifAction) {
+    btnSmartNotifAction.addEventListener('click', () => {
+      const fn = smartNotifActionFn;
+      hideSmartNotif();
+      if (typeof fn === 'function') fn();
+    });
+  }
+  if (btnSmartNotifClose) {
+    btnSmartNotifClose.addEventListener('click', hideSmartNotif);
+  }
+
+  function scheduleCameraTip() {
+    if (cineTipTimer) clearTimeout(cineTipTimer);
+    cineTipTimer = setTimeout(() => {
+      cineTipTimer = null;
+      if (!cineStarted || camMoveEnabled || shownTips.has('cine_cam')) return;
+      shownTips.add('cine_cam');
+      if (window.isSecureContext && navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+        showSmartNotif(
+          'Aktifkan Kamera Gerak untuk menggerakkan kamera Roblox saat HP maju, mundur, ke kiri, atau ke kanan.',
+          'Nyalakan kamera',
+          () => { void startCameraMotion(); },
+          10000
+        );
+      } else if (httpsJump && httpsJump.href && httpsJump.href !== '#') {
+        showSmartNotif(
+          'Gunakan mode HTTPS agar kamera HP dan sensor gyro bisa aktif penuh.',
+          'Buka HTTPS',
+          () => { location.href = httpsJump.href; },
+          10000
+        );
+      }
+    }, 2800);
+  }
+
   function showHudToast(msg, durationMs = 2400) {
     if (!hudToast) return;
     hudToast.textContent = msg;
@@ -584,16 +659,11 @@
     camGyroPitchAcc = 0;
     camFwdState = 0;
     camLatState = 0;
-    if (camPipDir) camPipDir.textContent = 'DIAM';
+    camLowTexSince = 0;
+    if (camPipDir) camPipDir.textContent = 'Diam';
+    if (camPipPts) camPipPts.textContent = '0 titik';
     renderCamMoveUi();
     if (!silent) haptic(8);
-  }
-
-  function medianOf(arr) {
-    if (!arr.length) return 0;
-    const s = arr.slice().sort((a, b) => a - b);
-    const mid = s.length >> 1;
-    return s.length & 1 ? s[mid] : 0.5 * (s[mid - 1] + s[mid]);
   }
 
   function analyzeCameraFrame() {
@@ -624,43 +694,63 @@
     }
 
     const prev = camPrevGray;
-    const cols = [14, 30, 50, 66];
-    const rows = [14, 30, 46];
     const half = 2; // 5x5 patch
-    const samples = [];
-    const us = [];
-    const vs = [];
+    const searchR = 9;
+    const gridCols = 8;
+    const gridRows = 6;
+    const xStart = 12;
+    const xEnd = CAM_W - 12;
+    const yStart = 10;
+    const yEnd = CAM_H - 10;
+    const cellW = (xEnd - xStart) / gridCols;
+    const cellH = (yEnd - yStart) / gridRows;
+    const matches = [];
 
-    for (let ri = 0; ri < rows.length; ri += 1) {
-      const py = rows[ri];
-      for (let ci = 0; ci < cols.length; ci += 1) {
-        const px = cols[ci];
+    // 48-cell 2D corner selection + coarse-to-fine block matching + parabolic sub-pixel refinement.
+    for (let gr = 0; gr < gridRows; gr += 1) {
+      const cy0 = Math.floor(yStart + gr * cellH);
+      const cy1 = Math.floor(yStart + (gr + 1) * cellH);
+      for (let gc = 0; gc < gridCols; gc += 1) {
+        const cx0 = Math.floor(xStart + gc * cellW);
+        const cx1 = Math.floor(xStart + (gc + 1) * cellW);
 
-        // Check texture variance (skip flat/dark walls).
-        let sum = 0;
-        for (let oy = -half; oy <= half; oy += 1) {
-          const rowOff = (py + oy) * CAM_W;
-          for (let ox = -half; ox <= half; ox += 1) {
-            sum += prev[rowOff + px + ox];
+        let bestCornerScore = 0;
+        let px = -1;
+        let py = -1;
+        for (let y = cy0; y < cy1; y += 2) {
+          for (let x = cx0; x < cx1; x += 2) {
+            let gx2 = 0;
+            let gy2 = 0;
+            for (let oy = -1; oy <= 1; oy += 1) {
+              const rOff = (y + oy) * CAM_W;
+              for (let ox = -1; ox <= 1; ox += 1) {
+                const idx = rOff + x + ox;
+                const dx = prev[idx + 1] - prev[idx - 1];
+                const dy = prev[idx + CAM_W] - prev[idx - CAM_W];
+                gx2 += dx * dx;
+                gy2 += dy * dy;
+              }
+            }
+            const score = gx2 < gy2 ? gx2 : gy2;
+            if (score > bestCornerScore) {
+              bestCornerScore = score;
+              px = x;
+              py = y;
+            }
           }
         }
-        const mean = sum / 25;
-        let tex = 0;
-        for (let oy = -half; oy <= half; oy += 1) {
-          const rowOff = (py + oy) * CAM_W;
-          for (let ox = -half; ox <= half; ox += 1) {
-            tex += Math.abs(prev[rowOff + px + ox] - mean);
-          }
-        }
-        if (tex < 120) continue;
+        if (bestCornerScore < 90 || px < 0 || py < 0) continue;
 
         const patchSad = (dx, dy) => {
+          const sx = px + dx;
+          const sy = py + dy;
+          if (sx < half || sx >= CAM_W - half || sy < half || sy >= CAM_H - half) return 999999;
           let s = 0;
           for (let oy = -half; oy <= half; oy += 1) {
             const pRow = (py + oy) * CAM_W;
-            const cRow = (py + dy + oy) * CAM_W;
+            const cRow = (sy + oy) * CAM_W;
             for (let ox = -half; ox <= half; ox += 1) {
-              s += Math.abs(currGray[cRow + px + dx + ox] - prev[pRow + px + ox]);
+              s += Math.abs(currGray[cRow + sx + ox] - prev[pRow + px + ox]);
             }
           }
           return s;
@@ -669,9 +759,9 @@
         let bestDx = 0;
         let bestDy = 0;
         let bestErr = patchSad(0, 0);
-        // Coarse pass: [-6, -3, 0, 3, 6]
-        for (let dy = -6; dy <= 6; dy += 3) {
-          for (let dx = -6; dx <= 6; dx += 3) {
+        // Coarse pass: [-9..9, step 3]
+        for (let dy = -searchR; dy <= searchR; dy += 3) {
+          for (let dx = -searchR; dx <= searchR; dx += 3) {
             if (dx === 0 && dy === 0) continue;
             const err = patchSad(dx, dy);
             if (err < bestErr) {
@@ -684,11 +774,13 @@
         // Fine pass: +-2 around coarse best
         const fCx = bestDx;
         const fCy = bestDy;
+        const fineCache = new Map();
         for (let dy = fCy - 2; dy <= fCy + 2; dy += 1) {
-          if (dy < -8 || dy > 8) continue;
+          if (dy < -11 || dy > 11) continue;
           for (let dx = fCx - 2; dx <= fCx + 2; dx += 1) {
-            if (dx < -8 || dx > 8) continue;
+            if (dx < -11 || dx > 11) continue;
             const err = patchSad(dx, dy);
+            fineCache.set(`${dx},${dy}`, err);
             if (err < bestErr) {
               bestErr = err;
               bestDx = dx;
@@ -697,48 +789,139 @@
           }
         }
 
-        us.push(bestDx);
-        vs.push(bestDy);
-        samples.push({
-          nx: (px - CAM_W / 2) / (CAM_W / 2),
-          ny: (py - CAM_H / 2) / (CAM_H / 2),
-          u: bestDx,
-          v: bestDy,
+        if (bestErr / 25 > 28) continue;
+
+        let subX = bestDx;
+        let subY = bestDy;
+        const el = fineCache.has(`${bestDx - 1},${bestDy}`) ? fineCache.get(`${bestDx - 1},${bestDy}`) : patchSad(bestDx - 1, bestDy);
+        const er = fineCache.has(`${bestDx + 1},${bestDy}`) ? fineCache.get(`${bestDx + 1},${bestDy}`) : patchSad(bestDx + 1, bestDy);
+        const denomX = el - 2 * bestErr + er;
+        if (denomX > 1 && el < 900000 && er < 900000) {
+          subX += Math.max(-0.5, Math.min(0.5, 0.5 * (el - er) / denomX));
+        }
+        const eu = fineCache.has(`${bestDx},${bestDy - 1}`) ? fineCache.get(`${bestDx},${bestDy - 1}`) : patchSad(bestDx, bestDy - 1);
+        const ed = fineCache.has(`${bestDx},${bestDy + 1}`) ? fineCache.get(`${bestDx},${bestDy + 1}`) : patchSad(bestDx, bestDy + 1);
+        const denomY = eu - 2 * bestErr + ed;
+        if (denomY > 1 && eu < 900000 && ed < 900000) {
+          subY += Math.max(-0.5, Math.min(0.5, 0.5 * (eu - ed) / denomY));
+        }
+
+        matches.push({
+          px,
+          py,
+          nx: (px - CAM_W * 0.5) / (CAM_W * 0.5),
+          ny: (py - CAM_H * 0.5) / (CAM_H * 0.5),
+          u: subX,
+          v: subY,
+          inlier: true,
         });
       }
     }
 
     camPrevGray = currGray;
 
-    const rotGate = 1 / (1 + Math.pow(Math.abs(dYaw) / 0.045, 2) + Math.pow(Math.abs(dPitch) / 0.045, 2));
+    // 3-iteration IRLS solver for joint translation (tx, ty) + radial divergence (s).
+    let tx = 0;
+    let ty = 0;
+    let divS = 0;
+    let inliers = 0;
+
+    if (matches.length >= 6) {
+      const weights = new Float32Array(matches.length);
+      weights.fill(1.0);
+      for (let iter = 0; iter < 3; iter += 1) {
+        let sumW = 0;
+        let sumX = 0;
+        let sumY = 0;
+        let sumU = 0;
+        let sumV = 0;
+        let sumXX = 0;
+        let sumYY = 0;
+        let sumXU = 0;
+        let sumYV = 0;
+        for (let i = 0; i < matches.length; i += 1) {
+          const m = matches[i];
+          const w = weights[i];
+          sumW += w;
+          sumX += w * m.nx;
+          sumY += w * m.ny;
+          sumU += w * m.u;
+          sumV += w * m.v;
+          sumXX += w * m.nx * m.nx;
+          sumYY += w * m.ny * m.ny;
+          sumXU += w * m.nx * m.u;
+          sumYV += w * m.ny * m.v;
+        }
+        if (sumW < 1e-4) break;
+        const meanX = sumX / sumW;
+        const meanY = sumY / sumW;
+        const meanU = sumU / sumW;
+        const meanV = sumV / sumW;
+        const sNum = (sumXU - sumW * meanX * meanU) + (sumYV - sumW * meanY * meanV);
+        const sDen = (sumXX - sumW * meanX * meanX) + (sumYY - sumW * meanY * meanY);
+        divS = sDen > 1e-4 ? sNum / sDen : 0;
+        tx = meanU - divS * meanX;
+        ty = meanV - divS * meanY;
+
+        for (let i = 0; i < matches.length; i += 1) {
+          const m = matches[i];
+          const ru = m.u - (tx + divS * m.nx);
+          const rv = m.v - (ty + divS * m.ny);
+          const r2 = ru * ru + rv * rv;
+          weights[i] = 1 / (1 + r2 / 0.64);
+        }
+      }
+
+      for (let i = 0; i < matches.length; i += 1) {
+        const m = matches[i];
+        const ru = m.u - (tx + divS * m.nx);
+        const rv = m.v - (ty + divS * m.ny);
+        const ok = Math.hypot(ru, rv) < 1.35;
+        m.inlier = ok;
+        if (ok) inliers += 1;
+      }
+    }
+
+    const nowMs = performance.now();
+    const lowTexture = inliers < 6;
+    if (lowTexture) {
+      if (!camLowTexSince) camLowTexSince = nowMs;
+      if (nowMs - camLowTexSince > 2000 && nowMs - camLowTexWarnAt > 12000) {
+        camLowTexWarnAt = nowMs;
+        showSmartNotif(
+          'Kamera Gerak butuh area lebih terang atau bertekstur agar gerak HP terbaca akurat.',
+          '',
+          null,
+          4500
+        );
+      }
+    } else {
+      camLowTexSince = 0;
+    }
+
+    const rotGate = 1 / (1 + Math.pow(Math.abs(dYaw) / 0.055, 2) + Math.pow(Math.abs(dPitch) / 0.055, 2));
     let divRaw = 0;
     let strafeRaw = 0;
-    const lowTexture = samples.length < 4;
 
     if (!lowTexture) {
-      const medU = medianOf(us);
-      const medV = medianOf(vs);
-      let num = 0;
-      let den = 0;
-      for (let i = 0; i < samples.length; i += 1) {
-        const pt = samples[i];
-        num += (pt.u - medU) * pt.nx + (pt.v - medV) * pt.ny;
-        den += pt.nx * pt.nx + pt.ny * pt.ny;
+      // Gently adapt focal length estimate during clean horizontal rotations.
+      if (Math.abs(dYaw) > 0.025 && inliers >= 12 && Math.abs(divS) < 0.25) {
+        const estFocal = -tx / dYaw;
+        if (estFocal > 60 && estFocal < 170) {
+          camFocalPx += 0.08 * (estFocal - camFocalPx);
+        }
       }
-      // Positive radial divergence = scene expanding = phone moving forward (W).
-      divRaw = den > 1e-4 ? (num / den) : 0;
-      // Subtract gyro-predicted horizontal flow (~65px/rad at 80px width).
-      const compU = medU + dYaw * 65.0;
-      // Scene sliding left (compU < 0) means camera strafed right (D).
-      strafeRaw = -compU * rotGate;
+      divRaw = divS;
+      const compTx = tx + dYaw * camFocalPx;
+      strafeRaw = -compTx * rotGate;
     }
 
     camDivSmooth += 0.34 * (divRaw * camMoveSens - camDivSmooth);
     camStrafeSmooth += 0.34 * (strafeRaw * camMoveSens - camStrafeSmooth);
 
     // Schmitt-trigger hysteresis so W/S/A/D never chatter.
-    const fwdOn = 0.55;
-    const fwdOff = 0.30;
+    const fwdOn = 0.65;
+    const fwdOff = 0.34;
     if (camFwdState === 0) {
       if (camDivSmooth > fwdOn) camFwdState = 1;
       else if (camDivSmooth < -fwdOn) camFwdState = -1;
@@ -748,8 +931,8 @@
       camFwdState = 0;
     }
 
-    const latOn = 0.95;
-    const latOff = 0.55;
+    const latOn = 1.15;
+    const latOff = 0.65;
     if (camLatState === 0) {
       if (camStrafeSmooth > latOn) camLatState = 1;
       else if (camStrafeSmooth < -latOn) camLatState = -1;
@@ -761,18 +944,21 @@
 
     const nextKeys = new Set();
     const parts = [];
-    if (camFwdState === 1) { nextKeys.add('W'); parts.push('MAJU'); }
-    else if (camFwdState === -1) { nextKeys.add('S'); parts.push('MUNDUR'); }
-    if (camLatState === -1) { nextKeys.add('A'); parts.push('KIRI'); }
-    else if (camLatState === 1) { nextKeys.add('D'); parts.push('KANAN'); }
+    if (camFwdState === 1) { nextKeys.add('W'); parts.push('Maju'); }
+    else if (camFwdState === -1) { nextKeys.add('S'); parts.push('Mundur'); }
+    if (camLatState === -1) { nextKeys.add('A'); parts.push('Kiri'); }
+    else if (camLatState === 1) { nextKeys.add('D'); parts.push('Kanan'); }
 
     camKeys = nextKeys;
-    const fwdNorm = camFwdState !== 0 ? Math.min(1, Math.abs(camDivSmooth) / 2.2) : 0;
-    const latNorm = camLatState !== 0 ? Math.min(1, Math.abs(camStrafeSmooth) / 3.4) : 0;
+    const fwdNorm = camFwdState !== 0 ? Math.min(1, Math.abs(camDivSmooth) / 2.6) : 0;
+    const latNorm = camLatState !== 0 ? Math.min(1, Math.abs(camStrafeSmooth) / 4.2) : 0;
     camMag = Math.max(fwdNorm, latNorm);
 
     if (camPipDir) {
-      camPipDir.textContent = lowTexture ? 'GELAP' : (parts.length ? parts.join(' + ') : 'DIAM');
+      camPipDir.textContent = lowTexture ? 'Gelap' : (parts.length ? parts.join(' + ') : 'Diam');
+    }
+    if (camPipPts) {
+      camPipPts.textContent = `${inliers} titik`;
     }
     if (camPip) {
       camPip.classList.toggle('is-moving', nextKeys.size > 0);
@@ -781,26 +967,49 @@
     if (camPipCtx && camPipCanvas) {
       const pw = camPipCanvas.width;
       const ph = camPipCanvas.height;
+      const sx = pw / CAM_W;
+      const sy = ph / CAM_H;
       camPipCtx.drawImage(camOffCanvas, 0, 0, pw, ph);
-      camPipCtx.fillStyle = 'rgba(13, 14, 16, 0.28)';
+      camPipCtx.fillStyle = 'rgba(13, 14, 16, 0.30)';
       camPipCtx.fillRect(0, 0, pw, ph);
+
+      // Draw live tracked corner points and flow vectors.
+      for (let i = 0; i < matches.length; i += 1) {
+        const m = matches[i];
+        const mx = m.px * sx;
+        const my = m.py * sy;
+        if (m.inlier) {
+          camPipCtx.strokeStyle = 'rgba(16, 185, 129, 0.8)';
+          camPipCtx.lineWidth = 1;
+          camPipCtx.beginPath();
+          camPipCtx.moveTo(mx, my);
+          camPipCtx.lineTo(mx + m.u * sx * 1.4, my + m.v * sy * 1.4);
+          camPipCtx.stroke();
+          camPipCtx.fillStyle = '#10B981';
+          camPipCtx.fillRect(mx - 1, my - 1, 2, 2);
+        } else {
+          camPipCtx.fillStyle = 'rgba(245, 158, 11, 0.55)';
+          camPipCtx.fillRect(mx - 0.5, my - 0.5, 1.5, 1.5);
+        }
+      }
+
       const cx = pw / 2;
       const cy = ph / 2;
       if (nextKeys.size > 0) {
         const vx = Math.max(-28, Math.min(28, camLatState * 18 + camStrafeSmooth * 4));
         const vy = Math.max(-22, Math.min(22, -camFwdState * 16 - camDivSmooth * 4));
-        camPipCtx.strokeStyle = '#10B981';
+        camPipCtx.strokeStyle = '#5C9DFF';
         camPipCtx.lineWidth = 2.2;
         camPipCtx.beginPath();
         camPipCtx.moveTo(cx, cy);
         camPipCtx.lineTo(cx + vx, cy + vy);
         camPipCtx.stroke();
-        camPipCtx.fillStyle = '#10B981';
+        camPipCtx.fillStyle = '#5C9DFF';
         camPipCtx.beginPath();
         camPipCtx.arc(cx + vx, cy + vy, 3, 0, Math.PI * 2);
         camPipCtx.fill();
       } else {
-        camPipCtx.strokeStyle = 'rgba(248, 250, 252, 0.45)';
+        camPipCtx.strokeStyle = 'rgba(248, 250, 252, 0.55)';
         camPipCtx.lineWidth = 1;
         camPipCtx.beginPath();
         camPipCtx.arc(cx, cy, 4, 0, Math.PI * 2);
@@ -882,7 +1091,7 @@
     if (!btnTrackLock) return;
     btnTrackLock.classList.toggle('is-active', targetState.locked);
     btnTrackLock.setAttribute('aria-pressed', targetState.locked ? 'true' : 'false');
-    btnTrackLock.textContent = targetState.locked ? 'Fokus Aktif' : 'Fokus';
+    btnTrackLock.textContent = targetState.locked ? 'Auto Fokus Aktif' : 'Auto Fokus';
   }
 
   function updateStatusUi(st) {
@@ -977,6 +1186,14 @@
         targetState.state = st.target.state;
       } else {
         targetState.state = targetState.locked ? 'locked' : 'idle';
+      }
+      if (targetState.state !== prevTargetMode) {
+        if (targetState.state === 'searching' && prevTargetMode === 'locked') {
+          showHudToast('Auto Fokus mencari ulang target', 1800);
+        } else if (targetState.state === 'locked' && (prevTargetMode === 'searching' || prevTargetMode === 'coasting')) {
+          showHudToast('Auto Fokus kembali mengunci target', 1600);
+        }
+        prevTargetMode = targetState.state;
       }
       renderTrackLockUi();
     }
@@ -1801,6 +2018,15 @@
         targetState.y = 0.5;
         renderTrackLockUi();
         sendAction('lock_target', null, { tx: 0.5, ty: 0.5 });
+        if (!camMoveEnabled && !shownTips.has('af_cam') && window.isSecureContext && navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+          shownTips.add('af_cam');
+          showSmartNotif(
+            'Auto Fokus aktif. Nyalakan Kamera Gerak jika ingin mengitari objek sambil menggerakkan HP.',
+            'Nyalakan kamera',
+            () => { void startCameraMotion(); },
+            9000
+          );
+        }
       }
     });
   }
@@ -1955,6 +2181,7 @@
     acquireWakeLock();
     sendAction('start_cine');
     startCalibration();
+    scheduleCameraTip();
   });
 
   btnFlipY.classList.toggle('is-active', invertY);
@@ -2021,6 +2248,11 @@
     setMenuOpen(false);
     setCleanHud(false);
     stopCameraMotion(true);
+    hideSmartNotif();
+    if (cineTipTimer) {
+      clearTimeout(cineTipTimer);
+      cineTipTimer = null;
+    }
     clearCalTimers();
     resetMotionState();
     resetJoystick();
@@ -2067,7 +2299,9 @@
 
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
-    if (!previewOverlay.classList.contains('hidden')) {
+    if (smartNotif && !smartNotif.classList.contains('hidden')) {
+      hideSmartNotif();
+    } else if (!previewOverlay.classList.contains('hidden')) {
       previewVideo.pause();
       previewOverlay.classList.add('hidden');
       btnGallery.focus();
@@ -2672,8 +2906,8 @@
       if (camMoveEnabled) drawPill('KAMERA GERAK', '#5C9DFF', 'rgba(92, 157, 255, 0.85)');
       if (targetState.locked) {
         const afLabel = targetState.state === 'coasting'
-          ? 'AF PREDIKSI'
-          : (targetState.state === 'searching' ? 'AF MENCARI' : 'FOKUS AKTIF');
+          ? 'Auto Fokus: Prediksi'
+          : (targetState.state === 'searching' ? 'Auto Fokus: Mencari' : 'Auto Fokus');
         const afColor = targetState.state === 'locked' ? '#10B981' : '#F59E0B';
         const afBorder = targetState.state === 'locked' ? 'rgba(16, 185, 129, 0.85)' : 'rgba(245, 158, 11, 0.85)';
         drawPill(afLabel, afColor, afBorder);
@@ -2754,7 +2988,7 @@
         const pct = Math.round(Math.max(0, Math.min(1, targetState.conf)) * 100);
         const tagText = targetState.state === 'coasting'
           ? 'PREDIKSI'
-          : (targetState.state === 'searching' ? 'MENCARI' : `DRONE AF · ${pct}%`);
+          : (targetState.state === 'searching' ? 'MENCARI' : `AUTO FOKUS · ${pct}%`);
         ctx.fillText(tagText, tx, ty - hh - 6);
         ctx.restore();
       }

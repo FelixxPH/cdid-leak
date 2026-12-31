@@ -20,7 +20,7 @@
       <span id="focusText" class="focus-text">-</span>
     </div>
     <div class="hud-right-ctrl">
-      <button id="btnTrackLock" class="chip" type="button" aria-pressed="false" aria-label="Kunci fokus objek">Fokus</button>
+      <button id="btnTrackLock" class="chip" type="button" aria-pressed="false" aria-label="Aktifkan atau matikan Auto Fokus">Auto Fokus</button>
       <button id="btnClutch" class="chip" type="button" aria-pressed="false" aria-label="Tahan atau kunci gerakan gyro">Kunci Gyro</button>
       <button id="btnMenu" class="chip" type="button" aria-expanded="false" aria-controls="menuPanel">Menu</button>
     </div>
@@ -30,11 +30,22 @@
 
   <div id="hudToast" class="hud-toast hidden" role="status" aria-live="polite"></div>
 
+  <div id="smartNotif" class="smart-notif hidden" role="status" aria-live="polite">
+    <span id="smartNotifText" class="smart-notif-text"></span>
+    <div class="smart-notif-actions">
+      <button id="btnSmartNotifAction" class="btn-cta btn-sm hidden" type="button"></button>
+      <button id="btnSmartNotifClose" class="smart-notif-close" type="button" aria-label="Tutup notifikasi">×</button>
+    </div>
+  </div>
+
   <div id="camPip" class="cam-pip hidden" aria-label="Preview kamera gerak">
     <video id="camVideo" playsinline muted autoplay class="hidden"></video>
-    <canvas id="camPipCanvas" width="96" height="72" aria-label="Visualisasi arah gerak kamera HP"></canvas>
+    <canvas id="camPipCanvas" width="112" height="84" aria-label="Visualisasi titik lacak dan arah gerak kamera HP"></canvas>
     <div class="cam-pip-bar">
-      <span id="camPipDir" class="cam-pip-dir">DIAM</span>
+      <div class="cam-pip-meta">
+        <span id="camPipDir" class="cam-pip-dir">Diam</span>
+        <span id="camPipPts" class="cam-pip-pts">0 titik</span>
+      </div>
       <button id="btnCamPipClose" class="cam-pip-close" type="button" aria-label="Matikan kamera gerak">×</button>
     </div>
   </div>
@@ -190,12 +201,12 @@
       <summary class="menu-summary">Panduan HUD</summary>
       <div class="menu-details-body">
         <ul class="menu-guide-list">
-          <li><strong>Kamera Gerak:</strong> Aktifkan kamera belakang HP untuk mendeteksi gerak fisik maju/mundur (W/S) dan geser kiri/kanan (A/D). Butuh koneksi HTTPS. Gabungkan dengan Fokus untuk rasa handheld orbit nyata.</li>
-          <li><strong>Fokus:</strong> Kunci kamera ke objek di tengah layar. Saat aktif, gerakkan joystick kiri dan kanan untuk orbit manual mengelilingi objek.</li>
+          <li><strong>Kamera Gerak:</strong> Aktifkan kamera belakang HP untuk mendeteksi gerak maju, mundur, kiri, dan kanan lewat titik sudut gambar. Memerlukan mode HTTPS.</li>
+          <li><strong>Auto Fokus:</strong> Kunci kamera ke objek di tengah layar. Saat aktif, gerakkan joystick atau Kamera Gerak untuk mengitari objek.</li>
           <li><strong>Kunci Gyro:</strong> Tahan sebentar atau ketuk untuk menjeda putaran gyro.</li>
           <li><strong>Joystick Kiri (MOVE):</strong> Geser maju, mundur, kiri, dan kanan (WASD).</li>
           <li><strong>Joystick Kanan (E/Q):</strong> Naik dan turun dengan kecepatan sesuai tarikan.</li>
-          <li><strong>Ketuk Layar:</strong> Ketuk objek saat Fokus aktif untuk pindah target. Ketuk 2× untuk menyembunyikan HUD.</li>
+          <li><strong>Ketuk Layar:</strong> Ketuk objek saat Auto Fokus aktif untuk pindah target. Ketuk dua kali untuk menyembunyikan HUD.</li>
         </ul>
       </div>
     </details>

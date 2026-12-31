@@ -31,7 +31,7 @@ REC_CHECK_DELAY_SEC = 2.0
 REC_CHORD_GUARD_SEC = 0.35
 ROLL_DOUBLE_TAP_GUARD_SEC = 0.55
 ROTATION_POLL_SEC = 0.12
-TARGET_POLL_SEC = 0.05
+TARGET_POLL_SEC = 0.035
 AUTO_UI_POLL_SEC = 0.85
 AUTO_UI_FIX_COOLDOWN_SEC = 1.6
 REC_POLL_SEC = 0.75
@@ -450,6 +450,13 @@ class FreecamController:
                         self._acc_dy -= iy
                         self._driver.mouse_move_relative(ix, iy)
                         self._rot_tracker.on_mouse_delta(ix, iy)
+                        if self._target_tracker.locked:
+                            self._target_tracker.on_camera_pan(
+                                ix,
+                                iy,
+                                self._rot_tracker.deg_per_px_x,
+                                self._rot_tracker.deg_per_px_y,
+                            )
             elif self._rmb_held:
                 self._driver.mouse_right_up()
                 self._rmb_held = False
@@ -837,8 +844,8 @@ class FreecamController:
                     if active_lock and mode == "locked" and conf >= 0.24:
                         sx = _shape_err(err_x)
                         sy = _shape_err(err_y)
-                        fx = sx * 155.0 + (err_x - self._tgt_prev_ex) * 28.0 + vx * 95.0
-                        fy = sy * 125.0 + (err_y - self._tgt_prev_ey) * 22.0 + vy * 75.0
+                        fx = sx * 145.0 + (err_x - self._tgt_prev_ex) * 32.0 + vx * 105.0
+                        fy = sy * 118.0 + (err_y - self._tgt_prev_ey) * 26.0 + vy * 82.0
                         cmd_x = max(-28.0, min(28.0, fx))
                         cmd_y = max(-22.0, min(22.0, fy))
                         self._tgt_prev_ex = err_x
@@ -864,6 +871,12 @@ class FreecamController:
                                 self._rmb_held = True
                             self._driver.mouse_move_relative(ix, iy)
                             self._rot_tracker.on_mouse_delta(ix, iy)
+                            self._target_tracker.on_camera_pan(
+                                ix,
+                                iy,
+                                self._rot_tracker.deg_per_px_x,
+                                self._rot_tracker.deg_per_px_y,
+                            )
                     if self._target_tracker.snapshot() != prev_tgt:
                         changed = True
 

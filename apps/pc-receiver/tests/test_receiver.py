@@ -1669,18 +1669,56 @@ class V2StudioTests(unittest.TestCase):
         self.assertEqual(len(snap.target_box), 2)
         self.assertEqual(len(snap.target_vel), 2)
 
+    def test_visual_target_tracker_subpixel_and_camera_pan_compensation(self) -> None:
+        from freecam_receiver.target_tracker import VisualTargetTracker
+
+        w, h = 200, 112
+
+        def _make_textured_subject(cx: int, cy: int, contrast: float = 1.0, bias: int = 0) -> bytes:
+            bg = (
+                max(0, min(255, int(48 * contrast) + bias)),
+                max(0, min(255, int(52 * contrast) + bias)),
+                max(0, min(255, int(60 * contrast) + bias)),
+            )
+            buf = bytearray(bg * (w * h))
+            for y in range(max(0, cy - 10), min(h, cy + 11)):
+                for x in range(max(0, cx - 12), min(w, cx + 13)):
+                    stripe = 35 if ((x - cx) // 4 + (y - cy) // 4) % 2 == 0 else -20
+                    i = (y * w + x) * 3
+                    buf[i] = max(0, min(255, int((200 + stripe) * contrast) + bias))
+                    buf[i + 1] = max(0, min(255, int((135 + stripe) * contrast) + bias))
+                    buf[i + 2] = max(0, min(255, int((50 + stripe // 2) * contrast) + bias))
+            return bytes(buf)
+
+        tracker = VisualTargetTracker()
+        f0 = _make_textured_subject(100, 56)
+        self.assertTrue(tracker.lock_on_rgb(w, h, f0, 0.5, 0.5))
+
+        # Camera pans right (+50 px): target shifts left on screen by ~50 * 0.16 / 70 = ~0.114 -> ~22.7 px.
+        pan_dx = 50.0
+        tracker.on_camera_pan(pan_dx, 0.0, 0.16, 0.16)
+        shift_px = int(round((pan_dx * 0.16 / 70.0) * (w - 1)))
+        f_pan = _make_textured_subject(100 - shift_px, 56, contrast=0.75, bias=18)
+        _ex, _ey, conf, active = tracker.update_rgb(w, h, f_pan)
+        self.assertTrue(active)
+        self.assertGreater(conf, 0.55)
+        self.assertLess(abs(tracker.vx), 0.03)
+        self.assertIn("psr", tracker.snapshot())
+
     def test_web_ui_camera_motion_and_drone_af_assets(self) -> None:
         web_dir = ROOT / "web_ui"
         html = (web_dir / "index.html").read_text(encoding="utf-8")
         css = (web_dir / "style.css").read_text(encoding="utf-8")
         js = (web_dir / "app.js").read_text(encoding="utf-8")
 
-        for token in ("btnCamMove", "camPip", "camPipCanvas", "camMoveSensSlider", "hudToast"):
+        for token in ("btnCamMove", "camPip", "camPipCanvas", "camPipPts", "camMoveSensSlider", "hudToast", "smartNotif", "Auto Fokus"):
             self.assertIn(token, html)
-        for token in (".cam-pip", ".hud-toast"):
+        for token in (".cam-pip", ".hud-toast", ".smart-notif"):
             self.assertIn(token, css)
-        for token in ("startCameraMotion", "stopCameraMotion", "analyzeCameraFrame", "DRONE AF", "PREDIKSI", "MENCARI"):
+        for token in ("startCameraMotion", "stopCameraMotion", "analyzeCameraFrame", "showSmartNotif", "CAM_W = 120", "IRLS", "AUTO FOKUS", "PREDIKSI", "MENCARI"):
             self.assertIn(token, js)
+        self.assertNotIn("DRONE AF", js)
+        self.assertNotIn("Drone Auto Focus", html)
 
 
 if __name__ == "__main__":
