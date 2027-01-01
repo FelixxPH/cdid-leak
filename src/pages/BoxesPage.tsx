@@ -17,6 +17,8 @@ const BOX_LABELS: Record<string, string> = {
   CommonBox: 'Common',
 };
 
+type AllTypeFilter = 'all' | 'car' | 'other';
+
 function formatPct(fraction: number): string {
   const pct = fraction * 100;
   if (pct <= 0) return '0%';
@@ -49,8 +51,16 @@ export function BoxesPage() {
   const [loading, setLoading] = useState(() => !getCachedGameData());
   const [itemQuery, setItemQuery] = useState(() => searchParams.get('q') ?? '');
   const [selectedTierIdx, setSelectedTierIdx] = useState<number>(() => {
-    const raw = Number.parseInt(searchParams.get('tier') ?? '0', 10);
-    return Number.isFinite(raw) && raw >= 0 ? raw : 0;
+    const raw = searchParams.get('tier');
+    if (raw === null || raw === '') return -1;
+    const n = Number.parseInt(raw, 10);
+    return Number.isFinite(n) && n >= 0 ? n : -1;
+  });
+  const [carsOnly, setCarsOnly] = useState(() => searchParams.get('cars') === '1');
+  const [allTypeFilter, setAllTypeFilter] = useState<AllTypeFilter>(() => {
+    const t = searchParams.get('type');
+    if (t === 'car' || t === 'other') return t;
+    return 'all';
   });
 
   useEffect(() => {
@@ -71,31 +81,47 @@ export function BoxesPage() {
   }, []);
 
   const boxes = gameData?.gacha.boxes ?? [];
-  const requestedBox = searchParams.get('box') ?? '';
+  const requestedBox = (searchParams.get('box') ?? 'all').toLowerCase();
+  const isAllMode = requestedBox === 'all' || requestedBox === '';
   const activeBox = useMemo(() => {
-    if (boxes.length === 0) return null;
-    return boxes.find((b) => b.id.toLowerCase() === requestedBox.toLowerCase()) ?? boxes[0];
-  }, [boxes, requestedBox]);
+    if (isAllMode || boxes.length === 0) return null;
+    return boxes.find((b) => b.id.toLowerCase() === requestedBox) ?? null;
+  }, [boxes, requestedBox, isAllMode]);
+
+  const effectiveAllMode = isAllMode || !activeBox;
+
+  const allItemsCount = useMemo(
+    () => boxes.reduce((acc, b) => acc + b.totalItems, 0),
+    [boxes],
+  );
 
   useEffect(() => {
     const next = new URLSearchParams(searchParams);
-    if (selectedTierIdx > 0) next.set('tier', String(selectedTierIdx));
+    if (!effectiveAllMode && selectedTierIdx >= 0) next.set('tier', String(selectedTierIdx));
     else next.delete('tier');
+    if (!effectiveAllMode && carsOnly) next.set('cars', '1');
+    else next.delete('cars');
+    if (effectiveAllMode && allTypeFilter !== 'all') next.set('type', allTypeFilter);
+    else next.delete('type');
     const q = itemQuery.trim();
     if (q) next.set('q', q);
     else next.delete('q');
     if (next.toString() !== searchParams.toString()) {
       setSearchParams(next, { replace: true });
     }
-  }, [selectedTierIdx, itemQuery, searchParams, setSearchParams]);
+  }, [effectiveAllMode, selectedTierIdx, carsOnly, allTypeFilter, itemQuery, searchParams, setSearchParams]);
 
   const selectBox = (boxId: string) => {
-    if (boxId === activeBox?.id) return;
     setItemQuery('');
-    setSelectedTierIdx(0);
+    setSelectedTierIdx(-1);
+    setCarsOnly(false);
+    setAllTypeFilter('all');
     const next = new URLSearchParams(searchParams);
-    next.set('box', boxId);
+    if (boxId === 'all') next.set('box', 'all');
+    else next.set('box', boxId);
     next.delete('tier');
+    next.delete('cars');
+    next.delete('type');
     next.delete('q');
     setSearchParams(next, { replace: true });
   };
@@ -111,7 +137,7 @@ export function BoxesPage() {
     );
   }
 
-  if (!gameData || boxes.length === 0 || !activeBox) {
+  if (!gameData || boxes.length === 0) {
     return (
       <main id="main" className="wrap nf-main page-enter">
         <h1 className="nf-title">Data box belum tersedia</h1>
@@ -123,37 +149,69 @@ export function BoxesPage() {
     );
   }
 
-  const priceLabel = getBoxPriceInfo(activeBox.id, gameData);
-  const safeTierIdx = Math.min(selectedTierIdx, Math.max(0, activeBox.tiers.length - 1));
-  const activeTier = activeBox.tiers[safeTierIdx] ?? activeBox.tiers[0];
   const qNorm = itemQuery.trim().toLowerCase();
 
-  const displayedItems = (() => {
-    const pool: { item: GachaItem; tierName: string; tierColor: string }[] = [];
-    if (qNorm) {
-      for (const t of activeBox.tiers) {
-        for (const it of t.items) {
-          if (
-            it.displayName.toLowerCase().includes(qNorm) ||
-            it.name.toLowerCase().includes(qNorm) ||
-            it.type.toLowerCase().includes(qNorm)
-          ) {
-            pool.push({ item: it, tierName: t.name, tierColor: t.color });
+  const displayedItems: {
+    boxLabel?: string;
+    item: GachaItem;
+    tierName: string;
+    tierColor: string;
+  }[] = (() => {
+    const pool: {
+      boxLabel?: string;
+      item: GachaItem;
+      tierName: string;
+      tierColor: string;
+    }[] = [];
+
+    if (effectiveAllMode) {
+      for (const b of boxes) {
+        const bLbl = BOX_LABELS[b.id] ?? b.id;
+        for (const t of b.tiers) {
+          for (const it of t.items) {
+            if (allTypeFilter === 'car' && it.type !== 'Car') continue;
+            if (allTypeFilter === 'other' && it.type === 'Car') continue;
+            if (
+              qNorm &&
+              !it.displayName.toLowerCase().includes(qNorm) &&
+              !it.name.toLowerCase().includes(qNorm) &&
+              !it.type.toLowerCase().includes(qNorm) &&
+              !bLbl.toLowerCase().includes(qNorm)
+            ) {
+              continue;
+            }
+            pool.push({ boxLabel: bLbl, item: it, tierName: t.name, tierColor: t.color });
           }
         }
       }
       return pool;
     }
-    if (!activeTier) return [];
-    return activeTier.items.map((it) => ({
-      item: it,
-      tierName: activeTier.name,
-      tierColor: activeTier.color,
-    }));
+
+    const tiersToScan =
+      selectedTierIdx >= 0 && activeBox.tiers[selectedTierIdx]
+        ? [activeBox.tiers[selectedTierIdx]]
+        : activeBox.tiers;
+
+    for (const t of tiersToScan) {
+      for (const it of t.items) {
+        if (carsOnly && it.type !== 'Car') continue;
+        if (
+          qNorm &&
+          !it.displayName.toLowerCase().includes(qNorm) &&
+          !it.name.toLowerCase().includes(qNorm) &&
+          !it.type.toLowerCase().includes(qNorm)
+        ) {
+          continue;
+        }
+        pool.push({ item: it, tierName: t.name, tierColor: t.color });
+      }
+    }
+    return pool;
   })();
 
-  const activeBoxIsNew = isNewBox(activeBox.added);
-  const activeBoxIsUpdated = isUpdatedBox(activeBox.updated);
+  const activeBoxIsNew = activeBox ? isNewBox(activeBox.added) : false;
+  const activeBoxIsUpdated = activeBox ? isUpdatedBox(activeBox.updated) : false;
+  const priceLabel = activeBox ? getBoxPriceInfo(activeBox.id, gameData) : `${boxes.length} box`;
 
   return (
     <main id="main" className="wrap compact-main page-enter">
@@ -173,8 +231,18 @@ export function BoxesPage() {
           <span className="muted-sm">{priceLabel}</span>
         </div>
         <div className="pill-tabs" role="tablist" aria-label="Pilih Box">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={effectiveAllMode}
+            className={effectiveAllMode ? 'pill-tab is-active' : 'pill-tab'}
+            onClick={() => selectBox('all')}
+          >
+            <span>Semua</span>
+            <span className="pill-count">{formatNumber(allItemsCount)}</span>
+          </button>
           {boxes.map((box) => {
-            const isActive = box.id === activeBox.id;
+            const isActive = !effectiveAllMode && box.id === activeBox?.id;
             const boxNew = isNewBox(box.added);
             const boxUpdated = isUpdatedBox(box.updated);
             return (
@@ -206,46 +274,93 @@ export function BoxesPage() {
 
       <section className="tier-card compact-panel">
         <div className="box-right-head">
-          <div className="tier-pill-row" role="tablist" aria-label="Pilih Tier">
-            {activeBox.tiers.map((tier, idx) => {
-              const isSel = !qNorm && idx === safeTierIdx;
-              return (
+          <div className="tier-pill-row" role="tablist" aria-label="Filter isi box">
+            {effectiveAllMode ? (
+              <>
+                {(
+                  [
+                    ['all', 'Semua'],
+                    ['car', 'Mobil saja'],
+                    ['other', 'Item lain'],
+                  ] as const
+                ).map(([val, lbl]) => (
+                  <button
+                    key={val}
+                    type="button"
+                    role="tab"
+                    aria-selected={allTypeFilter === val}
+                    className={allTypeFilter === val ? 'tier-chip is-active' : 'tier-chip'}
+                    onClick={() => setAllTypeFilter(val)}
+                  >
+                    <span>{lbl}</span>
+                  </button>
+                ))}
+              </>
+            ) : (
+              <>
                 <button
-                  key={`${tier.name}-${idx}`}
                   type="button"
                   role="tab"
-                  aria-selected={isSel}
-                  className={isSel ? 'tier-chip is-active' : 'tier-chip'}
-                  style={{ '--tier-color': tier.color } as CSSProperties}
-                  onClick={() => {
-                    setItemQuery('');
-                    setSelectedTierIdx(idx);
-                  }}
+                  aria-selected={selectedTierIdx === -1}
+                  className={selectedTierIdx === -1 ? 'tier-chip is-active' : 'tier-chip'}
+                  onClick={() => setSelectedTierIdx(-1)}
                 >
-                  <span className="chip-dot" aria-hidden="true" />
-                  <span>{tier.name}</span>
-                  <span className="chip-pct">{formatPct(tier.effChance)}</span>
+                  <span>Semua</span>
+                  <span className="chip-pct">{activeBox.totalItems}</span>
                 </button>
-              );
-            })}
+                {activeBox.tiers.map((tier, idx) => {
+                  const isSel = selectedTierIdx === idx;
+                  return (
+                    <button
+                      key={`${tier.name}-${idx}`}
+                      type="button"
+                      role="tab"
+                      aria-selected={isSel}
+                      className={isSel ? 'tier-chip is-active' : 'tier-chip'}
+                      style={{ '--tier-color': tier.color } as CSSProperties}
+                      onClick={() => setSelectedTierIdx(idx)}
+                    >
+                      <span className="chip-dot" aria-hidden="true" />
+                      <span>{tier.name}</span>
+                      <span className="chip-pct">{formatPct(tier.effChance)}</span>
+                    </button>
+                  );
+                })}
+              </>
+            )}
           </div>
 
-          <div className="search-wrap search-compact">
-            <Search className="search-ico" strokeWidth={1.75} aria-hidden="true" />
-            <input
-              type="search"
-              className="search-input search-input-plain"
-              placeholder="Cari item..."
-              value={itemQuery}
-              onChange={(e) => setItemQuery(e.target.value)}
-              aria-label="Cari item di dalam box"
-            />
+          <div className="box-head-right-ctrl">
+            {!effectiveAllMode && (
+              <label className="toggle-chip">
+                <input
+                  type="checkbox"
+                  checked={carsOnly}
+                  onChange={(e) => setCarsOnly(e.target.checked)}
+                />
+                <span>Mobil saja</span>
+              </label>
+            )}
+            <div className="search-wrap search-compact">
+              <Search className="search-ico" strokeWidth={1.75} aria-hidden="true" />
+              <input
+                type="search"
+                className="search-input search-input-plain"
+                placeholder="Cari item atau mobil..."
+                value={itemQuery}
+                onChange={(e) => setItemQuery(e.target.value)}
+                aria-label="Cari item di dalam box"
+              />
+            </div>
           </div>
         </div>
 
         <div className="panel-scroll box-items-scroll">
-          <div className="tier-grid panel-enter" key={`${activeBox.id}-${qNorm ? 'q' : safeTierIdx}`}>
-            {displayedItems.map(({ item, tierName, tierColor }, idx) => {
+          <div
+            className="tier-grid panel-enter"
+            key={`${effectiveAllMode ? 'all' : activeBox.id}-${effectiveAllMode ? allTypeFilter : selectedTierIdx}-${carsOnly ? 'c' : 'a'}`}
+          >
+            {displayedItems.map(({ boxLabel, item, tierName, tierColor }, idx) => {
               const tierStyle = { '--tier-color': tierColor } as CSSProperties;
               const itemNew = isNewBox(item.added);
               const itemUpdated = isUpdatedBox(item.updated);
@@ -278,6 +393,7 @@ export function BoxesPage() {
                       )}
                     </div>
                     <span className="box-item-sub">
+                      {boxLabel ? `${boxLabel} · ` : ''}
                       <span className="tier-label-accent" style={tierStyle}>{tierName}</span> · {formatPct(item.chance)}
                     </span>
                   </div>
@@ -285,14 +401,14 @@ export function BoxesPage() {
               );
               return item.slug ? (
                 <Link
-                  key={`${item.name}-${idx}`}
+                  key={`${boxLabel ?? ''}-${item.name}-${idx}`}
                   to={`/car/${item.slug}`}
                   className="box-item is-link"
                 >
                   {content}
                 </Link>
               ) : (
-                <div key={`${item.name}-${idx}`} className="box-item">
+                <div key={`${boxLabel ?? ''}-${item.name}-${idx}`} className="box-item">
                   {content}
                 </div>
               );

@@ -16,6 +16,7 @@ const NAV_ITEMS = [
   { to: '/boxes', label: 'Box', end: false },
   { to: '/rims', label: 'Velg', end: false },
   { to: '/compare', label: 'Bandingkan', end: false },
+  { to: '/info', label: 'Info', end: false },
   { to: '/freecam', label: 'Freecam', end: false },
 ] as const;
 

@@ -283,11 +283,23 @@ export interface LeakSummary {
   hiddenCars: string[];
 }
 
+export interface OdometerEntry {
+  dealer: string;
+  min: number;
+  max: number;
+}
+
+export interface HornsData {
+  hornPack?: number[];
+  busHorn?: number[];
+}
+
 export interface GameData {
   meta: {
     updatedMs: number;
     dumpedAt: number;
     placeId?: number;
+    gameId?: number;
     placeVersion?: number;
     newBoxCount?: number;
     updatedBoxCount?: number;
@@ -307,6 +319,8 @@ export interface GameData {
   };
   vehiclePrices: Record<string, number>;
   fuelPrices: Record<string, number>;
+  odometer?: OdometerEntry[];
+  horns?: HornsData;
   jobs: {
     multiplier: number;
     gamepassBonus: number;

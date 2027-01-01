@@ -3951,3 +3951,45 @@ time,
   font-size: 9.5px;
   padding: 1px 5px;
 }
+
+/* Info page & Box controls */
+.box-head-right-ctrl {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.info-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr);
+  gap: 12px;
+  align-items: start;
+}
+
+.info-col {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.info-scroll {
+  max-height: calc(100dvh - 190px);
+  padding-right: 4px;
+}
+
+.info-kv-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+  gap: 8px;
+}
+
+@media (max-width: 959px) {
+  .info-split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .info-scroll {
+    max-height: none;
+  }
+}

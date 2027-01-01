@@ -1,41 +1,41 @@
 {
   "version": "3.3.1",
-  "updatedAt": "2027-01-01T10:22:16.931Z",
+  "updatedAt": "2027-01-01T10:31:15.812Z",
   "webController": true,
   "pc": {
     "filename": "cdid-freecam-setup.exe",
-    "url": "/downloads/cdid-freecam-setup.exe?v=3.3.1&h=7e7e228a",
+    "url": "/downloads/cdid-freecam-setup.exe?v=3.3.1&h=69f8f41e",
     "available": true,
-    "sizeBytes": 12773320,
-    "sha256": "7e7e228a778f76730e6af09a8a9b78c9b860141b3a6c52b3162572a40f1519c6"
+    "sizeBytes": 12772352,
+    "sha256": "69f8f41eca5ec0a46791c91d4f2397c594a9d29f4894509bf54ffcba5bb28930"
   },
   "platforms": {
     "windows": {
       "filename": "cdid-freecam-setup.exe",
-      "url": "/downloads/cdid-freecam-setup.exe?v=3.3.1&h=7e7e228a",
+      "url": "/downloads/cdid-freecam-setup.exe?v=3.3.1&h=69f8f41e",
       "format": "exe",
       "arch": "x64",
       "available": true,
-      "sizeBytes": 12773320,
-      "sha256": "7e7e228a778f76730e6af09a8a9b78c9b860141b3a6c52b3162572a40f1519c6"
+      "sizeBytes": 12772352,
+      "sha256": "69f8f41eca5ec0a46791c91d4f2397c594a9d29f4894509bf54ffcba5bb28930"
     },
     "macos": {
       "filename": "cdid-freecam-macos.zip",
-      "url": "/downloads/cdid-freecam-macos.zip?v=3.3.1&h=3ea359bb",
+      "url": "/downloads/cdid-freecam-macos.zip?v=3.3.1&h=9163fe26",
       "format": "zip",
       "arch": "Apple Silicon & Intel",
       "available": true,
       "sizeBytes": 95443,
-      "sha256": "3ea359bb2db9b061f6864a34ce730226f0b4f0a87446667662e3452eec339bce"
+      "sha256": "9163fe2622f8f8bec518e7719a4fe484b8fcadc1600388112af589408ec5586a"
     },
     "linux": {
       "filename": "cdid-freecam-linux.tar.gz",
-      "url": "/downloads/cdid-freecam-linux.tar.gz?v=3.3.1&h=e8741460",
+      "url": "/downloads/cdid-freecam-linux.tar.gz?v=3.3.1&h=6ab4d115",
       "format": "tar.gz",
       "arch": "x86_64 & ARM64",
       "available": true,
-      "sizeBytes": 94397,
-      "sha256": "e87414603d1461e0c367dcd223b073f7865af8ca398bdae885e9b793fa689c9d"
+      "sizeBytes": 94402,
+      "sha256": "6ab4d115488c7a87db29ae339891ef5d34c4755b2b6cbb6e4ae6d13f7b8720c1"
     }
   }
 }

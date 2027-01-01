@@ -86,6 +86,12 @@ CF_HEADERS = """/*
 /compare/*
   Cache-Control: public, max-age=0, must-revalidate
 
+/info
+  Cache-Control: public, max-age=0, must-revalidate
+
+/info/*
+  Cache-Control: public, max-age=0, must-revalidate
+
 /rims
   Cache-Control: public, max-age=0, must-revalidate
 
@@ -1497,6 +1503,29 @@ def tulis_game_data(
             "detail": it["detail"],
         }, ea_state.get(f"{it['category']}:{it['key']}")))
 
+    # Odometer per dealership
+    odo_out: list[dict] = []
+    odo_raw = game_data.get("odometer") or {}
+    if isinstance(odo_raw, dict):
+        for dealer_name in sorted(odo_raw.keys(), key=lambda s: str(s).lower()):
+            val = odo_raw.get(dealer_name)
+            if isinstance(val, dict):
+                mn = ke_angka(val.get("Min"))
+                mx = ke_angka(val.get("Max"))
+                if mn is not None and mx is not None:
+                    odo_out.append({
+                        "dealer": str(dealer_name),
+                        "min": int(mn),
+                        "max": int(mx),
+                    })
+
+    # Horns
+    horns_raw = (game_data.get("refactoredVehicle") or {}).get("horns") or {}
+    horns_out = {
+        "hornPack": horns_raw.get("hornPack") if isinstance(horns_raw.get("hornPack"), list) else [],
+        "busHorn": horns_raw.get("busHorn") if isinstance(horns_raw.get("busHorn"), list) else [],
+    }
+
     # Leaks summary
     new_cars = [m["slug"] for m in cars_list if m["added"] > 0]
     updated_cars = [
@@ -1550,6 +1579,8 @@ def tulis_game_data(
         },
         "vehiclePrices": game_data.get("vehiclePrices") or {},
         "fuelPrices": (game_data.get("fuel") or {}).get("prices") or {},
+        "odometer": odo_out,
+        "horns": horns_out,
         "jobs": {
             "multiplier": ke_angka(jobs_raw.get("multiplier")) or 1,
             "gamepassBonus": ke_angka(jobs_raw.get("gamepassBonus")) or 0.5,
@@ -1598,6 +1629,7 @@ def tulis_sitemap(daftar_mobil: list[dict], mtime: float) -> None:
         f"<url><loc>{CANONICAL_BASE}/boxes</loc><lastmod>{day}</lastmod></url>",
         f"<url><loc>{CANONICAL_BASE}/rims</loc><lastmod>{day}</lastmod></url>",
         f"<url><loc>{CANONICAL_BASE}/compare</loc><lastmod>{day}</lastmod></url>",
+        f"<url><loc>{CANONICAL_BASE}/info</loc><lastmod>{day}</lastmod></url>",
         f"<url><loc>{CANONICAL_BASE}/freecam</loc><lastmod>{day}</lastmod></url>",
     ]
     entri.extend(
