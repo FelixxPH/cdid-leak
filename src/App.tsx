@@ -8,14 +8,12 @@ import {
   loadCarDetailPage,
   loadComparePage,
   loadFreecamPage,
-  loadLeaksPage,
   loadRimsPage,
 } from './lib/prefetch';
 import { HomePage } from './pages/HomePage';
 import { NotFoundPage } from './pages/NotFoundPage';
 
 const CarDetailPage = lazy(() => loadCarDetailPage().then((m) => ({ default: m.CarDetailPage })));
-const LeaksPage = lazy(() => loadLeaksPage().then((m) => ({ default: m.LeaksPage })));
 const BoxesPage = lazy(() => loadBoxesPage().then((m) => ({ default: m.BoxesPage })));
 const RimsPage = lazy(() => loadRimsPage().then((m) => ({ default: m.RimsPage })));
 const ComparePage = lazy(() => loadComparePage().then((m) => ({ default: m.ComparePage })));
@@ -56,8 +54,6 @@ function AppShell() {
           <Route path="/" element={<HomePage />} />
           <Route path="/car/:slug" element={<CarDetailPage />} />
           <Route path="/car/:slug/" element={<CarDetailPage />} />
-          <Route path="/leaks" element={<LeaksPage />} />
-          <Route path="/leaks/" element={<LeaksPage />} />
           <Route path="/boxes" element={<BoxesPage />} />
           <Route path="/boxes/" element={<BoxesPage />} />
           <Route path="/rims" element={<RimsPage />} />

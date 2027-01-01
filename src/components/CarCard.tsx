@@ -3,8 +3,8 @@ import { type CSSProperties, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { prefetchCarDetail } from '../lib/catalog';
 import {
+  formatCost,
   formatNumber,
-  formatRupiah,
   formatTopSpeed,
   getPassBadgeClass,
   getPassLabel,
@@ -35,7 +35,7 @@ export function CarCard({ car, index = 0 }: CarCardProps) {
   ]
     .filter(Boolean)
     .join(' ');
-  const price = formatRupiah(car.cost);
+  const price = formatCost(car.cost);
   const handlePrefetch = () => {
     void loadCarDetailPage();
     prefetchCarDetail(car.slug);

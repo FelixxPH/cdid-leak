@@ -182,8 +182,19 @@ export function formatRupiah(value: number | null | undefined): string {
   return formatNumber(value, 'Rp ');
 }
 
+export const MAX_VALID_COST = 300_000_000_000;
+
+export function isValidCost(cost: number | null | undefined): cost is number {
+  return cost !== null && cost !== undefined && Number.isFinite(cost) && cost < MAX_VALID_COST;
+}
+
+export function formatCost(cost: number | null | undefined): string {
+  return isValidCost(cost) ? formatRupiah(cost) : 'N/A';
+}
+
 export function isValidTopSpeed(speed: number | null | undefined, hp?: number | null): speed is number {
   if (speed === null || speed === undefined || !Number.isFinite(speed) || speed <= 0) return false;
+  if (speed >= 1000) return false;
   if (speed > 500 && (hp === null || (hp !== undefined && hp < 300))) return false;
   return true;
 }
@@ -294,11 +305,11 @@ export function formatSpecValue(key: string, value: unknown): string {
       .join(', ');
   }
 
-  if (key === 'Cost') return formatRupiah(toNumeric(value));
+  if (key === 'Cost') return formatCost(toNumeric(value));
   if (key === 'Horsepower') return formatNumber(toNumeric(value), '', ' HP');
   if (key === 'TopSpeed') {
     const n = toNumeric(value);
-    return n !== null && n > 0 ? formatNumber(n, '', ' km/h') : 'N/A';
+    return n !== null && n > 0 && n < 1000 ? formatNumber(n, '', ' km/h') : 'N/A';
   }
 
   if (key === 'TurboCharger') {

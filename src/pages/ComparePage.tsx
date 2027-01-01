@@ -9,7 +9,7 @@ import {
   loadCatalog,
   loadGameData,
 } from '../lib/catalog';
-import { PASS_LABELS, formatNumber, formatRupiah, formatTopSpeed, getVisiblePasses } from '../lib/format';
+import { PASS_LABELS, formatCost, formatNumber, formatRupiah, formatTopSpeed, getVisiblePasses } from '../lib/format';
 import type { CarDetail, CarSummary, CatalogData, GameData } from '../types';
 
 const TUNING_LABELS: Record<string, string> = {
@@ -187,7 +187,7 @@ export function ComparePage() {
         label: 'Harga Beli',
         values: selectedCars.map((c) => c.cost),
         mode: 'min',
-        format: (v) => (typeof v === 'number' ? formatRupiah(v) : '-'),
+        format: (v) => formatCost(typeof v === 'number' ? v : null),
       },
       {
         label: `Harga Jual (${Math.round(sellRate * 100)}%)`,
@@ -328,7 +328,7 @@ export function ComparePage() {
                     <Link className="compare-car-title" to={`/car/${car.slug}`} title={car.name}>
                       {car.name}
                     </Link>
-                    <span className="compare-car-price tabular">{formatRupiah(car.cost)}</span>
+                    <span className="compare-car-price tabular">{formatCost(car.cost)}</span>
                     <span className="compare-car-meta" title={summary}>
                       {summary}
                     </span>

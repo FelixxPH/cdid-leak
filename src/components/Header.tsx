@@ -13,7 +13,6 @@ interface HeaderProps {
 
 const NAV_ITEMS = [
   { to: '/', label: 'Mobil', end: true },
-  { to: '/leaks', label: 'Leaks', end: false },
   { to: '/boxes', label: 'Box', end: false },
   { to: '/rims', label: 'Velg', end: false },
   { to: '/compare', label: 'Bandingkan', end: false },

@@ -29,6 +29,7 @@ import {
   RESERVED_PROPS,
   TECH_KEYS,
   copyText,
+  formatCost,
   formatNumber,
   formatRupiah,
   formatSpecValue,
@@ -365,7 +366,7 @@ export function CarDetailPage() {
         </div>
 
         <div className="car-top-right">
-          <span className="car-price">{formatRupiah(car.cost)}</span>
+          <span className="car-price">{formatCost(car.cost)}</span>
           <div className="car-actions">
             <Link className="btn btn-quiet btn-sm" to={`/compare?cars=${car.slug}`}>
               <GitCompare className="ico-sm" strokeWidth={1.75} aria-hidden="true" />
@@ -712,7 +713,7 @@ export function CarDetailPage() {
                     <span className="rel-name" title={item.name}>
                       {item.name}
                     </span>
-                    <span className="rel-cost">{formatRupiah(item.cost)}</span>
+                    <span className="rel-cost">{formatCost(item.cost)}</span>
                   </div>
                 </Link>
               </li>

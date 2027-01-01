@@ -86,12 +86,6 @@ CF_HEADERS = """/*
 /compare/*
   Cache-Control: public, max-age=0, must-revalidate
 
-/leaks
-  Cache-Control: public, max-age=0, must-revalidate
-
-/leaks/*
-  Cache-Control: public, max-age=0, must-revalidate
-
 /rims
   Cache-Control: public, max-age=0, must-revalidate
 
@@ -973,9 +967,11 @@ def normalisasi_daftar_mobil(
         tahun = int(cocok_tahun.group(1)) if cocok_tahun else None
 
         cost = ke_angka(props.get("Cost"))
+        if cost is not None and cost >= 300_000_000_000:
+            cost = None
         hp = ke_angka(props.get("Horsepower"))
         speed = ke_angka(props.get("TopSpeed"))
-        if speed is not None and (speed <= 0 or (speed > 500 and (hp is None or hp < 300))):
+        if speed is not None and (speed <= 0 or speed >= 1000 or (speed > 500 and (hp is None or hp < 300))):
             speed = None
         brake = ke_angka(props.get("BrakeForce"))
         seat_raw = ke_angka(props.get("Seater"))
@@ -1599,7 +1595,6 @@ def tulis_sitemap(daftar_mobil: list[dict], mtime: float) -> None:
     day = datetime.fromtimestamp(mtime, tz=WIB).date()
     entri = [
         f"<url><loc>{CANONICAL_BASE}/</loc><lastmod>{day}</lastmod></url>",
-        f"<url><loc>{CANONICAL_BASE}/leaks</loc><lastmod>{day}</lastmod></url>",
         f"<url><loc>{CANONICAL_BASE}/boxes</loc><lastmod>{day}</lastmod></url>",
         f"<url><loc>{CANONICAL_BASE}/rims</loc><lastmod>{day}</lastmod></url>",
         f"<url><loc>{CANONICAL_BASE}/compare</loc><lastmod>{day}</lastmod></url>",
