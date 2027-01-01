@@ -63,6 +63,45 @@ export function isUpdatedBox(updatedUnixSec?: number): boolean {
   return typeof updatedUnixSec === 'number' && updatedUnixSec > 0 && Date.now() - updatedUnixSec * 1000 < UPDATED_TTL_MS;
 }
 
+export const BODYKIT_LABELS: Record<string, string> = {
+  frontBumper: 'Front Bumper',
+  rearBumper: 'Rear Bumper',
+  sideSkirt: 'Side Skirt',
+  roof: 'Roof',
+  additional: 'Additional',
+};
+
+export const PLATE_LABELS: Record<string, string> = {
+  red: 'Plat Merah',
+  dinas: 'Plat Dinas',
+  yellow: 'Plat Kuning',
+};
+
+export const CLASS_LABELS: Record<string, string> = {
+  bus: 'Bus',
+  bigVehicle: 'Big Vehicle',
+};
+
+export function isNewItem(addedUnixSec?: number): boolean {
+  return typeof addedUnixSec === 'number' && addedUnixSec > 0 && Date.now() - addedUnixSec * 1000 < NEW_TTL_MS;
+}
+
+export function isUpdatedItem(updatedUnixSec?: number): boolean {
+  return typeof updatedUnixSec === 'number' && updatedUnixSec > 0 && Date.now() - updatedUnixSec * 1000 < UPDATED_TTL_MS;
+}
+
+export function formatCountdown(endUnixSec: number): string {
+  if (!Number.isFinite(endUnixSec) || endUnixSec <= 0) return '-';
+  const diffSec = Math.floor(endUnixSec - Date.now() / 1000);
+  if (diffSec <= 0) return 'Berakhir';
+  const days = Math.floor(diffSec / 86400);
+  const hours = Math.floor((diffSec % 86400) / 3600);
+  const mins = Math.floor((diffSec % 3600) / 60);
+  if (days > 0) return `${days}h ${hours}j ${mins}m`;
+  if (hours > 0) return `${hours}j ${mins}m`;
+  return `${mins}m`;
+}
+
 export const LABELS: Record<string, string> = {
   Dealership: 'Dealership',
   Cost: 'Harga',

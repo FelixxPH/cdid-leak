@@ -3363,3 +3363,494 @@ time,
     gap: 18px;
   }
 }
+
+/* Leaks & Rims pages */
+.badge-removed {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 6px;
+  border-radius: 3px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  background: rgba(239, 68, 68, 0.16);
+  color: #f87171;
+  border: 1px solid rgba(239, 68, 68, 0.35);
+}
+
+.leak-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.leak-stat-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.leak-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--text);
+}
+
+.leak-chip.is-new {
+  border-color: rgba(16, 185, 129, 0.4);
+  color: var(--ok);
+}
+
+.leak-chip.is-upd {
+  border-color: rgba(245, 158, 11, 0.4);
+  color: var(--warn, #f59e0b);
+}
+
+.leak-chip.is-rem {
+  border-color: rgba(239, 68, 68, 0.4);
+  color: #f87171;
+}
+
+.leak-tabs {
+  margin-bottom: 16px;
+  overflow-x: auto;
+}
+
+.leak-section {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.leak-block {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.leak-block-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 600;
+  margin: 0;
+  color: var(--text);
+}
+
+.leak-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 6px;
+}
+
+.leak-car-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
+  gap: 10px;
+}
+
+.leak-car-card {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--surface);
+  overflow: hidden;
+  color: var(--text);
+  transition: border-color 150ms var(--ease);
+}
+
+.leak-car-card:hover {
+  border-color: var(--accent);
+}
+
+.leak-car-card.is-placeholder {
+  justify-content: center;
+  min-height: 88px;
+}
+
+.leak-car-thumb {
+  position: relative;
+  aspect-ratio: 16 / 10;
+  background: var(--bg);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px;
+  border-bottom: 1px solid var(--line);
+}
+
+.leak-car-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.leak-thumb-badge {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+}
+
+.leak-car-body {
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.leak-car-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.leak-car-meta {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.leak-car-meta span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.leak-diff-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.leak-diff-card {
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--surface);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.leak-diff-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.leak-diff-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.leak-diff-title:hover {
+  color: var(--accent);
+}
+
+.leak-diff-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.leak-time {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.leak-diff-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+.leak-more {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.leak-pack-card {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.leak-pack-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.leak-countdown {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: 4px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.leak-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 6px;
+}
+
+.leak-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 260px;
+  max-width: 400px;
+  color: var(--muted);
+}
+
+.leak-search .ctl-input {
+  width: 100%;
+}
+
+.leak-list {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.leak-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+}
+
+.leak-row:last-child {
+  border-bottom: 0;
+}
+
+.leak-row-sub {
+  display: block;
+  font-size: 12px;
+  color: var(--muted);
+  margin: 2px 0 0;
+}
+
+.leak-stock-pill {
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.leak-gp-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 10px;
+}
+
+.leak-gp-card {
+  display: flex;
+  gap: 12px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--surface);
+  padding: 12px;
+}
+
+.leak-gp-thumb {
+  width: 64px;
+  height: 64px;
+  flex: 0 0 64px;
+  border-radius: 4px;
+  background: var(--bg);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.leak-gp-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.leak-gp-body {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.leak-gp-title {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.leak-price {
+  color: var(--accent);
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.leak-table-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--surface);
+}
+
+.leak-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+}
+
+.leak-table th,
+.leak-table td {
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.leak-table tr:last-child td {
+  border-bottom: 0;
+}
+
+.leak-table thead th {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--muted);
+  background: var(--bg);
+}
+
+.leak-more-wrap {
+  display: flex;
+  justify-content: center;
+  margin-top: 8px;
+}
+
+.meta-chip.is-btn {
+  cursor: pointer;
+}
+
+.ico-inline {
+  vertical-align: -2px;
+  margin-right: 4px;
+}
+
+/* Rims gallery */
+.rim-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.rim-card {
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--surface);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.rim-card.is-highlighted {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px rgba(92, 157, 255, 0.25);
+}
+
+.rim-thumb {
+  position: relative;
+  aspect-ratio: 1 / 1;
+  background: var(--bg);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.rim-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.rim-body {
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  align-items: flex-start;
+}
+
+.rim-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.rim-usage {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+@media (max-width: 599px) {
+  .leak-car-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .rim-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

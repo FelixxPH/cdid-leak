@@ -21,9 +21,12 @@ import {
   prefetchCarDetail,
 } from '../lib/catalog';
 import {
+  BODYKIT_LABELS,
+  CLASS_LABELS,
   LABELS,
   MAIN_KEYS,
   PASS_LABELS,
+  PLATE_LABELS,
   RESERVED_PROPS,
   TECH_KEYS,
   copyText,
@@ -459,14 +462,24 @@ export function CarDetailPage() {
                           <span>{assetCopied ? 'Tersalin' : `#${item.id}`}</span>
                         </button>
                       </div>
-                      <a
-                        className="btn btn-quiet btn-sm"
-                        href={`/assets/${item.id}.webp`}
-                        download={item.filename}
-                      >
-                        <Download className="ico-sm" strokeWidth={1.75} aria-hidden="true" />
-                        <span>Unduh</span>
-                      </a>
+                      <div className="chip-row">
+                        {item.id === detail.rimId && (
+                          <Link
+                            className="btn btn-quiet btn-sm"
+                            to={`/rims?id=${item.id}`}
+                          >
+                            Galeri Velg
+                          </Link>
+                        )}
+                        <a
+                          className="btn btn-quiet btn-sm"
+                          href={`/assets/${item.id}.webp`}
+                          download={item.filename}
+                        >
+                          <Download className="ico-sm" strokeWidth={1.75} aria-hidden="true" />
+                          <span>Unduh</span>
+                        </a>
+                      </div>
                     </figcaption>
                   </figure>
                 );
@@ -566,6 +579,38 @@ export function CarDetailPage() {
                         </span>
                       );
                     })}
+                  </div>
+                </div>
+              )}
+
+              {detail.extra.bodykits && detail.extra.bodykits.length > 0 && (
+                <div className="extra-group">
+                  <span className="extra-label">Bodykit</span>
+                  <div className="chip-row">
+                    {detail.extra.bodykits.map((bk) => (
+                      <span key={bk} className="meta-chip is-accent">
+                        {BODYKIT_LABELS[bk] ?? bk}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {((detail.extra.plates && detail.extra.plates.length > 0) ||
+                (detail.extra.classes && detail.extra.classes.length > 0)) && (
+                <div className="extra-group">
+                  <span className="extra-label">Plat / Kelas</span>
+                  <div className="chip-row">
+                    {detail.extra.plates?.map((pl) => (
+                      <span key={pl} className="meta-chip">
+                        {PLATE_LABELS[pl] ?? pl}
+                      </span>
+                    ))}
+                    {detail.extra.classes?.map((cls) => (
+                      <span key={cls} className="meta-chip is-warn">
+                        {CLASS_LABELS[cls] ?? cls}
+                      </span>
+                    ))}
                   </div>
                 </div>
               )}

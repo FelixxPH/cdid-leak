@@ -24,6 +24,8 @@ export interface FilterState {
   seat: string;
   access: string[];
   accessMode: 'any' | 'all';
+  bodykit: string;
+  plate: string;
   status: '' | '2' | '3';
   yMin: string;
   yMax: string;
@@ -42,6 +44,8 @@ export const DEFAULT_FILTERS: FilterState = {
   seat: '',
   access: [],
   accessMode: 'any',
+  bodykit: '',
+  plate: '',
   status: '',
   yMin: '',
   yMax: '',
@@ -71,6 +75,10 @@ export interface CarSummary {
   added: number;
   updated: number;
   passes: string[];
+  bodykits: string[];
+  plates: string[];
+  classes: string[];
+  inLimitedList: boolean;
   find: string;
 }
 
@@ -93,6 +101,10 @@ export interface CarExtra {
   noMod?: boolean;
   fuels?: string[];
   passes?: string[];
+  bodykits?: string[];
+  plates?: string[];
+  classes?: string[];
+  inLimitedList?: boolean;
   boxes?: CarBoxDrop[];
   odometer?: [number, number];
   limitedStock?: 'new' | 'archive';
@@ -137,6 +149,9 @@ export interface JobEntry {
   key: string;
   name: string;
   salary: number;
+  added?: number;
+  updated?: number;
+  changes?: CarChange[];
 }
 
 export interface MinigameRewardTier {
@@ -154,6 +169,9 @@ export interface MinigameData {
     PublicServer?: MinigameRewardTier;
     PrivateServer?: MinigameRewardTier;
   };
+  added?: number;
+  updated?: number;
+  changes?: CarChange[];
 }
 
 export interface ProductGamepass {
@@ -163,6 +181,9 @@ export interface ProductGamepass {
   price: number;
   description: string;
   imgId: string | null;
+  added?: number;
+  updated?: number;
+  changes?: CarChange[];
 }
 
 export interface ProductCurrency {
@@ -172,6 +193,9 @@ export interface ProductCurrency {
   amount: number;
   price: number;
   ratePerRobux: number;
+  added?: number;
+  updated?: number;
+  changes?: CarChange[];
 }
 
 export interface ProductBox {
@@ -181,6 +205,9 @@ export interface ProductBox {
   gachaType: string;
   price: number;
   imgId: string | null;
+  added?: number;
+  updated?: number;
+  changes?: CarChange[];
 }
 
 export interface CarPackCar {
@@ -194,20 +221,85 @@ export interface CarPackData {
   priceBefore: number;
   ownedShare: number;
   cars: CarPackCar[];
+  added?: number;
+  updated?: number;
+  changes?: CarChange[];
 }
 
 export interface LimitedStockEntry {
   key: string;
   slug?: string | null;
   stock: number;
+  added?: number;
+  updated?: number;
+  changes?: CarChange[];
+}
+
+export interface RimEntry {
+  name: string;
+  assetId: string | null;
+  imgId: string | null;
+  usedByCount: number;
+  added?: number;
+  updated?: number;
+}
+
+export type EventAssetCategory =
+  | 'event'
+  | 'minigameMap'
+  | 'rpTool'
+  | 'emote'
+  | 'npcVehicle'
+  | 'plane'
+  | 'sound';
+
+export interface EventAssetEntry {
+  category: EventAssetCategory;
+  key: string;
+  name: string;
+  detail: string;
+  added?: number;
+  updated?: number;
+  changes?: CarChange[];
+}
+
+export interface UpdatedCarLeakEntry {
+  slug: string;
+  updated: number;
+  changes: CarChange[];
+}
+
+export interface RemovedCarEntry {
+  key: string;
+  name: string;
+  dealer: string;
+  removedAt: number;
+}
+
+export interface LeakSummary {
+  newCars: string[];
+  updatedCars: UpdatedCarLeakEntry[];
+  removedCars: RemovedCarEntry[];
+  hiddenCars: string[];
 }
 
 export interface GameData {
   meta: {
     updatedMs: number;
     dumpedAt: number;
+    placeId?: number;
+    placeVersion?: number;
     newBoxCount?: number;
     updatedBoxCount?: number;
+    newRimCount?: number;
+    updatedRimCount?: number;
+    newAssetCount?: number;
+    updatedAssetCount?: number;
+    newProductCount?: number;
+    updatedProductCount?: number;
+    newJobCount?: number;
+    updatedJobCount?: number;
+    removedCarCount?: number;
   };
   gacha: {
     meta: Record<string, number | string>;
@@ -231,6 +323,9 @@ export interface GameData {
     new: LimitedStockEntry[];
     archive: LimitedStockEntry[];
   };
+  rims?: RimEntry[];
+  eventAssets?: EventAssetEntry[];
+  leaks?: LeakSummary;
 }
 
 export interface CatalogMeta {
@@ -252,6 +347,8 @@ export interface CatalogData {
   aspirations: string[];
   seats: string[];
   accesses: string[];
+  bodykits: string[];
+  plates: string[];
 }
 
 export type IndexRow = [
@@ -273,6 +370,10 @@ export type IndexRow = [
   added: number,
   updated?: number,
   passIdxs?: number[],
+  bodykitIdxs?: number[],
+  plateIdxs?: number[],
+  classIdxs?: number[],
+  inLimitedListFlag?: number,
 ];
 
 export interface RawIndexPayload {
@@ -282,5 +383,8 @@ export interface RawIndexPayload {
   f: string[];
   e: string[];
   p?: string[];
+  bk?: string[];
+  pl?: string[];
+  vc?: string[];
   r: IndexRow[];
 }

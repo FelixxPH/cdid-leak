@@ -18,6 +18,7 @@ LOGO_FILE = "logo-text.png"
 HISTORY_FILE = BASE_DIR / "first_seen.json"
 STATE_FILE = BASE_DIR / "car_history.json"
 BOX_STATE_FILE = BASE_DIR / "box_history.json"
+GAME_STATE_FILE = BASE_DIR / "game_history.json"
 OUT = BASE_DIR / "dist/cdid"
 ASSETS_DIR = OUT / "assets"
 DATA_DIR = OUT / "data"
@@ -54,6 +55,8 @@ NEW_DAYS = 7
 NEW_TTL_SEC = NEW_DAYS * 86400
 UPDATED_DAYS = 7
 UPDATED_TTL_SEC = UPDATED_DAYS * 86400
+REMOVED_DAYS = 14
+REMOVED_TTL_SEC = REMOVED_DAYS * 86400
 WIB = timezone(timedelta(hours=7))
 
 CF_HEADERS = """/*
@@ -81,6 +84,18 @@ CF_HEADERS = """/*
   Cache-Control: public, max-age=0, must-revalidate
 
 /compare/*
+  Cache-Control: public, max-age=0, must-revalidate
+
+/leaks
+  Cache-Control: public, max-age=0, must-revalidate
+
+/leaks/*
+  Cache-Control: public, max-age=0, must-revalidate
+
+/rims
+  Cache-Control: public, max-age=0, must-revalidate
+
+/rims/*
   Cache-Control: public, max-age=0, must-revalidate
 
 /freecam
@@ -203,6 +218,12 @@ def simpan_box_state_atomik(state: dict) -> None:
     sementara = BOX_STATE_FILE.with_suffix(".json.tmp")
     sementara.write_text(json.dumps(state, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     sementara.replace(BOX_STATE_FILE)
+
+
+def simpan_game_state_atomik(state: dict) -> None:
+    sementara = GAME_STATE_FILE.with_suffix(".json.tmp")
+    sementara.write_text(json.dumps(state, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    sementara.replace(GAME_STATE_FILE)
 
 
 def normalisasi_nilai_diff(v, is_color: bool = False):
@@ -350,6 +371,9 @@ def muat_dan_perbarui_state(data_mobil: dict, sekarang: int) -> tuple[dict[str, 
             }
         else:
             entri = cars_state[key]
+            if int(entri.get("removedAt") or 0) > 0:
+                entri["removedAt"] = 0
+                dimigrasi = True
             if entri.get("hash") != h:
                 lama_snap = entri.get("snap") if isinstance(entri.get("snap"), dict) else {}
                 perubahan = hitung_perubahan(lama_snap, norm_snap)
@@ -361,6 +385,12 @@ def muat_dan_perbarui_state(data_mobil: dict, sekarang: int) -> tuple[dict[str, 
                     jumlah_diubah += 1
                 else:
                     dimigrasi = True
+
+    for key, entri in cars_state.items():
+        if key not in data_mobil and isinstance(entri, dict):
+            if int(entri.get("removedAt") or 0) == 0:
+                entri["removedAt"] = sekarang
+                dimigrasi = True
 
     if fs_diubah:
         simpan_riwayat_atomik(first_seen)
@@ -563,6 +593,215 @@ CATEGORY_MAP = [
 ]
 
 
+def kumpulkan_event_asset_items(game_data: dict | None) -> list[dict]:
+    if not isinstance(game_data, dict):
+        return []
+    ea = game_data.get("eventAssets")
+    if not isinstance(ea, dict):
+        return []
+    items: list[dict] = []
+
+    events_map = ea.get("events") or {}
+    if isinstance(events_map, dict):
+        for folder_name in sorted(events_map.keys()):
+            children = events_map.get(folder_name) or []
+            cat = "minigameMap" if folder_name == "MinigameMap" else "event"
+            if isinstance(children, list):
+                for cname in children:
+                    if isinstance(cname, str) and cname.strip():
+                        items.append({
+                            "category": cat,
+                            "key": f"{folder_name}/{cname}",
+                            "name": cname,
+                            "detail": folder_name,
+                        })
+
+    for cname in (ea.get("rpTools") or []):
+        if isinstance(cname, str) and cname.strip():
+            items.append({"category": "rpTool", "key": cname, "name": cname, "detail": "RPTools/Tools"})
+
+    emotes_map = ea.get("emotes") or {}
+    if isinstance(emotes_map, dict):
+        for ekey in sorted(emotes_map.keys()):
+            val = emotes_map.get(ekey)
+            if isinstance(val, dict):
+                ename = str(val.get("Name") or ekey).strip()
+                anim_id = str(val.get("AnimationId") or "").strip()
+                items.append({
+                    "category": "emote",
+                    "key": ekey,
+                    "name": ename,
+                    "detail": anim_id or ekey,
+                })
+
+    for cname in (ea.get("npcVehicles") or []):
+        if isinstance(cname, str) and cname.strip():
+            items.append({"category": "npcVehicle", "key": cname, "name": cname, "detail": "Asset/NPCVehicle"})
+
+    for cname in (ea.get("planes") or []):
+        if isinstance(cname, str) and cname.strip():
+            items.append({"category": "plane", "key": cname, "name": cname, "detail": "Asset/Plane"})
+
+    sounds_map = ea.get("sounds") or {}
+    if isinstance(sounds_map, dict):
+        for sname in sorted(sounds_map.keys()):
+            sid = str(sounds_map.get(sname) or "").strip()
+            items.append({"category": "sound", "key": sname, "name": sname, "detail": sid})
+
+    return items
+
+
+def _update_state_section(
+    sec_state: dict[str, dict],
+    curr_map: dict[str, dict],
+    sekarang: int,
+    baseline: bool,
+) -> tuple[int, int, bool]:
+    baru = 0
+    diubah = 0
+    dirty = False
+    for k, raw_snap in curr_map.items():
+        norm_snap = normalisasi_nilai_diff(raw_snap)
+        h = hash_props(norm_snap)
+        if k not in sec_state:
+            sec_state[k] = {
+                "firstSeen": 0 if baseline else sekarang,
+                "updatedAt": 0,
+                "hash": h,
+                "snap": norm_snap,
+                "changes": [],
+            }
+            if not baseline:
+                baru += 1
+            dirty = True
+        else:
+            ent = sec_state[k]
+            if ent.get("hash") != h:
+                lama_snap = ent.get("snap") if isinstance(ent.get("snap"), dict) else {}
+                changes = hitung_perubahan(lama_snap, norm_snap)
+                ent["hash"] = h
+                ent["snap"] = norm_snap
+                if changes and not baseline:
+                    ent["updatedAt"] = sekarang
+                    ent["changes"] = changes
+                    diubah += 1
+                dirty = True
+    return baru, diubah, dirty
+
+
+def muat_dan_perbarui_game_state(game_data: dict | None, sekarang: int) -> tuple[dict, bool]:
+    if not isinstance(game_data, dict):
+        return {}, False
+
+    baseline = not GAME_STATE_FILE.is_file()
+    if baseline:
+        state: dict = {
+            "version": 1,
+            "lastPlaceVersion": 0,
+            "placeVersionUpdatedAt": 0,
+            "sections": {},
+        }
+    else:
+        raw = json.loads(GAME_STATE_FILE.read_text(encoding="utf-8"))
+        if not isinstance(raw, dict):
+            raise ValueError(f"format {GAME_STATE_FILE.name} rusak")
+        state = raw
+        if not isinstance(state.get("sections"), dict):
+            state["sections"] = {}
+
+    sections: dict = state["sections"]
+    dirty = baseline
+
+    place_ver = ke_angka(game_data.get("placeVersion")) or 0
+    if place_ver and int(state.get("lastPlaceVersion") or 0) != int(place_ver):
+        state["lastPlaceVersion"] = int(place_ver)
+        state["placeVersionUpdatedAt"] = 0 if baseline else sekarang
+        dirty = True
+
+    def ensure_sec(name: str) -> dict[str, dict]:
+        s = sections.get(name)
+        if not isinstance(s, dict):
+            s = {}
+            sections[name] = s
+        return s
+
+    # Rims
+    rims_map: dict[str, dict] = {}
+    for r in (game_data.get("rims") or []):
+        if isinstance(r, dict) and r.get("name"):
+            rname = str(r["name"])
+            rims_map[rname] = {"texture": str(r.get("texture") or "")}
+    _, _, d = _update_state_section(ensure_sec("rims"), rims_map, sekarang, baseline)
+    dirty = dirty or d
+
+    # Products
+    prod_raw = game_data.get("products") or {}
+    for sec_name, src_key in (("gamepass", "gamepass"), ("currency", "currency"), ("prodBox", "box")):
+        p_map: dict[str, dict] = {}
+        raw_sec = prod_raw.get(src_key) or {}
+        if isinstance(raw_sec, dict):
+            for k, v in raw_sec.items():
+                if isinstance(v, dict):
+                    p_map[str(k)] = v
+        _, _, d = _update_state_section(ensure_sec(sec_name), p_map, sekarang, baseline)
+        dirty = dirty or d
+
+    # Jobs
+    jobs_map: dict[str, dict] = {}
+    raw_jobs = (game_data.get("jobs") or {}).get("list") or {}
+    if isinstance(raw_jobs, dict):
+        for k, v in raw_jobs.items():
+            if isinstance(v, dict):
+                jobs_map[str(k)] = v
+    _, _, d = _update_state_section(ensure_sec("jobs"), jobs_map, sekarang, baseline)
+    dirty = dirty or d
+
+    # Minigame
+    mg_raw = game_data.get("minigame")
+    if isinstance(mg_raw, dict):
+        _, _, d = _update_state_section(ensure_sec("minigame"), {"minigame": mg_raw}, sekarang, baseline)
+        dirty = dirty or d
+
+    # CarPack
+    cp_raw = game_data.get("carPack")
+    if isinstance(cp_raw, dict):
+        _, _, d = _update_state_section(ensure_sec("carPack"), {"carPack": cp_raw}, sekarang, baseline)
+        dirty = dirty or d
+
+    # Limited stock
+    lim_raw = game_data.get("limitedStock") or {}
+    stock_map: dict[str, dict] = {}
+    for bucket in ("new", "archive"):
+        raw_b = lim_raw.get(bucket) or {}
+        if isinstance(raw_b, dict):
+            for k, v in raw_b.items():
+                stock_map[f"{bucket}:{k}"] = {"stock": ke_angka(v) or 0}
+    _, _, d = _update_state_section(ensure_sec("limitedStock"), stock_map, sekarang, baseline)
+    dirty = dirty or d
+
+    # Event assets
+    ea_map: dict[str, dict] = {}
+    for it in kumpulkan_event_asset_items(game_data):
+        ea_map[f"{it['category']}:{it['key']}"] = {"name": it["name"], "detail": it["detail"]}
+    _, _, d = _update_state_section(ensure_sec("eventAssets"), ea_map, sekarang, baseline)
+    dirty = dirty or d
+
+    if dirty:
+        simpan_game_state_atomik(state)
+    return state, baseline
+
+
+def _state_markers(entri: dict | None, sekarang: int) -> tuple[int, int, list[dict]]:
+    if not isinstance(entri, dict) or sekarang <= 0:
+        return 0, 0, []
+    fs = int(entri.get("firstSeen") or 0)
+    up = int(entri.get("updatedAt") or 0)
+    added = fs if (fs > 0 and (sekarang - fs) < NEW_TTL_SEC) else 0
+    updated = up if (up > 0 and (sekarang - up) < UPDATED_TTL_SEC) else 0
+    changes = entri.get("changes") if (updated > 0 and isinstance(entri.get("changes"), list)) else []
+    return added, updated, changes
+
+
 def kumpulkan_id_aset(data_mobil: dict, game_data: dict | None = None) -> list[str]:
     unik: set[str] = set()
     for props in data_mobil.values():
@@ -597,6 +836,13 @@ def kumpulkan_id_aset(data_mobil: dict, game_data: dict | None = None) -> list[s
                             aid = ekstrak_asset_id(entry.get("Image"))
                             if aid:
                                 unik.add(aid)
+        rims = game_data.get("rims") or []
+        if isinstance(rims, list):
+            for rim in rims:
+                if isinstance(rim, dict):
+                    aid = ekstrak_asset_id(rim.get("texture"))
+                    if aid:
+                        unik.add(aid)
     return sorted(unik)
 
 
@@ -781,6 +1027,9 @@ def tulis_indeks(
     fuel_map: dict[str, int] = {}
     eng_map: dict[str, int] = {}
     pass_map: dict[str, int] = {}
+    bk_map: dict[str, int] = {}
+    pl_map: dict[str, int] = {}
+    vc_map: dict[str, int] = {}
 
     def intern(kamus: dict[str, int], teks: str) -> int:
         if teks not in kamus:
@@ -788,8 +1037,10 @@ def tulis_indeks(
         return kamus[teks]
 
     enrich = enrichment or {}
-    baris = [
-        [
+    baris = []
+    for m in daftar_mobil:
+        enr = enrich.get(m["key"].lower()) or {}
+        baris.append([
             m["slug"],
             m["key"],
             m["name"],
@@ -807,13 +1058,12 @@ def tulis_indeks(
             m["img_id"],
             m["added"],
             m["updated"],
-            [
-                intern(pass_map, p)
-                for p in (enrich.get(m["key"].lower()) or {}).get("passes", [])
-            ],
-        ]
-        for m in daftar_mobil
-    ]
+            [intern(pass_map, p) for p in enr.get("passes", [])],
+            [intern(bk_map, b) for b in enr.get("bodykits", [])],
+            [intern(pl_map, p) for p in enr.get("plates", [])],
+            [intern(vc_map, c) for c in enr.get("classes", [])],
+            1 if enr.get("inLimitedList") else 0,
+        ])
 
     indeks = {
         "meta": {
@@ -828,6 +1078,9 @@ def tulis_indeks(
         "f": list(fuel_map.keys()),
         "e": list(eng_map.keys()),
         "p": list(pass_map.keys()),
+        "bk": list(bk_map.keys()),
+        "pl": list(pl_map.keys()),
+        "vc": list(vc_map.keys()),
         "r": baris,
     }
     target = DATA_DIR / "idx.json"
@@ -915,6 +1168,33 @@ def bangun_enrichment_mobil(game_data: dict | None) -> tuple[dict[str, dict], di
             if isinstance(k, str) and k.strip():
                 pastikan(k.strip().lower())["limitedStock"] = "new"
 
+    rv = game_data.get("refactoredVehicle") or {}
+    if isinstance(rv, dict):
+        bk_raw = rv.get("bodykits") or {}
+        if isinstance(bk_raw, dict):
+            for code in ("frontBumper", "rearBumper", "sideSkirt", "roof", "additional"):
+                for kl in daftar_key_lower(bk_raw.get(code)):
+                    lst = pastikan(kl).setdefault("bodykits", [])
+                    if code not in lst:
+                        lst.append(code)
+        pl_raw = rv.get("plates") or {}
+        if isinstance(pl_raw, dict):
+            for code in ("red", "dinas", "yellow"):
+                for kl in daftar_key_lower(pl_raw.get(code)):
+                    lst = pastikan(kl).setdefault("plates", [])
+                    if code not in lst:
+                        lst.append(code)
+        cls_raw = rv.get("classes") or {}
+        if isinstance(cls_raw, dict):
+            for code in ("bus", "bigVehicle"):
+                for kl in daftar_key_lower(cls_raw.get(code)):
+                    lst = pastikan(kl).setdefault("classes", [])
+                    if code not in lst:
+                        lst.append(code)
+
+    for kl in daftar_key_lower(game_data.get("limitedList")):
+        pastikan(kl)["inLimitedList"] = True
+
     odo_map: dict[str, list[int]] = {}
     odo_raw = game_data.get("odometer") or {}
     if isinstance(odo_raw, dict):
@@ -981,11 +1261,18 @@ def tulis_game_data(
     mtime: float,
     boxes_state: dict[str, dict] | None = None,
     sekarang: int = 0,
+    game_state: dict | None = None,
+    daftar_mobil: list[dict] | None = None,
+    cars_state: dict[str, dict] | None = None,
+    enrichment: dict[str, dict] | None = None,
 ) -> Path | None:
     if not isinstance(game_data, dict):
         return None
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     bstate_map = boxes_state or {}
+    g_sections = (game_state or {}).get("sections") or {}
+    cars_list = daftar_mobil or []
+    enrich = enrichment or {}
 
     gacha_raw = game_data.get("gacha") or {}
     boxes_raw = gacha_raw.get("boxes") or {}
@@ -1069,19 +1356,33 @@ def tulis_game_data(
         })
 
     prod_raw = game_data.get("products") or {}
+    gp_state = g_sections.get("gamepass") or {}
+    cur_state = g_sections.get("currency") or {}
+    pbox_state = g_sections.get("prodBox") or {}
+
+    def _attach_markers(obj: dict, ent: dict | None) -> dict:
+        added, updated, changes = _state_markers(ent, sekarang)
+        if added > 0:
+            obj["added"] = added
+        if updated > 0:
+            obj["updated"] = updated
+        if changes:
+            obj["changes"] = changes
+        return obj
+
     gamepasses_out: list[dict] = []
     for key, entry in sorted((prod_raw.get("gamepass") or {}).items()):
         if not isinstance(entry, dict):
             continue
         aid = ekstrak_asset_id(entry.get("Image"))
-        gamepasses_out.append({
+        gamepasses_out.append(_attach_markers({
             "key": key,
             "id": entry.get("Id"),
             "name": str(entry.get("Name") or key),
             "price": ke_angka(entry.get("Price")) or 0,
             "description": str(entry.get("Description") or ""),
             "imgId": aid if (aid and aid in aset_tersedia) else None,
-        })
+        }, gp_state.get(key)))
     gamepasses_out.sort(key=lambda x: x["price"])
 
     currency_out: list[dict] = []
@@ -1092,14 +1393,14 @@ def tulis_game_data(
         raw_name = str(entry.get("Name") or key)
         digits = re.sub(r"[^0-9]", "", raw_name)
         amount = int(digits) if digits else 0
-        currency_out.append({
+        currency_out.append(_attach_markers({
             "key": key,
             "id": entry.get("Id"),
             "name": raw_name,
             "amount": amount,
             "price": price_rb,
             "ratePerRobux": round(amount / price_rb) if price_rb > 0 else 0,
-        })
+        }, cur_state.get(key)))
     currency_out.sort(key=lambda x: x["price"])
 
     prod_boxes_out: list[dict] = []
@@ -1107,25 +1408,30 @@ def tulis_game_data(
         if not isinstance(entry, dict):
             continue
         aid = ekstrak_asset_id(entry.get("Image"))
-        prod_boxes_out.append({
+        prod_boxes_out.append(_attach_markers({
             "key": key,
             "id": entry.get("Id"),
             "name": str(entry.get("Name") or key),
             "gachaType": str(entry.get("GachaType") or ""),
             "price": ke_angka(entry.get("Price")) or 0,
             "imgId": aid if (aid and aid in aset_tersedia) else None,
-        })
+        }, pbox_state.get(key)))
 
     jobs_raw = game_data.get("jobs") or {}
+    job_state = g_sections.get("jobs") or {}
     job_list_out: list[dict] = []
     for key, entry in sorted((jobs_raw.get("list") or {}).items()):
         if not isinstance(entry, dict):
             continue
-        job_list_out.append({
+        job_list_out.append(_attach_markers({
             "key": key,
             "name": str(entry.get("Name") or key),
             "salary": ke_angka(entry.get("Salary")) or 0,
-        })
+        }, job_state.get(key)))
+
+    mg_out = dict(game_data.get("minigame") or {})
+    if mg_out:
+        _attach_markers(mg_out, (g_sections.get("minigame") or {}).get("minigame"))
 
     cp_raw = game_data.get("carPack") or {}
     car_pack_out = None
@@ -1137,31 +1443,108 @@ def tulis_game_data(
                 "key": ckey,
                 "slug": key_to_slug.get(ckey.lower()),
             })
-        car_pack_out = {
+        car_pack_out = _attach_markers({
             "productId": cp_raw.get("ProductId"),
             "ends": ke_angka(cp_raw.get("Ends")) or 0,
             "priceBefore": ke_angka(cp_raw.get("PriceBefore")) or 0,
             "ownedShare": ke_angka(cp_raw.get("OwnedShare")) or 0,
             "cars": pack_cars,
-        }
+        }, (g_sections.get("carPack") or {}).get("carPack"))
 
     lim_raw = game_data.get("limitedStock") or {}
-    def norm_stock(d: dict) -> list[dict]:
+    stock_state = g_sections.get("limitedStock") or {}
+    def norm_stock(d: dict, prefix: str) -> list[dict]:
         rows = []
         for k in sorted(d.keys()):
-            rows.append({
+            rows.append(_attach_markers({
                 "key": k,
                 "slug": key_to_slug.get(k.lower()),
                 "stock": ke_angka(d.get(k)) or 0,
-            })
+            }, stock_state.get(f"{prefix}:{k}")))
         return rows
 
+    # Rims
+    rim_usage: dict[str, int] = {}
+    for m in cars_list:
+        rid = m.get("rim_id")
+        if rid:
+            rim_usage[rid] = rim_usage.get(rid, 0) + 1
+    rims_state = g_sections.get("rims") or {}
+    rims_out: list[dict] = []
+    for r in (game_data.get("rims") or []):
+        if not isinstance(r, dict) or not r.get("name"):
+            continue
+        rname = str(r["name"])
+        aid = ekstrak_asset_id(r.get("texture"))
+        rims_out.append(_attach_markers({
+            "name": rname,
+            "assetId": aid,
+            "imgId": aid if (aid and aid in aset_tersedia) else None,
+            "usedByCount": rim_usage.get(aid, 0) if aid else 0,
+        }, rims_state.get(rname)))
+
+    def _natural_key(s: str):
+        return [int(p) if p.isdigit() else p.lower() for p in re.split(r"(\d+)", s)]
+
+    rims_out.sort(key=lambda x: _natural_key(x["name"]))
+
+    # Event & hidden assets
+    ea_state = g_sections.get("eventAssets") or {}
+    ea_out: list[dict] = []
+    for it in kumpulkan_event_asset_items(game_data):
+        ea_out.append(_attach_markers({
+            "category": it["category"],
+            "key": it["key"],
+            "name": it["name"],
+            "detail": it["detail"],
+        }, ea_state.get(f"{it['category']}:{it['key']}")))
+
+    # Leaks summary
+    new_cars = [m["slug"] for m in cars_list if m["added"] > 0]
+    updated_cars = [
+        {"slug": m["slug"], "updated": m["updated"], "changes": m["changes"]}
+        for m in cars_list
+        if m["updated"] > 0 and m.get("changes")
+    ]
+    updated_cars.sort(key=lambda x: x["updated"], reverse=True)
+    removed_cars: list[dict] = []
+    for ckey, ent in (cars_state or {}).items():
+        if not isinstance(ent, dict):
+            continue
+        rem_at = int(ent.get("removedAt") or 0)
+        if rem_at > 0 and sekarang > 0 and (sekarang - rem_at) < REMOVED_TTL_SEC:
+            snap = ent.get("snap") if isinstance(ent.get("snap"), dict) else {}
+            removed_cars.append({
+                "key": ckey,
+                "name": str(snap.get("CarName") or ckey).strip(),
+                "dealer": str(snap.get("Dealership") or "-").strip(),
+                "removedAt": rem_at,
+            })
+    removed_cars.sort(key=lambda x: x["removedAt"], reverse=True)
+    hidden_cars = [
+        m["slug"]
+        for m in cars_list
+        if m["unob"] or m["dealer"] == "-" or (enrich.get(m["key"].lower()) or {}).get("inLimitedList")
+    ]
+
+    all_products = gamepasses_out + currency_out + prod_boxes_out
     payload = {
         "meta": {
             "updatedMs": int(mtime * 1000),
             "dumpedAt": int(game_data.get("dumpedAt") or mtime),
+            "placeId": ke_angka(game_data.get("placeId")) or 0,
+            "placeVersion": ke_angka(game_data.get("placeVersion")) or 0,
             "newBoxCount": sum(1 for b in boxes_out if b.get("added", 0) > 0),
             "updatedBoxCount": sum(1 for b in boxes_out if b.get("updated", 0) > 0),
+            "newRimCount": sum(1 for r in rims_out if r.get("added", 0) > 0),
+            "updatedRimCount": sum(1 for r in rims_out if r.get("updated", 0) > 0),
+            "newAssetCount": sum(1 for a in ea_out if a.get("added", 0) > 0),
+            "updatedAssetCount": sum(1 for a in ea_out if a.get("updated", 0) > 0),
+            "newProductCount": sum(1 for p in all_products if p.get("added", 0) > 0),
+            "updatedProductCount": sum(1 for p in all_products if p.get("updated", 0) > 0),
+            "newJobCount": sum(1 for j in job_list_out if j.get("added", 0) > 0),
+            "updatedJobCount": sum(1 for j in job_list_out if j.get("updated", 0) > 0),
+            "removedCarCount": len(removed_cars),
         },
         "gacha": {
             "meta": gacha_raw.get("meta") or {},
@@ -1174,7 +1557,7 @@ def tulis_game_data(
             "gamepassBonus": ke_angka(jobs_raw.get("gamepassBonus")) or 0.5,
             "list": job_list_out,
         },
-        "minigame": game_data.get("minigame") or {},
+        "minigame": mg_out,
         "products": {
             "gamepass": gamepasses_out,
             "currency": currency_out,
@@ -1182,8 +1565,16 @@ def tulis_game_data(
         },
         "carPack": car_pack_out,
         "limitedStock": {
-            "new": norm_stock(lim_raw.get("new") or {}),
-            "archive": norm_stock(lim_raw.get("archive") or {}),
+            "new": norm_stock(lim_raw.get("new") or {}, "new"),
+            "archive": norm_stock(lim_raw.get("archive") or {}, "archive"),
+        },
+        "rims": rims_out,
+        "eventAssets": ea_out,
+        "leaks": {
+            "newCars": new_cars,
+            "updatedCars": updated_cars,
+            "removedCars": removed_cars,
+            "hiddenCars": hidden_cars,
         },
     }
 
@@ -1206,7 +1597,9 @@ def tulis_sitemap(daftar_mobil: list[dict], mtime: float) -> None:
     day = datetime.fromtimestamp(mtime, tz=WIB).date()
     entri = [
         f"<url><loc>{CANONICAL_BASE}/</loc><lastmod>{day}</lastmod></url>",
+        f"<url><loc>{CANONICAL_BASE}/leaks</loc><lastmod>{day}</lastmod></url>",
         f"<url><loc>{CANONICAL_BASE}/boxes</loc><lastmod>{day}</lastmod></url>",
+        f"<url><loc>{CANONICAL_BASE}/rims</loc><lastmod>{day}</lastmod></url>",
         f"<url><loc>{CANONICAL_BASE}/compare</loc><lastmod>{day}</lastmod></url>",
         f"<url><loc>{CANONICAL_BASE}/freecam</loc><lastmod>{day}</lastmod></url>",
     ]
@@ -1294,6 +1687,7 @@ def main() -> None:
         sekarang = int(time.time())
         cars_state, jumlah_baru, jumlah_diubah, baseline_awal = muat_dan_perbarui_state(data, sekarang)
         boxes_state, jumlah_box_baru, jumlah_box_diubah, box_baseline = muat_dan_perbarui_box_state(game_data, sekarang)
+        game_state, game_baseline = muat_dan_perbarui_game_state(game_data, sekarang)
 
         OUT.mkdir(parents=True, exist_ok=True)
         logo_dst = OUT / LOGO_FILE
@@ -1316,7 +1710,18 @@ def main() -> None:
         )
         path_idx = tulis_indeks(daftar_mobil, mtime, last_activity_at, enrichment)
         bucket_ditulis = tulis_bucket_detail(daftar_mobil, enrichment, odo_map)
-        path_game = tulis_game_data(game_data, key_to_slug, aset_tersedia, mtime, boxes_state, sekarang)
+        path_game = tulis_game_data(
+            game_data,
+            key_to_slug,
+            aset_tersedia,
+            mtime,
+            boxes_state,
+            sekarang,
+            game_state,
+            daftar_mobil,
+            cars_state,
+            enrichment,
+        )
         tulis_sitemap(daftar_mobil, mtime)
         salin_downloads()
 

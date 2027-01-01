@@ -5,6 +5,9 @@ import { CarCard } from '../components/CarCard';
 import { FilterSheet } from '../components/FilterSheet';
 import { getCachedCatalog, loadCatalog } from '../lib/catalog';
 import {
+  BODYKIT_LABELS,
+  CLASS_LABELS,
+  PLATE_LABELS,
   formatAgo,
   formatNumber,
   formatWibDateTime,
@@ -52,6 +55,8 @@ function hasFilterCriteria(f: FilterState): boolean {
     f.asp !== '' ||
     f.seat !== '' ||
     f.access.length > 0 ||
+    f.bodykit !== '' ||
+    f.plate !== '' ||
     f.status !== '' ||
     f.yMin !== '' ||
     f.yMax !== '' ||
@@ -94,6 +99,8 @@ function readStateFromParams(params: URLSearchParams): {
     seat: params.get('seat') ?? '',
     access,
     accessMode,
+    bodykit: params.get('bodykit') ?? '',
+    plate: params.get('plate') ?? '',
     status,
     yMin: params.get('yMin') ?? '',
     yMax: params.get('yMax') ?? '',
@@ -130,6 +137,8 @@ function buildParamsFromState(
   if (filters.access.length >= 2 && filters.accessMode === 'all') {
     params.set('accessMode', 'all');
   }
+  if (filters.bodykit) params.set('bodykit', filters.bodykit);
+  if (filters.plate) params.set('plate', filters.plate);
   if (filters.status) params.set('status', filters.status);
   if (filters.yMin) params.set('yMin', filters.yMin);
   if (filters.yMax) params.set('yMax', filters.yMax);
@@ -421,6 +430,18 @@ export function HomePage() {
           if (!filters.access.some(matchAccess)) return false;
         }
       }
+      if (filters.bodykit) {
+        if (filters.bodykit === 'any') {
+          if (car.bodykits.length === 0) return false;
+        } else if (!car.bodykits.includes(filters.bodykit)) {
+          return false;
+        }
+      }
+      if (filters.plate) {
+        const isPlate = car.plates.includes(filters.plate);
+        const isClass = car.classes.includes(filters.plate);
+        if (!isPlate && !isClass) return false;
+      }
       if (filters.status) {
         if (filters.status === '2') {
           if (!isNewCar(car.added)) return false;
@@ -616,6 +637,20 @@ export function HomePage() {
         key: 'accessMode',
         label: 'Akses: Harus semua',
         clear: () => updateFilters({ accessMode: 'any' }),
+      });
+    }
+    if (filters.bodykit) {
+      chips.push({
+        key: 'bodykit',
+        label: filters.bodykit === 'any' ? 'Ada Bodykit' : `Bodykit: ${BODYKIT_LABELS[filters.bodykit] ?? filters.bodykit}`,
+        clear: () => updateFilters({ bodykit: '' }),
+      });
+    }
+    if (filters.plate) {
+      chips.push({
+        key: 'plate',
+        label: PLATE_LABELS[filters.plate] ?? CLASS_LABELS[filters.plate] ?? filters.plate,
+        clear: () => updateFilters({ plate: '' }),
       });
     }
     if (filters.status) {

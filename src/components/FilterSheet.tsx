@@ -1,7 +1,7 @@
 import { Check, ChevronDown, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { formatNumber, getPassLabel } from '../lib/format';
+import { BODYKIT_LABELS, CLASS_LABELS, PLATE_LABELS, formatNumber, getPassLabel } from '../lib/format';
 import type { CatalogData, FilterState } from '../types';
 
 interface FilterSheetProps {
@@ -320,6 +320,44 @@ export function FilterSheet({
         isMobile={isMobile}
         onChange={onChange}
       />
+
+      <label className="adv-field">
+        <span className="adv-label">Bodykit</span>
+        <select
+          className="ctl-select"
+          value={filters.bodykit}
+          onChange={(e) => onChange({ bodykit: e.target.value })}
+        >
+          <option value="">Semua</option>
+          <option value="any">Ada Bodykit</option>
+          {Object.entries(BODYKIT_LABELS).map(([k, lbl]) => (
+            <option key={k} value={k}>
+              {lbl}
+            </option>
+          ))}
+        </select>
+      </label>
+
+      <label className="adv-field">
+        <span className="adv-label">Plat / Kelas</span>
+        <select
+          className="ctl-select"
+          value={filters.plate}
+          onChange={(e) => onChange({ plate: e.target.value })}
+        >
+          <option value="">Semua</option>
+          {Object.entries(PLATE_LABELS).map(([k, lbl]) => (
+            <option key={k} value={k}>
+              {lbl}
+            </option>
+          ))}
+          {Object.entries(CLASS_LABELS).map(([k, lbl]) => (
+            <option key={k} value={k}>
+              {lbl}
+            </option>
+          ))}
+        </select>
+      </label>
 
       <label className="adv-field">
         <span className="adv-label">Status</span>

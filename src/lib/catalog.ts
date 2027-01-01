@@ -1,4 +1,11 @@
-import { PASS_ORDER, getBucketId, getPassLabel } from './format';
+import {
+  BODYKIT_LABELS,
+  CLASS_LABELS,
+  PASS_ORDER,
+  PLATE_LABELS,
+  getBucketId,
+  getPassLabel,
+} from './format';
 import type { CarDetail, CarSummary, CatalogData, GameData, RawIndexPayload } from '../types';
 
 let catalogPromise: Promise<CatalogData> | null = null;
@@ -13,12 +20,17 @@ function parseCatalog(idx: RawIndexPayload): CatalogData {
   const fuelsRaw = idx.f ?? [];
   const enginesRaw = idx.e ?? [];
   const passesRaw = idx.p ?? [];
+  const bodykitsRaw = idx.bk ?? [];
+  const platesRaw = idx.pl ?? [];
+  const classesRaw = idx.vc ?? [];
 
   const dealerSet = new Set<string>();
   const aspSet = new Set<string>();
   const fuelSet = new Set<string>();
   const seatSet = new Set<number>();
   const accessSet = new Set<string>();
+  const bodykitSet = new Set<string>();
+  const plateSet = new Set<string>();
   let hasBigSeat = false;
 
   const slugMap = new Map<string, CarSummary>();
@@ -53,6 +65,37 @@ function parseCatalog(idx: RawIndexPayload): CatalogData {
       }
     }
 
+    const bkIdxs = Array.isArray(row[18]) ? row[18] : [];
+    const bodykits: string[] = [];
+    for (const idxVal of bkIdxs) {
+      const bName = bodykitsRaw[idxVal];
+      if (bName && !bodykits.includes(bName)) {
+        bodykits.push(bName);
+        bodykitSet.add(bName);
+      }
+    }
+
+    const plIdxs = Array.isArray(row[19]) ? row[19] : [];
+    const plates: string[] = [];
+    for (const idxVal of plIdxs) {
+      const pName = platesRaw[idxVal];
+      if (pName && !plates.includes(pName)) {
+        plates.push(pName);
+        plateSet.add(pName);
+      }
+    }
+
+    const vcIdxs = Array.isArray(row[20]) ? row[20] : [];
+    const classes: string[] = [];
+    for (const idxVal of vcIdxs) {
+      const cName = classesRaw[idxVal];
+      if (cName && !classes.includes(cName)) {
+        classes.push(cName);
+      }
+    }
+
+    const inLimitedList = row[21] === 1;
+
     if (dealer !== '-') dealerSet.add(dealer);
     if (asp) aspSet.add(asp);
     if (fuel !== '-') fuelSet.add(fuel);
@@ -60,6 +103,13 @@ function parseCatalog(idx: RawIndexPayload): CatalogData {
       if (seat >= 8) hasBigSeat = true;
       else if (seat > 0) seatSet.add(seat);
     }
+
+    const extraFind = [
+      ...passes.map(getPassLabel),
+      ...bodykits.map((b) => BODYKIT_LABELS[b] ?? b),
+      ...plates.map((p) => PLATE_LABELS[p] ?? p),
+      ...classes.map((c) => CLASS_LABELS[c] ?? c),
+    ].join(' ');
 
     const car: CarSummary = {
       slug,
@@ -80,7 +130,11 @@ function parseCatalog(idx: RawIndexPayload): CatalogData {
       added,
       updated,
       passes,
-      find: `${key} ${name} ${dealer} ${fuel} ${engine} ${asp} ${year ?? ''} ${passes.map(getPassLabel).join(' ')}`.toLowerCase(),
+      bodykits,
+      plates,
+      classes,
+      inLimitedList,
+      find: `${key} ${name} ${dealer} ${fuel} ${engine} ${asp} ${year ?? ''} ${extraFind}`.toLowerCase(),
     };
 
     slugMap.set(slug, car);
@@ -123,6 +177,8 @@ function parseCatalog(idx: RawIndexPayload): CatalogData {
     aspirations: Array.from(aspSet).sort(),
     seats,
     accesses: orderedAccesses,
+    bodykits: Array.from(bodykitSet).sort(),
+    plates: Array.from(plateSet).sort(),
   };
 }
 
