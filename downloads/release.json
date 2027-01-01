@@ -1,41 +1,41 @@
 {
   "version": "3.3.1",
-  "updatedAt": "2027-01-01T10:54:20.617Z",
+  "updatedAt": "2027-01-01T11:02:13.773Z",
   "webController": true,
   "pc": {
     "filename": "cdid-freecam-setup.exe",
-    "url": "/downloads/cdid-freecam-setup.exe?v=3.3.1&h=c87e07a9",
+    "url": "/downloads/cdid-freecam-setup.exe?v=3.3.1&h=d0ad114e",
     "available": true,
     "sizeBytes": 12772352,
-    "sha256": "c87e07a9d25ec53cc569fd85170e07365dd6d30a1adb1bd6367549495b573910"
+    "sha256": "d0ad114e07678b65097fe003b59c77364d0fe2bbb0caf40a65337103e49bc2c0"
   },
   "platforms": {
     "windows": {
       "filename": "cdid-freecam-setup.exe",
-      "url": "/downloads/cdid-freecam-setup.exe?v=3.3.1&h=c87e07a9",
+      "url": "/downloads/cdid-freecam-setup.exe?v=3.3.1&h=d0ad114e",
       "format": "exe",
       "arch": "x64",
       "available": true,
       "sizeBytes": 12772352,
-      "sha256": "c87e07a9d25ec53cc569fd85170e07365dd6d30a1adb1bd6367549495b573910"
+      "sha256": "d0ad114e07678b65097fe003b59c77364d0fe2bbb0caf40a65337103e49bc2c0"
     },
     "macos": {
       "filename": "cdid-freecam-macos.zip",
-      "url": "/downloads/cdid-freecam-macos.zip?v=3.3.1&h=5e9437f3",
+      "url": "/downloads/cdid-freecam-macos.zip?v=3.3.1&h=a6202f1b",
       "format": "zip",
       "arch": "Apple Silicon & Intel",
       "available": true,
-      "sizeBytes": 95441,
-      "sha256": "5e9437f3f6a7efcb3e0ec4f6167e3ca44d8e3bd0f25d62687f556be842f4373d"
+      "sizeBytes": 95436,
+      "sha256": "a6202f1bd062a1d1428c2c558abb79f32f3ae8a9a5f11277597a11117b6af459"
     },
     "linux": {
       "filename": "cdid-freecam-linux.tar.gz",
-      "url": "/downloads/cdid-freecam-linux.tar.gz?v=3.3.1&h=a0eb81b7",
+      "url": "/downloads/cdid-freecam-linux.tar.gz?v=3.3.1&h=dc42d2cb",
       "format": "tar.gz",
       "arch": "x86_64 & ARM64",
       "available": true,
-      "sizeBytes": 94397,
-      "sha256": "a0eb81b7f3c7ac9353740abb538fc34f4d782991467f24de27ef1bb67be795dd"
+      "sizeBytes": 94404,
+      "sha256": "dc42d2cbe9711a49aab051a81714afe4bf47bbfcfd39a3148e0e8d425cf2c8b6"
     }
   }
 }
