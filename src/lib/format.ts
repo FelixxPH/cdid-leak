@@ -13,7 +13,7 @@ export const PASS_LABELS: Record<string, string> = {
   RareImportCar: 'Rare Imports',
   RetroCar: 'Retro Pass',
   EmergencyCar: 'Emergency',
-  NewCar: 'New (CDID)',
+  NewCar: 'Tag New In-Game',
 };
 
 export const PASS_ORDER = [
@@ -28,6 +28,10 @@ export const PASS_ORDER = [
 
 export function getPassLabel(passKey: string): string {
   return PASS_LABELS[passKey] ?? passKey;
+}
+
+export function getVisiblePasses(passes: string[]): string[] {
+  return passes.filter((p) => p !== 'NewCar');
 }
 
 export function getPassBadgeClass(passKey: string): string {
@@ -178,6 +182,16 @@ export function formatRupiah(value: number | null | undefined): string {
   return formatNumber(value, 'Rp ');
 }
 
+export function isValidTopSpeed(speed: number | null | undefined, hp?: number | null): speed is number {
+  if (speed === null || speed === undefined || !Number.isFinite(speed) || speed <= 0) return false;
+  if (speed > 500 && (hp === null || (hp !== undefined && hp < 300))) return false;
+  return true;
+}
+
+export function formatTopSpeed(speed: number | null | undefined, hp?: number | null): string {
+  return isValidTopSpeed(speed, hp) ? formatNumber(speed, '', ' km/h') : 'N/A';
+}
+
 export function toNumeric(value: unknown): number | null {
   if (value === null || value === undefined || value === '' || typeof value === 'boolean') {
     return null;
@@ -282,7 +296,10 @@ export function formatSpecValue(key: string, value: unknown): string {
 
   if (key === 'Cost') return formatRupiah(toNumeric(value));
   if (key === 'Horsepower') return formatNumber(toNumeric(value), '', ' HP');
-  if (key === 'TopSpeed') return formatNumber(toNumeric(value), '', ' km/h');
+  if (key === 'TopSpeed') {
+    const n = toNumeric(value);
+    return n !== null && n > 0 ? formatNumber(n, '', ' km/h') : 'N/A';
+  }
 
   if (key === 'TurboCharger') {
     const n = Math.trunc(toNumeric(value) ?? 0);

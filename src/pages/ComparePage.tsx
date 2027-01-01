@@ -9,7 +9,7 @@ import {
   loadCatalog,
   loadGameData,
 } from '../lib/catalog';
-import { PASS_LABELS, formatNumber, formatRupiah } from '../lib/format';
+import { PASS_LABELS, formatNumber, formatRupiah, formatTopSpeed, getVisiblePasses } from '../lib/format';
 import type { CarDetail, CarSummary, CatalogData, GameData } from '../types';
 
 const TUNING_LABELS: Record<string, string> = {
@@ -175,7 +175,6 @@ export function ComparePage() {
   }, [catalog, pickerQuery]);
 
   const sellRate = gameData?.vehiclePrices.SellRate ?? 0.8;
-  const hpLvl3 = gameData?.vehiclePrices.HorsepowerLevel3 ?? 1.5;
 
   const rows: {
     label: string;
@@ -196,18 +195,8 @@ export function ComparePage() {
         format: (v) => (typeof v === 'number' ? formatRupiah(v) : '-'),
       },
       {
-        label: 'HP (Stock)',
+        label: 'HP',
         values: selectedCars.map((c) => c.hp),
-        mode: 'max',
-        format: (v) => (typeof v === 'number' ? formatNumber(v, '', ' HP') : '-'),
-      },
-      {
-        label: 'Max HP (Lv 3)',
-        values: selectedCars.map((c) => {
-          if (c.hp === null) return null;
-          const hasInt = details[c.slug]?.extra?.tuning?.includes('internals');
-          return hasInt ? Math.round(c.hp * hpLvl3) : c.hp;
-        }),
         mode: 'max',
         format: (v) => (typeof v === 'number' ? formatNumber(v, '', ' HP') : '-'),
       },
@@ -215,7 +204,7 @@ export function ComparePage() {
         label: 'Top Speed',
         values: selectedCars.map((c) => c.speed),
         mode: 'max',
-        format: (v) => (typeof v === 'number' ? formatNumber(v, '', ' km/h') : '-'),
+        format: (v) => formatTopSpeed(typeof v === 'number' ? v : null),
       },
       {
         label: 'Brake Force',
@@ -268,14 +257,14 @@ export function ComparePage() {
       {
         label: 'Akses',
         values: selectedCars.map((c) => {
-          const passes = details[c.slug]?.extra?.passes;
-          return passes && passes.length > 0
+          const passes = getVisiblePasses(details[c.slug]?.extra?.passes ?? c.passes);
+          return passes.length > 0
             ? passes.map((p) => PASS_LABELS[p] ?? p).join(', ')
             : 'Standar';
         }),
       },
     ];
-  }, [selectedCars, details, sellRate, hpLvl3]);
+  }, [selectedCars, details, sellRate]);
 
   const getWinnerValue = (values: (string | number | null)[], mode?: 'max' | 'min') => {
     if (!mode || selectedCars.length < 2) return null;
@@ -314,7 +303,7 @@ export function ComparePage() {
               const summary = [
                 car.dealer,
                 formatNumber(car.hp, '', ' HP'),
-                formatNumber(car.speed, '', ' km/h'),
+                formatTopSpeed(car.speed, car.hp),
               ].join(' · ');
 
               return (

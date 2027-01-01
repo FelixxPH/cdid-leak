@@ -975,6 +975,8 @@ def normalisasi_daftar_mobil(
         cost = ke_angka(props.get("Cost"))
         hp = ke_angka(props.get("Horsepower"))
         speed = ke_angka(props.get("TopSpeed"))
+        if speed is not None and (speed <= 0 or (speed > 500 and (hp is None or hp < 300))):
+            speed = None
         brake = ke_angka(props.get("BrakeForce"))
         seat_raw = ke_angka(props.get("Seater"))
         seat = int(seat_raw) if seat_raw is not None and seat_raw > 0 else None

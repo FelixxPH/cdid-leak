@@ -71,133 +71,135 @@ export function RimsPage() {
   }
 
   return (
-    <main id="main" className="wrap compact-main rims-page">
-      <header className="page-head leak-head">
-        <div>
-          <h1 className="page-title">Galeri Velg</h1>
-          <p className="page-sub">
-            {formatNumber(rims.length)} velg dari RimsData · klik ID untuk menyalin.
-          </p>
+    <main id="main" className="wrap compact-main rims-page page-enter">
+      <div className="compact-bar">
+        <div className="compact-bar-title">
+          <h1 className="compact-h1">Galeri Velg</h1>
+          <span className="muted-sm">{formatNumber(filteredRims.length)} / {formatNumber(rims.length)}</span>
         </div>
-      </header>
 
-      <div className="leak-toolbar">
-        <label className="leak-search">
-          <Search size={15} aria-hidden="true" />
-          <input
-            className="ctl-input"
-            type="search"
-            placeholder="Cari nama velg atau asset ID..."
-            value={query}
-            onChange={(e) => {
-              const val = e.target.value;
-              setQuery(val);
-              setLimit(PAGE_SIZE);
-              if (highlightedId && val !== highlightedId) {
-                const next = new URLSearchParams(searchParams);
-                next.delete('id');
-                setSearchParams(next, { replace: true });
-              }
-            }}
-          />
-        </label>
-
-        <div className="chip-row">
-          {(
-            [
-              ['all', 'Semua'],
-              ['new', 'Baru'],
-              ['updated', 'Diubah'],
-              ['used', 'Dipakai Mobil'],
-            ] as const
-          ).map(([val, lbl]) => (
-            <button
-              key={val}
-              type="button"
-              className={filter === val ? 'meta-chip is-accent is-btn' : 'meta-chip is-btn'}
-              onClick={() => {
-                setFilter(val);
+        <div className="rim-bar-controls">
+          <label className="leak-search rim-search">
+            <Search size={14} aria-hidden="true" />
+            <input
+              className="ctl-input"
+              type="search"
+              placeholder="Cari nama atau ID..."
+              value={query}
+              onChange={(e) => {
+                const val = e.target.value;
+                setQuery(val);
                 setLimit(PAGE_SIZE);
+                if (highlightedId && val !== highlightedId) {
+                  const next = new URLSearchParams(searchParams);
+                  next.delete('id');
+                  setSearchParams(next, { replace: true });
+                }
               }}
-            >
-              {lbl}
-            </button>
-          ))}
+            />
+          </label>
+
+          <div className="chip-row">
+            {(
+              [
+                ['all', 'Semua'],
+                ['new', 'Baru'],
+                ['updated', 'Diubah'],
+                ['used', 'Dipakai'],
+              ] as const
+            ).map(([val, lbl]) => (
+              <button
+                key={val}
+                type="button"
+                className={filter === val ? 'meta-chip is-accent is-btn' : 'meta-chip is-btn'}
+                onClick={() => {
+                  setFilter(val);
+                  setLimit(PAGE_SIZE);
+                }}
+              >
+                {lbl}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
-      {filteredRims.length === 0 ? (
-        <div className="empty-state">
-          <p className="empty-title">Tidak ada velg yang cocok</p>
-          <p className="empty-sub">Coba ubah kata kunci pencarian atau filter.</p>
-        </div>
-      ) : (
-        <>
-          <div className="rim-grid">
-            {filteredRims.slice(0, limit).map((rim) => {
-              const isHighlighted = Boolean(highlightedId && rim.assetId === highlightedId);
-              const isNew = isNewItem(rim.added);
-              const isUpd = isUpdatedItem(rim.updated);
-              return (
-                <article
-                  key={rim.name}
-                  className={`rim-card${isHighlighted ? ' is-highlighted' : ''}`}
-                >
-                  <div className="rim-thumb">
-                    {rim.imgId ? (
-                      <img
-                        src={`/assets/${rim.imgId}.webp`}
-                        alt={rim.name}
-                        width={120}
-                        height={120}
-                        loading="lazy"
-                        decoding="async"
-                      />
-                    ) : (
-                      <Disc3 size={28} strokeWidth={1.5} aria-hidden="true" />
-                    )}
-                    {isNew && <span className="badge-new leak-thumb-badge">Baru</span>}
-                    {!isNew && isUpd && <span className="badge-upd leak-thumb-badge">Diubah</span>}
-                  </div>
-                  <div className="rim-body">
-                    <div className="rim-name">{rim.name}</div>
-                    {rim.assetId && (
-                      <button
-                        type="button"
-                        className="media-id-btn media-id"
-                        onClick={() => handleCopy(rim.assetId!)}
-                      >
-                        {copiedId === rim.assetId ? (
-                          <>
-                            <Check size={11} aria-hidden="true" /> Tersalin
-                          </>
-                        ) : (
-                          `#${rim.assetId}`
-                        )}
-                      </button>
-                    )}
-                    {rim.usedByCount > 0 && (
-                      <span className="rim-usage tabular">{rim.usedByCount} mobil</span>
-                    )}
-                  </div>
-                </article>
-              );
-            })}
-          </div>
-
-          {filteredRims.length > limit && (
-            <div className="leak-more-wrap">
-              <button
-                type="button"
-                className="btn btn-quiet"
-                onClick={() => setLimit((n) => n + PAGE_SIZE)}
-              >
-                Muat lebih banyak ({formatNumber(filteredRims.length - limit)} tersisa)
-              </button>
+      <section className="compact-panel leak-pane">
+        <div className="panel-scroll rim-scroll">
+          {filteredRims.length === 0 ? (
+            <div className="empty-state">
+              <p className="empty-title">Tidak ada velg yang cocok</p>
+              <p className="empty-sub">Coba ubah kata kunci pencarian atau filter.</p>
             </div>
+          ) : (
+            <>
+              <div className="rim-grid">
+                {filteredRims.slice(0, limit).map((rim) => {
+                  const isHighlighted = Boolean(highlightedId && rim.assetId === highlightedId);
+                  const isNew = isNewItem(rim.added);
+                  const isUpd = isUpdatedItem(rim.updated);
+                  return (
+                    <article
+                      key={rim.name}
+                      className={`rim-card${isHighlighted ? ' is-highlighted' : ''}`}
+                    >
+                      <div className="rim-thumb">
+                        {rim.imgId ? (
+                          <img
+                            src={`/assets/${rim.imgId}.webp`}
+                            alt={rim.name}
+                            width={112}
+                            height={112}
+                            loading="lazy"
+                            decoding="async"
+                          />
+                        ) : (
+                          <Disc3 size={26} strokeWidth={1.5} aria-hidden="true" />
+                        )}
+                        {isNew && <span className="badge-new leak-thumb-badge">Baru</span>}
+                        {!isNew && isUpd && <span className="badge-updated leak-thumb-badge">Diubah</span>}
+                      </div>
+                      <div className="rim-body">
+                        <div className="rim-name">{rim.name}</div>
+                        {rim.assetId && (
+                          <button
+                            type="button"
+                            className="media-id-btn media-id"
+                            onClick={() => handleCopy(rim.assetId!)}
+                          >
+                            {copiedId === rim.assetId ? (
+                              <>
+                                <Check size={11} aria-hidden="true" /> Tersalin
+                              </>
+                            ) : (
+                              `#${rim.assetId}`
+                            )}
+                          </button>
+                        )}
+                        {rim.usedByCount > 0 && (
+                          <span className="rim-usage tabular">{rim.usedByCount} mobil</span>
+                        )}
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+
+              {filteredRims.length > limit && (
+                <div className="leak-more-wrap">
+                  <button
+                    type="button"
+                    className="btn btn-quiet"
+                    onClick={() => setLimit((n) => n + PAGE_SIZE)}
+                  >
+                    Muat lebih banyak ({formatNumber(filteredRims.length - limit)} tersisa)
+                  </button>
+                </div>
+              )}
+            </>
           )}
-        </>
-      )}
+        </div>
+      </section>
     </main>
   );
 }

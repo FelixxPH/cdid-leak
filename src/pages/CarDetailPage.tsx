@@ -8,7 +8,6 @@ import {
   Image as ImageIcon,
   Info,
   Share2,
-  Wrench,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
@@ -33,9 +32,11 @@ import {
   formatNumber,
   formatRupiah,
   formatSpecValue,
+  formatTopSpeed,
   formatWibDateTime,
   getPassBadgeClass,
   getPassLabel,
+  getVisiblePasses,
   isNewCar,
   isUpdatedCar,
   parseRobloxColor,
@@ -72,30 +73,12 @@ function formatDropPct(frac: number): string {
   return `${pct % 1 === 0 ? pct.toFixed(0) : pct.toFixed(2)}%`;
 }
 
-type SpecTab = 'main' | 'tech' | 'calc';
+type SpecTab = 'main' | 'tech';
 
-function clampStage(raw: string | null): number {
-  const n = Number.parseInt(raw ?? '0', 10);
-  if (!Number.isFinite(n)) return 0;
-  return Math.max(0, Math.min(3, n));
-}
-
-function readDetailParams(params: URLSearchParams): {
-  activeTab: SpecTab;
-  calcInternals: number;
-  calcBrake: number;
-  calcEcu: number;
-  calcLimiter: boolean;
-} {
+function readDetailParams(params: URLSearchParams): { activeTab: SpecTab } {
   const tabRaw = params.get('tab');
-  const activeTab: SpecTab = tabRaw === 'tech' || tabRaw === 'calc' ? tabRaw : 'main';
-  return {
-    activeTab,
-    calcInternals: clampStage(params.get('int')),
-    calcBrake: clampStage(params.get('brk')),
-    calcEcu: clampStage(params.get('ecu')),
-    calcLimiter: params.get('lim') === '1',
-  };
+  const activeTab: SpecTab = tabRaw === 'tech' ? 'tech' : 'main';
+  return { activeTab };
 }
 
 function SpecRows({
@@ -177,22 +160,14 @@ export function CarDetailPage() {
   const [error, setError] = useState(false);
   const [activeTab, setActiveTab] = useState<SpecTab>(initialDetail.activeTab);
   const [copiedState, setCopiedState] = useState<'share' | 'json' | string | null>(null);
-  const [calcInternals, setCalcInternals] = useState(initialDetail.calcInternals);
-  const [calcBrake, setCalcBrake] = useState(initialDetail.calcBrake);
-  const [calcEcu, setCalcEcu] = useState(initialDetail.calcEcu);
-  const [calcLimiter, setCalcLimiter] = useState(initialDetail.calcLimiter);
 
   useEffect(() => {
     const next = new URLSearchParams();
     if (activeTab !== 'main') next.set('tab', activeTab);
-    if (calcInternals > 0) next.set('int', String(calcInternals));
-    if (calcBrake > 0) next.set('brk', String(calcBrake));
-    if (calcEcu > 0) next.set('ecu', String(calcEcu));
-    if (calcLimiter) next.set('lim', '1');
     if (next.toString() !== searchParams.toString()) {
       setSearchParams(next, { replace: true });
     }
-  }, [activeTab, calcInternals, calcBrake, calcEcu, calcLimiter, searchParams, setSearchParams]);
+  }, [activeTab, searchParams, setSearchParams]);
 
   useEffect(() => {
     let active = true;
@@ -316,7 +291,7 @@ export function CarDetailPage() {
     );
   }
 
-  const carPasses = detail.extra?.passes?.length ? detail.extra.passes : car.passes;
+  const carPasses = getVisiblePasses(detail.extra?.passes?.length ? detail.extra.passes : car.passes);
   const isNew = isNewCar(car.added);
   const isUpdated = isUpdatedCar(car.updated);
   const accessBadges = carPasses;
@@ -500,7 +475,7 @@ export function CarDetailPage() {
             </div>
             <div>
               <div className="stat-label">Top Speed</div>
-              <div className="stat-val">{formatNumber(car.speed, '', ' km/h')}</div>
+              <div className="stat-val">{formatTopSpeed(car.speed, car.hp)}</div>
             </div>
             <div>
               <div className="stat-label">Akses</div>
@@ -530,11 +505,11 @@ export function CarDetailPage() {
 
           {detail.extra && (
             <div className="extra-meta-box">
-              {detail.extra.passes && detail.extra.passes.length > 0 && (
+              {carPasses.length > 0 && (
                 <div className="extra-group">
                   <span className="extra-label">Akses</span>
                   <div className="chip-row">
-                    {detail.extra.passes.map((p) => (
+                    {carPasses.map((p) => (
                       <span key={p} className="meta-chip">
                         {PASS_LABELS[p] ?? p}
                       </span>
@@ -684,19 +659,6 @@ export function CarDetailPage() {
                 Teknis ({techKeys.length})
               </button>
             )}
-            {gameData && (
-              <button
-                className="spec-tab"
-                type="button"
-                role="tab"
-                aria-selected={activeTab === 'calc'}
-                aria-controls="spec-pane-calc"
-                onClick={() => setActiveTab('calc')}
-              >
-                <Wrench className="ico-xs ico-gap" aria-hidden="true" />
-                Upgrade
-              </button>
-            )}
           </div>
 
           {activeTab === 'main' && (
@@ -709,164 +671,6 @@ export function CarDetailPage() {
             <div key="tech" id="spec-pane-tech" role="tabpanel" className="panel-enter">
               <SpecRows keys={techKeys} props={detail.props} />
             </div>
-          )}
-
-          {activeTab === 'calc' && gameData && (
-            <section
-              key="calc"
-              id="spec-pane-calc"
-              role="tabpanel"
-              className="calc-panel panel-enter"
-              aria-label="Kalkulator upgrade"
-            >
-              {(() => {
-                const vp = gameData.vehiclePrices;
-                const canInternals = Boolean(detail.extra?.tuning?.includes('internals'));
-                const canEcu = Boolean(detail.extra?.tuning?.includes('ecu'));
-                const noMod = Boolean(detail.extra?.noMod);
-
-                const intPrices = [
-                  0,
-                  vp.EngineInternalsStage1Price ?? 45000000,
-                  vp.EngineInternalsStage2Price ?? 55000000,
-                  vp.EngineInternalsStage3Price ?? 70000000,
-                ];
-                const intMults = [
-                  1,
-                  vp.HorsepowerLevel1 ?? 1.1,
-                  vp.HorsepowerLevel2 ?? 1.3,
-                  vp.HorsepowerLevel3 ?? 1.5,
-                ];
-                const bfPrices = [
-                  0,
-                  vp.BFLevel1Price ?? 10000000,
-                  vp.BFLevel2Price ?? 25000000,
-                  vp.BFLevel3Price ?? 40000000,
-                ];
-                const bfAdd = [
-                  0,
-                  vp.BrakeforceLevel1 ?? 300,
-                  vp.BrakeforceLevel2 ?? 750,
-                  vp.BrakeforceLevel3 ?? 1500,
-                ];
-                const ecuPrices = [
-                  0,
-                  vp.ECURemapStage1Price ?? 2000000,
-                  vp.ECURemapStage2Price ?? 4500000,
-                  vp.ECURemapStage3Price ?? 6000000,
-                ];
-                const limiterPrice = vp.DeleteLimiter ?? 100000000;
-
-                const modCost =
-                  (canInternals ? intPrices[calcInternals] : 0) +
-                  bfPrices[calcBrake] +
-                  (canEcu ? ecuPrices[calcEcu] : 0) +
-                  (calcLimiter ? limiterPrice : 0);
-                const totalCost = (car.cost ?? 0) + modCost;
-                const projHp =
-                  car.hp !== null
-                    ? Math.round(car.hp * (canInternals ? intMults[calcInternals] : 1))
-                    : null;
-                const projBrake = car.brake !== null ? car.brake + bfAdd[calcBrake] : null;
-
-                return (
-                  <>
-                    {!noMod && (
-                      <div className="calc-controls">
-                        <div className="calc-row">
-                          <span className="extra-label">
-                            Engine Internals {!canInternals ? '(N/A)' : ''}
-                          </span>
-                          <div className="seg-group">
-                            {['Stock', 'Lv 1', 'Lv 2', 'Lv 3'].map((lbl, idx) => (
-                              <button
-                                key={lbl}
-                                type="button"
-                                disabled={!canInternals}
-                                className={
-                                  calcInternals === idx ? 'seg-btn is-active' : 'seg-btn'
-                                }
-                                onClick={() => setCalcInternals(idx)}
-                              >
-                                {lbl}
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-
-                        <div className="calc-row">
-                          <span className="extra-label">Brake Force</span>
-                          <div className="seg-group">
-                            {['Stock', 'Lv 1', 'Lv 2', 'Lv 3'].map((lbl, idx) => (
-                              <button
-                                key={lbl}
-                                type="button"
-                                className={calcBrake === idx ? 'seg-btn is-active' : 'seg-btn'}
-                                onClick={() => setCalcBrake(idx)}
-                              >
-                                {lbl}
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-
-                        {canEcu && (
-                          <div className="calc-row">
-                            <span className="extra-label">ECU Remap</span>
-                            <div className="seg-group">
-                              {['Stock', 'Lv 1', 'Lv 2', 'Lv 3'].map((lbl, idx) => (
-                                <button
-                                  key={lbl}
-                                  type="button"
-                                  className={calcEcu === idx ? 'seg-btn is-active' : 'seg-btn'}
-                                  onClick={() => setCalcEcu(idx)}
-                                >
-                                  {lbl}
-                                </button>
-                              ))}
-                            </div>
-                          </div>
-                        )}
-
-                        <div className="calc-row">
-                          <label className="toggle-chip">
-                            <input
-                              type="checkbox"
-                              checked={calcLimiter}
-                              onChange={(e) => setCalcLimiter(e.target.checked)}
-                            />
-                            <span>Delete Limiter ({formatRupiah(limiterPrice)})</span>
-                          </label>
-                        </div>
-                      </div>
-                    )}
-
-                    <div className="calc-summary">
-                      <div className="mini-stat">
-                        <span className="mini-stat-label">Proyeksi HP</span>
-                        <strong className="mini-stat-val">
-                          {projHp !== null ? formatNumber(projHp, '', ' HP') : '-'}
-                        </strong>
-                      </div>
-                      <div className="mini-stat">
-                        <span className="mini-stat-label">Proyeksi Brake</span>
-                        <strong className="mini-stat-val">
-                          {projBrake !== null ? formatNumber(projBrake) : '-'}
-                        </strong>
-                      </div>
-                      <div className="mini-stat">
-                        <span className="mini-stat-label">Biaya Mod</span>
-                        <strong className="mini-stat-val">{formatRupiah(modCost)}</strong>
-                      </div>
-                      <div className="mini-stat">
-                        <span className="mini-stat-label">Total</span>
-                        <strong className="mini-stat-val">{formatRupiah(totalCost)}</strong>
-                      </div>
-                    </div>
-                  </>
-                );
-              })()}
-            </section>
           )}
         </div>
       </section>

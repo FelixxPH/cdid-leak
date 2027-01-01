@@ -75,7 +75,7 @@ function readStateFromParams(params: URLSearchParams): {
 } {
   const statusRaw = params.get('status') ?? '';
   const status: FilterState['status'] =
-    statusRaw === '2' || statusRaw === '3' ? statusRaw : '';
+    statusRaw === '2' || statusRaw === '3' || statusRaw === '4' ? statusRaw : '';
   const sortRaw = params.get('sort') as SortKey | null;
   const sort: SortKey = sortRaw && VALID_SORTS.has(sortRaw) ? sortRaw : DEFAULT_FILTERS.sort;
 
@@ -447,6 +447,8 @@ export function HomePage() {
           if (!isNewCar(car.added)) return false;
         } else if (filters.status === '3') {
           if (!isUpdatedCar(car.updated)) return false;
+        } else if (filters.status === '4') {
+          if (!car.unob && car.dealer !== '-' && !car.inLimitedList) return false;
         }
       }
       if (yMin !== null && (car.year === null || car.year < yMin)) return false;
@@ -654,7 +656,12 @@ export function HomePage() {
       });
     }
     if (filters.status) {
-      const label = filters.status === '2' ? 'Baru masuk web' : 'Baru diperbarui';
+      const label =
+        filters.status === '2'
+          ? 'Baru masuk web'
+          : filters.status === '3'
+            ? 'Baru diperbarui'
+            : 'Unobtainable / Hidden';
       chips.push({
         key: 'status',
         label,

@@ -26,7 +26,7 @@ export interface FilterState {
   accessMode: 'any' | 'all';
   bodykit: string;
   plate: string;
-  status: '' | '2' | '3';
+  status: '' | '2' | '3' | '4';
   yMin: string;
   yMax: string;
   cMin: string;

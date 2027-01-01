@@ -5,6 +5,7 @@ import { prefetchCarDetail } from '../lib/catalog';
 import {
   formatNumber,
   formatRupiah,
+  formatTopSpeed,
   getPassBadgeClass,
   getPassLabel,
   isNewCar,
@@ -26,7 +27,7 @@ export function CarCard({ car, index = 0 }: CarCardProps) {
   const isExclusive = car.passes.includes('ExclusiveCar');
   const isLimited = car.passes.includes('LimitedCar');
   const accessBadges = car.passes.filter(
-    (p) => p !== 'LimitedCar' && p !== 'ExclusiveCar',
+    (p) => p !== 'LimitedCar' && p !== 'ExclusiveCar' && p !== 'NewCar',
   );
   const cardClass = [
     'card',
@@ -88,7 +89,7 @@ export function CarCard({ car, index = 0 }: CarCardProps) {
           <span className="card-cost" data-long={price.length > 20 || undefined}>{price}</span>
           <span className="card-meta">
             <span><Zap size={14} aria-hidden="true" />{formatNumber(car.hp, '', ' HP')}</span>
-            <span><Gauge size={14} aria-hidden="true" />{formatNumber(car.speed, '', ' km/h')}</span>
+            <span><Gauge size={14} aria-hidden="true" />{formatTopSpeed(car.speed, car.hp)}</span>
           </span>
         </div>
       </Link>

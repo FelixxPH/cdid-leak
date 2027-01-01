@@ -28,11 +28,7 @@ import {
   formatRupiah,
   formatSpecValue,
   formatWibDateTime,
-  isNewBox,
-  isNewCar,
   isNewItem,
-  isUpdatedBox,
-  isUpdatedCar,
   isUpdatedItem,
 } from '../lib/format';
 import type {
@@ -43,8 +39,7 @@ import type {
   GameData,
 } from '../types';
 
-type LeakTab = 'diff' | 'pack' | 'hidden' | 'assets' | 'economy';
-type HiddenFilter = 'all' | 'recent' | 'nodealer' | 'limitedlist';
+type LeakTab = 'pack' | 'assets' | 'economy' | 'removed';
 
 const CATEGORY_LABELS: Record<EventAssetCategory | 'all', string> = {
   all: 'Semua',
@@ -55,18 +50,6 @@ const CATEGORY_LABELS: Record<EventAssetCategory | 'all', string> = {
   plane: 'Plane',
   minigameMap: 'Minigame Map',
   sound: 'Sound',
-};
-
-const BOX_LABELS: Record<string, string> = {
-  MinigameBox: 'Minigame Box',
-  RaidBox: 'Raid Box',
-  LimitedBox: 'Limited Box',
-  RobuxBox: 'Robux Box',
-  GamepassBox: 'Gamepass Box',
-  LegendaryBox: 'Legendary Box',
-  EpicBox: 'Epic Box',
-  RareBox: 'Rare Box',
-  CommonBox: 'Common Box',
 };
 
 function StatusBadges({
@@ -84,7 +67,7 @@ function StatusBadges({
   return (
     <span className="leak-badges">
       {isNew && <span className="badge-new">Baru</span>}
-      {isUpd && <span className="badge-upd">Diubah</span>}
+      {isUpd && <span className="badge-updated">Diubah</span>}
       {removed && <span className="badge-removed">Dihapus</span>}
     </span>
   );
@@ -111,13 +94,7 @@ function InlineChanges({ changes }: { changes?: CarChange[] }) {
   );
 }
 
-function MiniCarCard({
-  car,
-  badge,
-}: {
-  car: CarSummary;
-  badge?: 'new' | 'upd';
-}) {
+function MiniCarCard({ car }: { car: CarSummary }) {
   return (
     <Link
       className="leak-car-card"
@@ -130,19 +107,13 @@ function MiniCarCard({
           <img
             src={`/assets/${car.imgId}.webp`}
             alt={car.name}
-            width={160}
-            height={112}
+            width={140}
+            height={92}
             loading="lazy"
             decoding="async"
           />
         ) : (
-          <Car size={20} strokeWidth={1.5} aria-hidden="true" />
-        )}
-        {(badge === 'new' || isNewCar(car.added)) && (
-          <span className="badge-new leak-thumb-badge">Baru</span>
-        )}
-        {badge !== 'new' && (badge === 'upd' || isUpdatedCar(car.updated)) && (
-          <span className="badge-upd leak-thumb-badge">Diubah</span>
+          <Car size={18} strokeWidth={1.5} aria-hidden="true" />
         )}
       </div>
       <div className="leak-car-body">
@@ -164,26 +135,21 @@ export function LeaksPage() {
   const [gameData, setGameData] = useState<GameData | null>(() => getCachedGameData());
   const [loading, setLoading] = useState(() => !getCachedCatalog() || !getCachedGameData());
 
+  const removedCars = gameData?.leaks?.removedCars ?? [];
   const tabParam = searchParams.get('tab');
   const activeTab: LeakTab =
-    tabParam === 'pack' ||
-    tabParam === 'hidden' ||
-    tabParam === 'assets' ||
-    tabParam === 'economy'
+    tabParam === 'assets' || tabParam === 'economy' || (tabParam === 'removed' && removedCars.length > 0)
       ? tabParam
-      : 'diff';
+      : 'pack';
 
   const [stockQuery, setStockQuery] = useState('');
-  const [hiddenQuery, setHiddenQuery] = useState('');
-  const [hiddenFilter, setHiddenFilter] = useState<HiddenFilter>('all');
-  const [hiddenLimit, setHiddenLimit] = useState(48);
   const [assetCat, setAssetCat] = useState<EventAssetCategory | 'all'>('all');
   const [assetOnlyRecent, setAssetOnlyRecent] = useState(false);
   const [assetQuery, setAssetQuery] = useState('');
   const [countdownText, setCountdownText] = useState('');
 
   useEffect(() => {
-    document.title = 'Leak & Update | CDID Leak - LixLabs';
+    document.title = 'Leak & Datamine | CDID Leak - LixLabs';
     let active = true;
     const tasks: Promise<unknown>[] = [];
     if (!getCachedCatalog()) {
@@ -227,59 +193,10 @@ export function LeaksPage() {
 
   const setTab = (tab: LeakTab) => {
     const next = new URLSearchParams(searchParams);
-    if (tab === 'diff') next.delete('tab');
+    if (tab === 'pack') next.delete('tab');
     else next.set('tab', tab);
     setSearchParams(next, { replace: true });
   };
-
-  const newCarList = useMemo(() => {
-    if (!catalog || !gameData?.leaks) return [];
-    return gameData.leaks.newCars
-      .map((s) => catalog.slugMap.get(s))
-      .filter((c): c is CarSummary => Boolean(c));
-  }, [catalog, gameData]);
-
-  const updatedCarList = useMemo(() => {
-    if (!catalog || !gameData?.leaks) return [];
-    return gameData.leaks.updatedCars
-      .map((u) => {
-        const car = catalog.slugMap.get(u.slug);
-        return car ? { car, updated: u.updated, changes: u.changes } : null;
-      })
-      .filter((x): x is { car: CarSummary; updated: number; changes: CarChange[] } => Boolean(x));
-  }, [catalog, gameData]);
-
-  const removedCars = gameData?.leaks?.removedCars ?? [];
-
-  const changedBoxes = useMemo(() => {
-    return (gameData?.gacha.boxes ?? []).filter((b) => isNewBox(b.added) || isUpdatedBox(b.updated));
-  }, [gameData]);
-
-  const changedRims = useMemo(() => {
-    return (gameData?.rims ?? []).filter((r) => isNewItem(r.added) || isUpdatedItem(r.updated));
-  }, [gameData]);
-
-  const hiddenCarsAll = useMemo(() => {
-    if (!catalog) return [];
-    const slugs = gameData?.leaks?.hiddenCars;
-    if (slugs && slugs.length > 0) {
-      return slugs
-        .map((s) => catalog.slugMap.get(s))
-        .filter((c): c is CarSummary => Boolean(c));
-    }
-    return catalog.cars.filter((c) => c.unob || c.dealer === '-' || c.inLimitedList);
-  }, [catalog, gameData]);
-
-  const hiddenCarsFiltered = useMemo(() => {
-    const q = hiddenQuery.trim().toLowerCase();
-    return hiddenCarsAll.filter((car) => {
-      if (q && !car.find.includes(q)) return false;
-      if (hiddenFilter === 'recent' && !isNewCar(car.added) && !isUpdatedCar(car.updated)) return false;
-      if (hiddenFilter === 'nodealer' && car.dealer !== '-') return false;
-      if (hiddenFilter === 'limitedlist' && !car.inLimitedList) return false;
-      return true;
-    });
-  }, [hiddenCarsAll, hiddenQuery, hiddenFilter]);
 
   const filteredAssets = useMemo(() => {
     const list = gameData?.eventAssets ?? [];
@@ -306,29 +223,6 @@ export function LeaksPage() {
     );
   }, [gameData, stockQuery]);
 
-  const totalNew =
-    newCarList.length +
-    (gameData?.meta.newBoxCount ?? 0) +
-    (gameData?.meta.newRimCount ?? 0) +
-    (gameData?.meta.newAssetCount ?? 0) +
-    (gameData?.meta.newProductCount ?? 0) +
-    (gameData?.meta.newJobCount ?? 0);
-
-  const totalUpdated =
-    updatedCarList.length +
-    (gameData?.meta.updatedBoxCount ?? 0) +
-    (gameData?.meta.updatedRimCount ?? 0) +
-    (gameData?.meta.updatedAssetCount ?? 0) +
-    (gameData?.meta.updatedProductCount ?? 0) +
-    (gameData?.meta.updatedJobCount ?? 0);
-
-  const hasAnyDiff =
-    newCarList.length > 0 ||
-    updatedCarList.length > 0 ||
-    removedCars.length > 0 ||
-    changedBoxes.length > 0 ||
-    changedRims.length > 0;
-
   if (loading) {
     return (
       <main id="main" className="wrap compact-main" aria-busy="true">
@@ -353,596 +247,432 @@ export function LeaksPage() {
 
   const placeVersion = gameData.meta.placeVersion ?? 0;
   const updatedMs = gameData.meta.dumpedAt ? gameData.meta.dumpedAt * 1000 : gameData.meta.updatedMs;
+  const newCarCount = gameData.leaks?.newCars.length ?? 0;
+  const updCarCount = gameData.leaks?.updatedCars.length ?? 0;
+  const hiddenCount = gameData.leaks?.hiddenCars.length ?? 0;
+  const boxChangeCount = (gameData.meta.newBoxCount ?? 0) + (gameData.meta.updatedBoxCount ?? 0);
+  const rimChangeCount = (gameData.meta.newRimCount ?? 0) + (gameData.meta.updatedRimCount ?? 0);
 
   return (
-    <main id="main" className="wrap compact-main leaks-page">
-      <header className="page-head leak-head">
-        <div>
-          <h1 className="page-title">Leak & Update</h1>
-          <p className="page-sub">
-            {placeVersion > 0 ? `PlaceVersion v${placeVersion} · ` : ''}
-            Update {formatWibDateTime(updatedMs, false)}
-          </p>
-        </div>
-        <div className="leak-stat-chips">
-          <span className="leak-chip is-new">
-            <Sparkles size={13} aria-hidden="true" />
-            {formatNumber(totalNew)} Baru
-          </span>
-          <span className="leak-chip is-upd">
-            <Flame size={13} aria-hidden="true" />
-            {formatNumber(totalUpdated)} Diubah
-          </span>
-          <span className="leak-chip is-rem">
-            <Trash2 size={13} aria-hidden="true" />
-            {formatNumber(removedCars.length)} Dihapus
+    <main id="main" className="wrap compact-main leaks-page page-enter">
+      <div className="compact-bar">
+        <div className="compact-bar-title">
+          <h1 className="compact-h1">Leak &amp; Datamine</h1>
+          <span className="muted-sm">
+            {placeVersion > 0 ? `v${placeVersion} · ` : ''}
+            {formatWibDateTime(updatedMs, false)}
           </span>
         </div>
-      </header>
 
-      <div className="spec-tabs leak-tabs" role="tablist" aria-label="Kategori leak">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'diff'}
-          className="spec-tab"
-          onClick={() => setTab('diff')}
-        >
-          Perubahan
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'pack'}
-          className="spec-tab"
-          onClick={() => setTab('pack')}
-        >
-          CarPack & Stok
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'hidden'}
-          className="spec-tab"
-          onClick={() => setTab('hidden')}
-        >
-          Hidden ({formatNumber(hiddenCarsAll.length)})
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'assets'}
-          className="spec-tab"
-          onClick={() => setTab('assets')}
-        >
-          Event & Aset ({formatNumber(gameData.eventAssets?.length ?? 0)})
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'economy'}
-          className="spec-tab"
-          onClick={() => setTab('economy')}
-        >
-          Produk & Job
-        </button>
+        <div className="pill-tabs" role="tablist" aria-label="Kategori leak">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'pack'}
+            className={activeTab === 'pack' ? 'pill-tab is-active' : 'pill-tab'}
+            onClick={() => setTab('pack')}
+          >
+            CarPack &amp; Stok
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'assets'}
+            className={activeTab === 'assets' ? 'pill-tab is-active' : 'pill-tab'}
+            onClick={() => setTab('assets')}
+          >
+            <span>Event &amp; Aset</span>
+            <span className="pill-count">{formatNumber(gameData.eventAssets?.length ?? 0)}</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'economy'}
+            className={activeTab === 'economy' ? 'pill-tab is-active' : 'pill-tab'}
+            onClick={() => setTab('economy')}
+          >
+            Produk &amp; Job
+          </button>
+          {removedCars.length > 0 && (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'removed'}
+              className={activeTab === 'removed' ? 'pill-tab is-active' : 'pill-tab'}
+              onClick={() => setTab('removed')}
+            >
+              <span>Dihapus</span>
+              <span className="pill-count">{formatNumber(removedCars.length)}</span>
+            </button>
+          )}
+        </div>
       </div>
 
-      {activeTab === 'diff' && (
-        <section className="leak-section panel-enter">
-          {!hasAnyDiff && (
-            <div className="empty-state">
-              <p className="empty-title">Baseline data baru saja disimpan</p>
-              <p className="empty-sub">
-                Belum ada perubahan dalam 7 hari terakhir. Setiap dump berikutnya akan otomatis
-                menandai mobil, box, velg, produk, job, dan aset yang baru masuk, diubah, atau dihapus di sini.
-              </p>
-            </div>
-          )}
-
-          {newCarList.length > 0 && (
-            <div className="leak-block">
-              <h2 className="leak-block-title">
-                <Sparkles size={15} aria-hidden="true" />
-                Mobil Baru ({formatNumber(newCarList.length)})
-              </h2>
-              <div className="leak-car-grid">
-                {newCarList.map((car) => (
-                  <MiniCarCard key={car.slug} car={car} badge="new" />
-                ))}
-              </div>
-            </div>
-          )}
-
-          {updatedCarList.length > 0 && (
-            <div className="leak-block">
-              <h2 className="leak-block-title">
-                <Flame size={15} aria-hidden="true" />
-                Mobil Diubah ({formatNumber(updatedCarList.length)})
-              </h2>
-              <div className="leak-diff-cards">
-                {updatedCarList.map(({ car, updated, changes }) => (
-                  <article key={car.slug} className="leak-diff-card">
-                    <div className="leak-diff-head">
-                      <Link
-                        to={`/car/${car.slug}`}
-                        className="leak-diff-title"
-                        onMouseEnter={() => prefetchCarDetail(car.slug)}
-                      >
-                        {car.name}
-                      </Link>
-                      <div className="leak-diff-meta">
-                        <span className="badge-upd">Diubah</span>
-                        <span className="tabular leak-time">
-                          {formatWibDateTime(updated * 1000, false)}
-                        </span>
-                      </div>
-                    </div>
-                    <InlineChanges changes={changes} />
-                  </article>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {removedCars.length > 0 && (
-            <div className="leak-block">
-              <h2 className="leak-block-title">
-                <Trash2 size={15} aria-hidden="true" />
-                Mobil Dihapus ({formatNumber(removedCars.length)})
-              </h2>
-              <div className="leak-list">
-                {removedCars.map((r) => (
-                  <div key={r.key} className="leak-row">
-                    <div>
-                      <strong>{r.name}</strong>
-                      <span className="leak-row-sub">
-                        {r.key} · {r.dealer}
-                      </span>
-                    </div>
-                    <div className="leak-diff-meta">
-                      <span className="badge-removed">Dihapus</span>
-                      <span className="tabular leak-time">
-                        {formatWibDateTime(r.removedAt * 1000, false)}
-                      </span>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {changedBoxes.length > 0 && (
-            <div className="leak-block">
-              <h2 className="leak-block-title">
-                <Gift size={15} aria-hidden="true" />
-                Box Baru / Diubah ({formatNumber(changedBoxes.length)})
-              </h2>
-              <div className="chip-row">
-                {changedBoxes.map((b) => (
-                  <Link key={b.id} to={`/boxes?box=${b.id}`} className="meta-chip is-link">
-                    {BOX_LABELS[b.id] ?? b.id}
-                    <StatusBadges added={b.added} updated={b.updated} />
-                  </Link>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {changedRims.length > 0 && (
-            <div className="leak-block">
-              <h2 className="leak-block-title">
-                <Layers size={15} aria-hidden="true" />
-                Velg Baru / Diubah ({formatNumber(changedRims.length)})
-              </h2>
-              <div className="chip-row">
-                {changedRims.slice(0, 40).map((r) => (
-                  <Link
-                    key={r.name}
-                    to={r.assetId ? `/rims?id=${r.assetId}` : '/rims'}
-                    className="meta-chip is-link"
-                  >
-                    {r.name}
-                    <StatusBadges added={r.added} updated={r.updated} />
-                  </Link>
-                ))}
-              </div>
-            </div>
-          )}
-        </section>
-      )}
+      <nav className="leak-shortcut-row" aria-label="Pintasan ke halaman utama">
+        <Link to="/?status=2&sort=added:-1" className="leak-shortcut is-new">
+          <Sparkles size={13} aria-hidden="true" />
+          <span>Mobil Baru ({formatNumber(newCarCount)})</span>
+        </Link>
+        <Link to="/?status=3&sort=updated:-1" className="leak-shortcut is-upd">
+          <Flame size={13} aria-hidden="true" />
+          <span>Mobil Diubah ({formatNumber(updCarCount)})</span>
+        </Link>
+        <Link to="/?status=4" className="leak-shortcut">
+          <EyeOff size={13} aria-hidden="true" />
+          <span>Hidden ({formatNumber(hiddenCount)})</span>
+        </Link>
+        <Link to="/boxes" className="leak-shortcut">
+          <Gift size={13} aria-hidden="true" />
+          <span>Box</span>
+          {boxChangeCount > 0 && <span className="badge-updated badge-xs">{boxChangeCount}</span>}
+        </Link>
+        <Link to="/rims" className="leak-shortcut">
+          <Layers size={13} aria-hidden="true" />
+          <span>Velg</span>
+          {rimChangeCount > 0 && <span className="badge-updated badge-xs">{rimChangeCount}</span>}
+        </Link>
+      </nav>
 
       {activeTab === 'pack' && (
-        <section className="leak-section panel-enter">
-          {carPack && (
-            <div className="leak-pack-card">
-              <div className="leak-pack-head">
-                <div>
-                  <h2 className="leak-block-title">
-                    <Package size={16} aria-hidden="true" />
-                    CarPack Aktif
-                    <StatusBadges added={carPack.added} updated={carPack.updated} />
-                  </h2>
+        <section className="leak-pack-split panel-enter">
+          <div className="leak-pack-card">
+            <div className="leak-pack-head">
+              <div>
+                <h2 className="leak-block-title">
+                  <Package size={15} aria-hidden="true" />
+                  CarPack Aktif
+                  <StatusBadges added={carPack?.added} updated={carPack?.updated} />
+                </h2>
+                {carPack ? (
                   <p className="leak-row-sub">
-                    Product ID #{carPack.productId ?? '-'} · Harga Normal{' '}
-                    {formatNumber(carPack.priceBefore)} Robux · Owned Share{' '}
+                    ID #{carPack.productId ?? '-'} · Normal {formatNumber(carPack.priceBefore)} R$ · Share{' '}
                     {Math.round(carPack.ownedShare * 100)}%
                   </p>
-                </div>
-                {carPack.ends > 0 && (
-                  <div className="leak-countdown">
-                    <Clock size={14} aria-hidden="true" />
-                    <span>{countdownText}</span>
-                  </div>
+                ) : (
+                  <p className="leak-row-sub">Tidak ada CarPack aktif.</p>
                 )}
               </div>
-              <InlineChanges changes={carPack.changes} />
-              <div className="leak-car-grid mt-sm">
-                {carPack.cars.map((pc) => {
-                  const car = pc.slug ? catalog?.slugMap.get(pc.slug) : null;
-                  if (car) return <MiniCarCard key={pc.key} car={car} />;
-                  return (
-                    <div key={pc.key} className="leak-car-card is-placeholder">
-                      <div className="leak-car-body">
-                        <div className="leak-car-name">{pc.key}</div>
-                        <div className="leak-car-meta">Belum ada di katalog</div>
+              {carPack && carPack.ends > 0 && (
+                <div className="leak-countdown">
+                  <Clock size={14} aria-hidden="true" />
+                  <span>{countdownText}</span>
+                </div>
+              )}
+            </div>
+            {carPack && (
+              <>
+                <InlineChanges changes={carPack.changes} />
+                <div className="leak-car-grid">
+                  {carPack.cars.map((pc) => {
+                    const car = pc.slug ? catalog?.slugMap.get(pc.slug) : null;
+                    if (car) return <MiniCarCard key={pc.key} car={car} />;
+                    return (
+                      <div key={pc.key} className="leak-car-card is-placeholder">
+                        <div className="leak-car-body">
+                          <div className="leak-car-name">{pc.key}</div>
+                          <div className="leak-car-meta">Belum ada di katalog</div>
+                        </div>
                       </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
-          <div className="leak-toolbar">
-            <label className="leak-search">
-              <Search size={15} aria-hidden="true" />
-              <input
-                className="ctl-input"
-                type="search"
-                placeholder="Cari mobil limited stock..."
-                value={stockQuery}
-                onChange={(e) => setStockQuery(e.target.value)}
-              />
-            </label>
+                    );
+                  })}
+                </div>
+              </>
+            )}
           </div>
 
-          <div className="leak-block">
-            <h2 className="leak-block-title">
-              New Limited Stock ({formatNumber(stockNew.length)})
-            </h2>
-            <div className="leak-list">
-              {stockNew.length === 0 ? (
-                <p className="leak-row-sub">Tidak ada entri cocok.</p>
-              ) : (
-                stockNew.map((s) => (
-                  <div key={s.key} className="leak-row">
-                    <div>
-                      {s.slug ? (
-                        <Link to={`/car/${s.slug}`} className="flx-link">
-                          {s.key}
-                        </Link>
-                      ) : (
-                        <strong>{s.key}</strong>
-                      )}
-                      <StatusBadges added={s.added} updated={s.updated} />
-                      <InlineChanges changes={s.changes} />
-                    </div>
-                    <span className="leak-stock-pill tabular">
-                      Stok: {formatNumber(s.stock)}
-                    </span>
-                  </div>
-                ))
+          <div className="compact-panel leak-pane">
+            <div className="leak-pane-head">
+              <h2 className="leak-block-title">
+                Limited Stock ({formatNumber(stockNew.length + stockArchive.length)})
+              </h2>
+              <label className="leak-search">
+                <Search size={14} aria-hidden="true" />
+                <input
+                  className="ctl-input"
+                  type="search"
+                  placeholder="Cari stok..."
+                  value={stockQuery}
+                  onChange={(e) => setStockQuery(e.target.value)}
+                />
+              </label>
+            </div>
+            <div className="panel-scroll leak-scroll">
+              {stockNew.length > 0 && (
+                <div className="leak-subhead">New Limited ({formatNumber(stockNew.length)})</div>
               )}
-            </div>
-          </div>
-
-          <div className="leak-block">
-            <h2 className="leak-block-title">
-              Archive Limited Stock ({formatNumber(stockArchive.length)})
-            </h2>
-            <div className="leak-list">
-              {stockArchive.length === 0 ? (
-                <p className="leak-row-sub">Tidak ada entri cocok.</p>
-              ) : (
-                stockArchive.map((s) => (
-                  <div key={s.key} className="leak-row">
-                    <div>
-                      {s.slug ? (
-                        <Link to={`/car/${s.slug}`} className="flx-link">
-                          {s.key}
-                        </Link>
-                      ) : (
-                        <strong>{s.key}</strong>
-                      )}
-                      <StatusBadges added={s.added} updated={s.updated} />
-                      <InlineChanges changes={s.changes} />
-                    </div>
-                    <span className="leak-stock-pill tabular">
-                      Stok: {formatNumber(s.stock)}
-                    </span>
+              {stockNew.map((s) => (
+                <div key={`new:${s.key}`} className="leak-row">
+                  <div>
+                    {s.slug ? (
+                      <Link to={`/car/${s.slug}`} className="flx-link">
+                        {s.key}
+                      </Link>
+                    ) : (
+                      <strong>{s.key}</strong>
+                    )}
+                    <StatusBadges added={s.added} updated={s.updated} />
+                    <InlineChanges changes={s.changes} />
                   </div>
-                ))
-              )}
-            </div>
-          </div>
-        </section>
-      )}
-
-      {activeTab === 'hidden' && (
-        <section className="leak-section panel-enter">
-          <div className="leak-toolbar">
-            <label className="leak-search">
-              <Search size={15} aria-hidden="true" />
-              <input
-                className="ctl-input"
-                type="search"
-                placeholder="Cari mobil hidden / unob..."
-                value={hiddenQuery}
-                onChange={(e) => {
-                  setHiddenQuery(e.target.value);
-                  setHiddenLimit(48);
-                }}
-              />
-            </label>
-            <div className="chip-row">
-              {(
-                [
-                  ['all', 'Semua'],
-                  ['recent', 'Baru / Diubah'],
-                  ['nodealer', 'Tanpa Dealer'],
-                  ['limitedlist', 'LimitedList'],
-                ] as const
-              ).map(([val, lbl]) => (
-                <button
-                  key={val}
-                  type="button"
-                  className={hiddenFilter === val ? 'meta-chip is-accent is-btn' : 'meta-chip is-btn'}
-                  onClick={() => {
-                    setHiddenFilter(val);
-                    setHiddenLimit(48);
-                  }}
-                >
-                  {lbl}
-                </button>
+                  <span className="leak-stock-pill tabular">{formatNumber(s.stock)}</span>
+                </div>
               ))}
+              {stockArchive.length > 0 && (
+                <div className="leak-subhead">Archive ({formatNumber(stockArchive.length)})</div>
+              )}
+              {stockArchive.map((s) => (
+                <div key={`arc:${s.key}`} className="leak-row">
+                  <div>
+                    {s.slug ? (
+                      <Link to={`/car/${s.slug}`} className="flx-link">
+                        {s.key}
+                      </Link>
+                    ) : (
+                      <strong>{s.key}</strong>
+                    )}
+                    <StatusBadges added={s.added} updated={s.updated} />
+                    <InlineChanges changes={s.changes} />
+                  </div>
+                  <span className="leak-stock-pill tabular">{formatNumber(s.stock)}</span>
+                </div>
+              ))}
+              {stockNew.length === 0 && stockArchive.length === 0 && (
+                <p className="muted-sm pad-sm">Tidak ada entri cocok.</p>
+              )}
             </div>
           </div>
-
-          <p className="leak-row-sub">
-            <EyeOff size={13} className="ico-inline" aria-hidden="true" /> Menampilkan{' '}
-            {formatNumber(Math.min(hiddenLimit, hiddenCarsFiltered.length))} dari{' '}
-            {formatNumber(hiddenCarsFiltered.length)} mobil.
-          </p>
-
-          <div className="leak-car-grid">
-            {hiddenCarsFiltered.slice(0, hiddenLimit).map((car) => (
-              <MiniCarCard key={car.slug} car={car} />
-            ))}
-          </div>
-
-          {hiddenCarsFiltered.length > hiddenLimit && (
-            <div className="leak-more-wrap">
-              <button
-                type="button"
-                className="btn btn-quiet"
-                onClick={() => setHiddenLimit((n) => n + 48)}
-              >
-                Tampilkan lebih banyak ({formatNumber(hiddenCarsFiltered.length - hiddenLimit)} tersisa)
-              </button>
-            </div>
-          )}
         </section>
       )}
 
       {activeTab === 'assets' && (
-        <section className="leak-section panel-enter">
-          <div className="leak-toolbar">
+        <section className="compact-panel leak-pane panel-enter">
+          <div className="leak-pane-head is-wrap">
             <label className="leak-search">
-              <Search size={15} aria-hidden="true" />
+              <Search size={14} aria-hidden="true" />
               <input
                 className="ctl-input"
                 type="search"
-                placeholder="Cari aset event, RP tool, emote, NPC..."
+                placeholder="Cari event, RP tool, emote, NPC..."
                 value={assetQuery}
                 onChange={(e) => setAssetQuery(e.target.value)}
               />
             </label>
-            <label className="toggle-chip">
-              <input
-                type="checkbox"
-                checked={assetOnlyRecent}
-                onChange={(e) => setAssetOnlyRecent(e.target.checked)}
-              />
-              <span>Hanya Baru / Diubah</span>
-            </label>
+            <div className="chip-row">
+              {(Object.keys(CATEGORY_LABELS) as (EventAssetCategory | 'all')[]).map((cat) => (
+                <button
+                  key={cat}
+                  type="button"
+                  className={assetCat === cat ? 'meta-chip is-accent is-btn' : 'meta-chip is-btn'}
+                  onClick={() => setAssetCat(cat)}
+                >
+                  {CATEGORY_LABELS[cat]}
+                </button>
+              ))}
+              <label className="toggle-chip">
+                <input
+                  type="checkbox"
+                  checked={assetOnlyRecent}
+                  onChange={(e) => setAssetOnlyRecent(e.target.checked)}
+                />
+                <span>Baru/Diubah</span>
+              </label>
+            </div>
           </div>
 
-          <div className="chip-row">
-            {(Object.keys(CATEGORY_LABELS) as (EventAssetCategory | 'all')[]).map((cat) => (
-              <button
-                key={cat}
-                type="button"
-                className={assetCat === cat ? 'meta-chip is-accent is-btn' : 'meta-chip is-btn'}
-                onClick={() => setAssetCat(cat)}
-              >
-                {CATEGORY_LABELS[cat]}
-              </button>
-            ))}
-          </div>
-
-          <div className="leak-list">
+          <div className="panel-scroll leak-scroll">
             {filteredAssets.length === 0 ? (
-              <div className="empty-state">
-                <p className="empty-title">Tidak ada aset yang cocok</p>
-              </div>
+              <p className="muted-sm pad-sm">Tidak ada aset yang cocok.</p>
             ) : (
-              filteredAssets.map((it) => (
-                <div key={`${it.category}:${it.key}`} className="leak-row">
-                  <div>
-                    <strong>{it.name}</strong>
+              <div className="leak-asset-grid">
+                {filteredAssets.map((it) => (
+                  <div key={`${it.category}:${it.key}`} className="leak-asset-item">
+                    <div className="leak-asset-title">
+                      <strong>{it.name}</strong>
+                      <StatusBadges added={it.added} updated={it.updated} />
+                    </div>
                     <span className="leak-row-sub">
                       {CATEGORY_LABELS[it.category]} · {it.detail}
                     </span>
-                    <StatusBadges added={it.added} updated={it.updated} />
                     <InlineChanges changes={it.changes} />
                   </div>
-                </div>
-              ))
+                ))}
+              </div>
             )}
           </div>
         </section>
       )}
 
       {activeTab === 'economy' && (
-        <section className="leak-section panel-enter">
-          <div className="leak-block">
+        <section className="leak-econ-split panel-enter">
+          <div className="compact-panel leak-pane">
             <h2 className="leak-block-title">
               <ShoppingBag size={15} aria-hidden="true" />
               Gamepass ({formatNumber(gameData.products.gamepass.length)})
             </h2>
-            <div className="leak-gp-grid">
-              {gameData.products.gamepass.map((gp) => (
-                <article key={gp.key} className="leak-gp-card">
-                  <div className="leak-gp-thumb">
-                    {gp.imgId ? (
-                      <img
-                        src={`/assets/${gp.imgId}.webp`}
-                        alt={gp.name}
-                        width={64}
-                        height={64}
-                        loading="lazy"
-                        decoding="async"
-                      />
-                    ) : (
-                      <ShoppingBag size={20} aria-hidden="true" />
-                    )}
-                  </div>
-                  <div className="leak-gp-body">
-                    <div className="leak-gp-title">
-                      <strong>{gp.name}</strong>
-                      <span className="tabular leak-price">{formatNumber(gp.price)} R$</span>
+            <div className="panel-scroll leak-scroll">
+              <div className="leak-gp-grid">
+                {gameData.products.gamepass.map((gp) => (
+                  <article key={gp.key} className="leak-gp-card">
+                    <div className="leak-gp-thumb">
+                      {gp.imgId ? (
+                        <img
+                          src={`/assets/${gp.imgId}.webp`}
+                          alt={gp.name}
+                          width={48}
+                          height={48}
+                          loading="lazy"
+                          decoding="async"
+                        />
+                      ) : (
+                        <ShoppingBag size={18} aria-hidden="true" />
+                      )}
                     </div>
-                    <p className="leak-row-sub">{gp.description}</p>
-                    <StatusBadges added={gp.added} updated={gp.updated} />
-                    <InlineChanges changes={gp.changes} />
-                  </div>
-                </article>
-              ))}
+                    <div className="leak-gp-body">
+                      <div className="leak-gp-title">
+                        <strong>{gp.name}</strong>
+                        <span className="tabular leak-price">{formatNumber(gp.price)} R$</span>
+                      </div>
+                      <p className="leak-row-sub">{gp.description}</p>
+                      <StatusBadges added={gp.added} updated={gp.updated} />
+                      <InlineChanges changes={gp.changes} />
+                    </div>
+                  </article>
+                ))}
+              </div>
             </div>
           </div>
 
-          <div className="leak-block">
-            <h2 className="leak-block-title">Produk Box & Currency</h2>
-            <div className="leak-table-wrap">
-              <table className="leak-table">
-                <thead>
-                  <tr>
-                    <th>Tipe</th>
-                    <th>Nama</th>
-                    <th>Harga</th>
-                    <th>Info</th>
-                    <th>Status</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {gameData.products.box.map((bx) => (
-                    <tr key={`box:${bx.key}`}>
-                      <td>Box</td>
-                      <td>{bx.name}</td>
-                      <td className="tabular">{formatNumber(bx.price)} R$</td>
-                      <td>{bx.gachaType}</td>
-                      <td>
-                        <StatusBadges added={bx.added} updated={bx.updated} />
-                      </td>
-                    </tr>
-                  ))}
-                  {gameData.products.currency.map((cur) => (
-                    <tr key={`cur:${cur.key}`}>
-                      <td>Cash</td>
-                      <td>{cur.name}</td>
-                      <td className="tabular">{formatNumber(cur.price)} R$</td>
-                      <td className="tabular">{formatRupiah(cur.ratePerRobux)}/R$</td>
-                      <td>
-                        <StatusBadges added={cur.added} updated={cur.updated} />
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-
-          <div className="leak-block">
+          <div className="compact-panel leak-pane">
             <h2 className="leak-block-title">
               <Briefcase size={15} aria-hidden="true" />
-              Daftar Job (Multiplier {gameData.jobs.multiplier}x · GP +{Math.round(gameData.jobs.gamepassBonus * 100)}%)
+              Produk, Job &amp; Minigame
             </h2>
-            <div className="leak-table-wrap">
-              <table className="leak-table">
-                <thead>
-                  <tr>
-                    <th>Key</th>
-                    <th>Nama</th>
-                    <th>Gaji Dasar</th>
-                    <th>Status</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {gameData.jobs.list.map((j) => (
-                    <tr key={j.key}>
-                      <td>{j.key}</td>
-                      <td>{j.name}</td>
-                      <td className="tabular">{formatRupiah(j.salary)}</td>
-                      <td>
-                        <StatusBadges added={j.added} updated={j.updated} />
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-
-          {gameData.minigame?.Reward && (
-            <div className="leak-block">
-              <h2 className="leak-block-title">
-                Minigame Rewards
-                <StatusBadges added={gameData.minigame.added} updated={gameData.minigame.updated} />
-              </h2>
-              <InlineChanges changes={gameData.minigame.changes} />
+            <div className="panel-scroll leak-scroll">
+              <div className="leak-subhead">Box &amp; Currency</div>
               <div className="leak-table-wrap">
                 <table className="leak-table">
                   <thead>
                     <tr>
-                      <th>Server</th>
-                      <th>Win Cash</th>
-                      <th>Draw Cash</th>
-                      <th>Lose Cash</th>
-                      <th>Win/Draw/Lose Poin</th>
+                      <th>Tipe</th>
+                      <th>Nama</th>
+                      <th>Harga</th>
+                      <th>Info</th>
+                      <th>Status</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {(['PublicServer', 'PrivateServer'] as const).map((tierKey) => {
-                      const t = gameData.minigame.Reward?.[tierKey];
-                      if (!t) return null;
-                      return (
-                        <tr key={tierKey}>
-                          <td>{tierKey === 'PublicServer' ? 'Public Server' : 'Private Server'}</td>
-                          <td className="tabular">{formatRupiah(t.WIN_CASH_REWARD)}</td>
-                          <td className="tabular">{formatRupiah(t.DRAW_CASH_REWARD)}</td>
-                          <td className="tabular">{formatRupiah(t.LOSE_CASH_REWARD)}</td>
-                          <td className="tabular">
-                            {t.WIN_POINT_REWARD ?? 0} / {t.DRAW_POINT_REWARD ?? 0} / {t.LOSE_POINT_REWARD ?? 0}
-                          </td>
-                        </tr>
-                      );
-                    })}
+                    {gameData.products.box.map((bx) => (
+                      <tr key={`box:${bx.key}`}>
+                        <td>Box</td>
+                        <td>{bx.name}</td>
+                        <td className="tabular">{formatNumber(bx.price)} R$</td>
+                        <td>{bx.gachaType}</td>
+                        <td><StatusBadges added={bx.added} updated={bx.updated} /></td>
+                      </tr>
+                    ))}
+                    {gameData.products.currency.map((cur) => (
+                      <tr key={`cur:${cur.key}`}>
+                        <td>Cash</td>
+                        <td>{cur.name}</td>
+                        <td className="tabular">{formatNumber(cur.price)} R$</td>
+                        <td className="tabular">{formatRupiah(cur.ratePerRobux)}/R$</td>
+                        <td><StatusBadges added={cur.added} updated={cur.updated} /></td>
+                      </tr>
+                    ))}
                   </tbody>
                 </table>
               </div>
+
+              <div className="leak-subhead">
+                Job (Mult {gameData.jobs.multiplier}x · GP +{Math.round(gameData.jobs.gamepassBonus * 100)}%)
+              </div>
+              <div className="leak-table-wrap">
+                <table className="leak-table">
+                  <thead>
+                    <tr>
+                      <th>Nama</th>
+                      <th>Gaji Dasar</th>
+                      <th>Status</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {gameData.jobs.list.map((j) => (
+                      <tr key={j.key}>
+                        <td>{j.name}</td>
+                        <td className="tabular">{formatRupiah(j.salary)}</td>
+                        <td><StatusBadges added={j.added} updated={j.updated} /></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              {gameData.minigame?.Reward && (
+                <>
+                  <div className="leak-subhead">
+                    Minigame Rewards
+                    <StatusBadges added={gameData.minigame.added} updated={gameData.minigame.updated} />
+                  </div>
+                  <div className="leak-table-wrap">
+                    <table className="leak-table">
+                      <thead>
+                        <tr>
+                          <th>Server</th>
+                          <th>Win</th>
+                          <th>Draw</th>
+                          <th>Lose</th>
+                          <th>Poin</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {(['PublicServer', 'PrivateServer'] as const).map((tierKey) => {
+                          const t = gameData.minigame.Reward?.[tierKey];
+                          if (!t) return null;
+                          return (
+                            <tr key={tierKey}>
+                              <td>{tierKey === 'PublicServer' ? 'Public' : 'Private'}</td>
+                              <td className="tabular">{formatRupiah(t.WIN_CASH_REWARD)}</td>
+                              <td className="tabular">{formatRupiah(t.DRAW_CASH_REWARD)}</td>
+                              <td className="tabular">{formatRupiah(t.LOSE_CASH_REWARD)}</td>
+                              <td className="tabular">
+                                {t.WIN_POINT_REWARD ?? 0}/{t.DRAW_POINT_REWARD ?? 0}/{t.LOSE_POINT_REWARD ?? 0}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
+              )}
             </div>
-          )}
+          </div>
+        </section>
+      )}
+
+      {activeTab === 'removed' && removedCars.length > 0 && (
+        <section className="compact-panel leak-pane panel-enter">
+          <h2 className="leak-block-title">
+            <Trash2 size={15} aria-hidden="true" />
+            Mobil Dihapus ({formatNumber(removedCars.length)})
+          </h2>
+          <div className="panel-scroll leak-scroll">
+            {removedCars.map((r) => (
+              <div key={r.key} className="leak-row">
+                <div>
+                  <strong>{r.name}</strong>
+                  <span className="leak-row-sub">
+                    {r.key} · {r.dealer}
+                  </span>
+                </div>
+                <div className="leak-diff-meta">
+                  <span className="badge-removed">Dihapus</span>
+                  <span className="tabular leak-time">
+                    {formatWibDateTime(r.removedAt * 1000, false)}
+                  </span>
+                </div>
+              </div>
+            ))}
+          </div>
         </section>
       )}
     </main>

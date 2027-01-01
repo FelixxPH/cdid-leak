@@ -124,6 +124,7 @@ function AccessMultiSelect({
           aria-hidden="true"
         />
       </button>
+      <span className="adv-hint">Gamepass, limited, atau tag in-game</span>
 
       {menuOpen && (
         <div className="access-popover">
@@ -176,6 +177,12 @@ function AccessMultiSelect({
             {canonicalTokens.map((token) => {
               const isSelected = selected.includes(token);
               const count = counts.get(token) ?? 0;
+              const optTitle =
+                token === 'NewCar'
+                  ? 'Label baru dari game (tidak tampil sebagai badge NEW web)'
+                  : token === 'none'
+                    ? 'Tanpa gamepass / akses khusus'
+                    : undefined;
               return (
                 <button
                   key={token}
@@ -183,12 +190,21 @@ function AccessMultiSelect({
                   role="option"
                   aria-selected={isSelected}
                   className={`access-opt${isSelected ? ' is-selected' : ''}`}
+                  title={optTitle}
                   onClick={() => toggleToken(token)}
                 >
                   <span className="access-check" aria-hidden="true">
                     {isSelected && <Check size={12} strokeWidth={2.5} />}
                   </span>
-                  <span className="access-opt-label">{getAccessTokenLabel(token)}</span>
+                  <span className="access-opt-label">
+                    {getAccessTokenLabel(token)}
+                    {token === 'NewCar' && (
+                      <span className="adv-opt-sub">Tidak tampil di kartu</span>
+                    )}
+                    {token === 'none' && (
+                      <span className="adv-opt-sub">Tanpa gamepass / akses khusus</span>
+                    )}
+                  </span>
                   <span className="access-opt-count tabular">{formatNumber(count)}</span>
                 </button>
               );
@@ -336,6 +352,7 @@ export function FilterSheet({
             </option>
           ))}
         </select>
+        <span className="adv-hint">Mendukung modif bumper, roof, skirt, dll</span>
       </label>
 
       <label className="adv-field">
@@ -357,6 +374,7 @@ export function FilterSheet({
             </option>
           ))}
         </select>
+        <span className="adv-hint">Support plat khusus atau kategori bus/big vehicle</span>
       </label>
 
       <label className="adv-field">
@@ -367,9 +385,11 @@ export function FilterSheet({
           onChange={(e) => onChange({ status: e.target.value as FilterState['status'] })}
         >
           <option value="">Semua status</option>
-          <option value="2">Baru masuk web</option>
-          <option value="3">Baru diperbarui</option>
+          <option value="2">Baru masuk web (7 hari)</option>
+          <option value="3">Baru diperbarui (7 hari)</option>
+          <option value="4">Unobtainable / Hidden</option>
         </select>
+        <span className="adv-hint">Status deteksi otomatis di web &amp; ketersediaan</span>
       </label>
 
       <label className="adv-field">
@@ -407,7 +427,7 @@ export function FilterSheet({
           type="number"
           inputMode="numeric"
           min={0}
-          placeholder="100"
+          placeholder="100 (= Rp 100 jt)"
           value={filters.cMin}
           onChange={(e) => onChange({ cMin: e.target.value })}
         />
@@ -420,7 +440,7 @@ export function FilterSheet({
           type="number"
           inputMode="numeric"
           min={0}
-          placeholder="5000"
+          placeholder="5000 (= Rp 5 M)"
           value={filters.cMax}
           onChange={(e) => onChange({ cMax: e.target.value })}
         />

@@ -5,6 +5,7 @@ import {
   PLATE_LABELS,
   getBucketId,
   getPassLabel,
+  isValidTopSpeed,
 } from './format';
 import type { CarDetail, CarSummary, CatalogData, GameData, RawIndexPayload } from '../types';
 
@@ -48,7 +49,7 @@ function parseCatalog(idx: RawIndexPayload): CatalogData {
     const year = row[7];
     const cost = row[8];
     const hp = row[9];
-    const speed = row[10];
+    const speed = isValidTopSpeed(row[10], hp) ? row[10] : null;
     const brake = row[11];
     const seat = row[12];
     const unob = row[13] === 1;
