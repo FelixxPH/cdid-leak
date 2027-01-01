@@ -1043,15 +1043,19 @@ export function InfoPage() {
                   const rbxId = aid ? `rbxassetid://${aid}` : null;
                   const subText =
                     it.category === 'sound' && !aid
-                      ? `${CATEGORY_LABELS[it.category]} · ID kosong di RS/Sound`
-                      : `${CATEGORY_LABELS[it.category]} · ${it.detail}`;
+                      ? 'Sound · Tanpa SoundId'
+                      : it.category === 'sound' && aid
+                        ? 'Sound'
+                        : it.category === 'emote' && aid
+                          ? 'Emote'
+                          : `${CATEGORY_LABELS[it.category]} · ${it.detail}`;
                   return (
                     <div key={`${it.category}:${it.key}`} className="leak-asset-item">
                       <div className="leak-asset-title">
-                        <strong>{it.name}</strong>
+                        <strong title={it.name}>{it.name}</strong>
                         <StatusBadges added={it.added} updated={it.updated} />
                       </div>
-                      <span className="leak-row-sub">{subText}</span>
+                      <span className="leak-row-sub" title={subText}>{subText}</span>
                       {aid && rbxId && (
                         <div className="asset-actions">
                           <button

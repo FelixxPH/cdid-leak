@@ -651,7 +651,7 @@ def kumpulkan_event_asset_items(game_data: dict | None) -> list[dict]:
                 "category": "sound",
                 "key": sname,
                 "name": sname,
-                "detail": f"rbxassetid://{aid}" if aid else "Belum ada SoundId",
+                "detail": f"rbxassetid://{aid}" if aid else "",
                 "assetId": aid,
             })
 

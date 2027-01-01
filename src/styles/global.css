@@ -3908,7 +3908,7 @@ time,
 
 .leak-asset-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(255px, 1fr));
   gap: 8px;
 }
 
@@ -3916,10 +3916,11 @@ time,
   border: 1px solid var(--line);
   border-radius: 4px;
   background: var(--bg);
-  padding: 8px 10px;
+  padding: 10px 12px;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
+  min-width: 0;
 }
 
 .leak-asset-title {
@@ -3928,6 +3929,29 @@ time,
   justify-content: space-between;
   gap: 6px;
   font-size: 12.5px;
+  min-width: 0;
+}
+
+.leak-asset-title strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.leak-asset-item .leak-row-sub {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.leak-diff-list .change-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 6px;
+  padding: 4px 0;
+  font-size: 11px;
 }
 
 .rim-bar-controls {
@@ -4000,7 +4024,7 @@ time,
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   margin-top: 4px;
 }
 
@@ -4013,7 +4037,8 @@ time,
   border: 1px solid var(--line);
   background: var(--surface);
   color: var(--sub);
-  font-size: 11px;
+  font-size: 10.5px;
+  white-space: nowrap;
   cursor: pointer;
   text-decoration: none;
   transition: border-color 140ms var(--ease), color 140ms var(--ease);
