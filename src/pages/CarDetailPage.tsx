@@ -33,7 +33,7 @@ import {
   formatWibDateTime,
   getPassBadgeClass,
   getPassLabel,
-  isRecentlyNewCar,
+  isNewCar,
   isUpdatedCar,
   parseRobloxColor,
   toNumeric,
@@ -314,9 +314,9 @@ export function CarDetailPage() {
   }
 
   const carPasses = detail.extra?.passes?.length ? detail.extra.passes : car.passes;
-  const isNew = isRecentlyNewCar(car.added, carPasses);
+  const isNew = isNewCar(car.added);
   const isUpdated = isUpdatedCar(car.updated);
-  const accessBadges = carPasses.filter((p) => !(p === 'NewCar' && isNew));
+  const accessBadges = carPasses;
   const accessSummary =
     carPasses.length > 0 ? carPasses.map(getPassLabel).join(', ') : 'Standar';
   const carUpdateNote = getCarUpdateNote({
@@ -373,8 +373,8 @@ export function CarDetailPage() {
           </Link>
           <div className="car-title-row">
             <h1 className="car-h1">{car.name}</h1>
-            {isNew && <span className="badge-new badge-inline">NEW</span>}
-            {isUpdated && <span className="badge-updated badge-inline">UPDATED</span>}
+            {isNew && <span className="badge-new badge-inline" title="Baru masuk web">NEW</span>}
+            {isUpdated && <span className="badge-updated badge-inline" title="Baru diperbarui di web">UPDATED</span>}
             {accessBadges.map((passKey) => (
               <span key={passKey} className={`${getPassBadgeClass(passKey)} badge-inline`}>
                 {getPassLabel(passKey).toUpperCase()}

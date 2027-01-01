@@ -1504,12 +1504,18 @@ time,
 }
 
 .badge-pass-new {
-  background: var(--cta);
+  background: #059669;
 }
 
 .badge-inline {
   position: static;
   flex-shrink: 0;
+}
+
+.badge-xs {
+  font-size: 9.5px;
+  padding: 1px 5px;
+  line-height: 1.25;
 }
 
 .card-body {
@@ -2528,12 +2534,20 @@ time,
   gap: 1px;
 }
 
+.box-item-head {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
 .box-item-name {
   font-size: 12.5px;
   font-weight: 500;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  min-width: 0;
 }
 
 .box-item-sub {

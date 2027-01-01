@@ -17,6 +17,7 @@ CANONICAL_BASE = "https://cdid-leak.lixlabs.id"
 LOGO_FILE = "logo-text.png"
 HISTORY_FILE = BASE_DIR / "first_seen.json"
 STATE_FILE = BASE_DIR / "car_history.json"
+BOX_STATE_FILE = BASE_DIR / "box_history.json"
 OUT = BASE_DIR / "dist/cdid"
 ASSETS_DIR = OUT / "assets"
 DATA_DIR = OUT / "data"
@@ -198,6 +199,12 @@ def simpan_state_atomik(state: dict) -> None:
     sementara.replace(STATE_FILE)
 
 
+def simpan_box_state_atomik(state: dict) -> None:
+    sementara = BOX_STATE_FILE.with_suffix(".json.tmp")
+    sementara.write_text(json.dumps(state, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    sementara.replace(BOX_STATE_FILE)
+
+
 def normalisasi_nilai_diff(v, is_color: bool = False):
     if v is None or isinstance(v, bool):
         return v
@@ -370,6 +377,144 @@ def color3_to_hex(color) -> str:
         b = max(0, min(255, round(float(color.get("b", 0)) * 255)))
         return f"#{r:02x}{g:02x}{b:02x}"
     return "#5c9dff"
+
+
+def normalisasi_box_tiers(tiers: list) -> list[dict]:
+    valid_tiers = [t for t in tiers if isinstance(t, dict)]
+    valid_tiers.sort(
+        key=lambda t: (
+            round(max(0.0, min(1.0, float(t.get("Chance") or 0))), 6),
+            str(t.get("Name") or "Tier").strip().lower(),
+        )
+    )
+    hasil: list[dict] = []
+    for tier in valid_tiers:
+        chance = round(max(0.0, min(1.0, float(tier.get("Chance") or 0))), 6)
+        raw_items = tier.get("Items") if isinstance(tier.get("Items"), list) else []
+        norm_items: list[dict] = []
+        for it in raw_items:
+            if not isinstance(it, dict):
+                continue
+            itype = str(it.get("Type") or "").strip()
+            iname = str(it.get("Name") or "").strip()
+            display = re.sub(r"\s+", " ", str(it.get("DisplayName") or iname or "")).strip()
+            img_id = ekstrak_asset_id(it.get("ImageId")) or ""
+            norm_items.append({
+                "type": itype,
+                "name": iname,
+                "displayName": display,
+                "imgId": img_id,
+            })
+        norm_items.sort(key=lambda x: (x["type"].lower(), x["name"].lower(), x["displayName"].lower()))
+        hasil.append({
+            "name": str(tier.get("Name") or "Tier").strip(),
+            "color": color3_to_hex(tier.get("Color")),
+            "chance": chance,
+            "items": norm_items,
+        })
+    return hasil
+
+
+def ekstrak_item_hashes(norm_tiers: list[dict]) -> dict[str, str]:
+    occ_map: dict[str, list[dict]] = {}
+    for idx, tier in enumerate(norm_tiers):
+        for item in tier.get("items") or []:
+            item_key = f"{item['type'].lower()}:{item['name'].lower()}"
+            occ_map.setdefault(item_key, []).append({
+                "tierIdx": idx,
+                "tier": tier["name"],
+                "chance": tier["chance"],
+                "displayName": item["displayName"],
+                "imgId": item["imgId"],
+            })
+    return {k: hash_props({"occ": occ_list}) for k, occ_list in occ_map.items()}
+
+
+def muat_dan_perbarui_box_state(game_data: dict | None, sekarang: int) -> tuple[dict[str, dict], int, int, bool]:
+    boxes_raw = (game_data.get("gacha") or {}).get("boxes") or {} if isinstance(game_data, dict) else {}
+    if not isinstance(boxes_raw, dict) or not boxes_raw:
+        return {}, 0, 0, False
+
+    if not BOX_STATE_FILE.is_file():
+        boxes_state: dict[str, dict] = {}
+        for box_name, tiers in boxes_raw.items():
+            if not isinstance(tiers, list):
+                continue
+            norm_tiers = normalisasi_box_tiers(tiers)
+            h = hash_props({"tiers": norm_tiers})
+            item_hashes = ekstrak_item_hashes(norm_tiers)
+            boxes_state[box_name] = {
+                "firstSeen": 0,
+                "updatedAt": 0,
+                "hash": h,
+                "snap": norm_tiers,
+                "items": {
+                    ik: {"firstSeen": 0, "updatedAt": 0, "hash": ih}
+                    for ik, ih in item_hashes.items()
+                },
+            }
+        simpan_box_state_atomik({"version": 1, "boxes": boxes_state})
+        return boxes_state, 0, 0, True
+
+    raw_state = json.loads(BOX_STATE_FILE.read_text(encoding="utf-8"))
+    if not isinstance(raw_state, dict) or not isinstance(raw_state.get("boxes"), dict):
+        raise ValueError(f"format {BOX_STATE_FILE.name} rusak, harus berisi object 'boxes'")
+
+    boxes_state = raw_state["boxes"]
+    jumlah_box_baru = 0
+    jumlah_box_diubah = 0
+
+    for box_name, tiers in boxes_raw.items():
+        if not isinstance(tiers, list):
+            continue
+        norm_tiers = normalisasi_box_tiers(tiers)
+        h = hash_props({"tiers": norm_tiers})
+        item_hashes = ekstrak_item_hashes(norm_tiers)
+
+        if box_name not in boxes_state:
+            boxes_state[box_name] = {
+                "firstSeen": sekarang,
+                "updatedAt": 0,
+                "hash": h,
+                "snap": norm_tiers,
+                "items": {
+                    ik: {"firstSeen": 0, "updatedAt": 0, "hash": ih}
+                    for ik, ih in item_hashes.items()
+                },
+            }
+            jumlah_box_baru += 1
+        else:
+            entri = boxes_state[box_name]
+            if entri.get("hash") != h:
+                lama_items = entri.get("items") if isinstance(entri.get("items"), dict) else {}
+                items_baru: dict[str, dict] = {}
+                for ik, ih in item_hashes.items():
+                    if ik not in lama_items:
+                        items_baru[ik] = {"firstSeen": sekarang, "updatedAt": 0, "hash": ih}
+                    else:
+                        item_lama = lama_items[ik] if isinstance(lama_items[ik], dict) else {}
+                        if item_lama.get("hash") != ih:
+                            items_baru[ik] = {
+                                "firstSeen": int(item_lama.get("firstSeen") or 0),
+                                "updatedAt": sekarang,
+                                "hash": ih,
+                            }
+                        else:
+                            items_baru[ik] = {
+                                "firstSeen": int(item_lama.get("firstSeen") or 0),
+                                "updatedAt": int(item_lama.get("updatedAt") or 0),
+                                "hash": ih,
+                            }
+                entri["hash"] = h
+                entri["snap"] = norm_tiers
+                entri["updatedAt"] = sekarang
+                entri["items"] = items_baru
+                jumlah_box_diubah += 1
+
+    if jumlah_box_baru or jumlah_box_diubah:
+        simpan_box_state_atomik({"version": 1, "boxes": boxes_state})
+
+    return boxes_state, jumlah_box_baru, jumlah_box_diubah, False
 
 
 def daftar_key_lower(val) -> set[str]:
@@ -834,10 +979,13 @@ def tulis_game_data(
     key_to_slug: dict[str, str],
     aset_tersedia: set[str],
     mtime: float,
+    boxes_state: dict[str, dict] | None = None,
+    sekarang: int = 0,
 ) -> Path | None:
     if not isinstance(game_data, dict):
         return None
     DATA_DIR.mkdir(parents=True, exist_ok=True)
+    bstate_map = boxes_state or {}
 
     gacha_raw = game_data.get("gacha") or {}
     boxes_raw = gacha_raw.get("boxes") or {}
@@ -850,8 +998,20 @@ def tulis_game_data(
         tiers = boxes_raw.get(box_name)
         if not isinstance(tiers, list):
             continue
+        bstate = bstate_map.get(box_name) or {}
+        b_fs = int(bstate.get("firstSeen") or 0)
+        b_up = int(bstate.get("updatedAt") or 0)
+        box_added = b_fs if (b_fs > 0 and sekarang > 0 and (sekarang - b_fs) < NEW_TTL_SEC) else 0
+        box_updated = b_up if (b_up > 0 and sekarang > 0 and (sekarang - b_up) < UPDATED_TTL_SEC) else 0
+        items_state = bstate.get("items") if isinstance(bstate.get("items"), dict) else {}
+
         valid_tiers = [t for t in tiers if isinstance(t, dict)]
-        valid_tiers.sort(key=lambda t: float(t.get("Chance") or 0))
+        valid_tiers.sort(
+            key=lambda t: (
+                float(t.get("Chance") or 0),
+                str(t.get("Name") or "Tier").strip().lower(),
+            )
+        )
         prev = 0.0
         tiers_out: list[dict] = []
         total_items = 0
@@ -880,6 +1040,17 @@ def tulis_game_data(
                     slug = key_to_slug.get(iname.strip().lower())
                     if slug:
                         item_obj["slug"] = slug
+                item_key = f"{itype.strip().lower()}:{iname.strip().lower()}"
+                ist = items_state.get(item_key)
+                if isinstance(ist, dict) and sekarang > 0:
+                    i_fs = int(ist.get("firstSeen") or 0)
+                    i_up = int(ist.get("updatedAt") or 0)
+                    item_added = i_fs if (i_fs > 0 and (sekarang - i_fs) < NEW_TTL_SEC) else 0
+                    item_updated = i_up if (i_up > 0 and (sekarang - i_up) < UPDATED_TTL_SEC) else 0
+                    if item_added > 0:
+                        item_obj["added"] = item_added
+                    if item_updated > 0:
+                        item_obj["updated"] = item_updated
                 items_out.append(item_obj)
             total_items += len(items_out)
             tiers_out.append({
@@ -892,6 +1063,8 @@ def tulis_game_data(
         boxes_out.append({
             "id": box_name,
             "totalItems": total_items,
+            "added": box_added,
+            "updated": box_updated,
             "tiers": tiers_out,
         })
 
@@ -987,6 +1160,8 @@ def tulis_game_data(
         "meta": {
             "updatedMs": int(mtime * 1000),
             "dumpedAt": int(game_data.get("dumpedAt") or mtime),
+            "newBoxCount": sum(1 for b in boxes_out if b.get("added", 0) > 0),
+            "updatedBoxCount": sum(1 for b in boxes_out if b.get("updated", 0) > 0),
         },
         "gacha": {
             "meta": gacha_raw.get("meta") or {},
@@ -1118,6 +1293,7 @@ def main() -> None:
         mtime = max(src.stat().st_mtime, game_data_src.stat().st_mtime if game_data_src.is_file() else 0)
         sekarang = int(time.time())
         cars_state, jumlah_baru, jumlah_diubah, baseline_awal = muat_dan_perbarui_state(data, sekarang)
+        boxes_state, jumlah_box_baru, jumlah_box_diubah, box_baseline = muat_dan_perbarui_box_state(game_data, sekarang)
 
         OUT.mkdir(parents=True, exist_ok=True)
         logo_dst = OUT / LOGO_FILE
@@ -1140,7 +1316,7 @@ def main() -> None:
         )
         path_idx = tulis_indeks(daftar_mobil, mtime, last_activity_at, enrichment)
         bucket_ditulis = tulis_bucket_detail(daftar_mobil, enrichment, odo_map)
-        path_game = tulis_game_data(game_data, key_to_slug, aset_tersedia, mtime)
+        path_game = tulis_game_data(game_data, key_to_slug, aset_tersedia, mtime, boxes_state, sekarang)
         tulis_sitemap(daftar_mobil, mtime)
         salin_downloads()
 
@@ -1159,9 +1335,14 @@ def main() -> None:
         if baseline_awal
         else f"{jumlah_baru} mobil baru, {jumlah_diubah} mobil diperbarui"
     )
+    info_box = (
+        f", baseline {BOX_STATE_FILE.name} dibuat"
+        if box_baseline
+        else (f", {jumlah_box_baru} box baru, {jumlah_box_diubah} box diperbarui" if path_game else "")
+    )
     game_info = f", game.json={game_kb:.1f}KB" if path_game else ""
     print(
-        f"selesai: {len(daftar_mobil)} mobil ({info_baru}), {len(aset_tersedia)} gambar, "
+        f"selesai: {len(daftar_mobil)} mobil ({info_baru}{info_box}), {len(aset_tersedia)} gambar, "
         f"idx.json={idx_kb:.1f}KB{game_info}, {BUCKET_COUNT} bucket ({bucket_ditulis} ditulis, total {bucket_kb:.1f}KB)"
     )
 

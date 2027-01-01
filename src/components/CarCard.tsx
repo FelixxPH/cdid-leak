@@ -26,10 +26,7 @@ export function CarCard({ car, index = 0 }: CarCardProps) {
   const isExclusive = car.passes.includes('ExclusiveCar');
   const isLimited = car.passes.includes('LimitedCar');
   const accessBadges = car.passes.filter(
-    (p) =>
-      p !== 'LimitedCar' &&
-      p !== 'ExclusiveCar' &&
-      !(p === 'NewCar' && isNew),
+    (p) => p !== 'LimitedCar' && p !== 'ExclusiveCar',
   );
   const cardClass = [
     'card',
@@ -56,8 +53,8 @@ export function CarCard({ car, index = 0 }: CarCardProps) {
       >
         <div className="card-media">
           <div className="badge-stack">
-            {isNew && <span className="badge-new">NEW</span>}
-            {isUpdated && <span className="badge-updated">UPDATED</span>}
+            {isNew && <span className="badge-new" title="Baru masuk web">NEW</span>}
+            {isUpdated && <span className="badge-updated" title="Baru diperbarui di web">UPDATED</span>}
             {accessBadges.map((passKey) => (
               <span key={passKey} className={getPassBadgeClass(passKey)}>
                 {getPassLabel(passKey).toUpperCase()}

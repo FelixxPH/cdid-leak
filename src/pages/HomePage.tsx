@@ -10,8 +10,6 @@ import {
   formatWibDateTime,
   getPassLabel,
   isNewCar,
-  isRecentlyNewCar,
-  isRecentlyUpdatedCar,
   isUpdatedCar,
   parsePositiveInput,
 } from '../lib/format';
@@ -367,13 +365,13 @@ export function HomePage() {
     let updatedCount = 0;
     let latest = catalog.meta.lastActivityAt ?? 0;
     for (const car of catalog.cars) {
-      if (isRecentlyNewCar(car.added, car.passes)) {
+      if (isNewCar(car.added)) {
         newCount++;
-        if (isNewCar(car.added) && car.added > latest) latest = car.added;
+        if (car.added > latest) latest = car.added;
       }
-      if (isRecentlyUpdatedCar(car.updated, car.passes)) {
+      if (isUpdatedCar(car.updated)) {
         updatedCount++;
-        if (isUpdatedCar(car.updated) && car.updated > latest) latest = car.updated;
+        if (car.updated > latest) latest = car.updated;
       }
     }
     return { recentNewCount: newCount, recentUpdatedCount: updatedCount, latestActivitySec: latest };
@@ -425,7 +423,7 @@ export function HomePage() {
       }
       if (filters.status) {
         if (filters.status === '2') {
-          if (!isRecentlyNewCar(car.added, car.passes)) return false;
+          if (!isNewCar(car.added)) return false;
         } else if (filters.status === '3') {
           if (!isUpdatedCar(car.updated)) return false;
         }
@@ -478,13 +476,8 @@ export function HomePage() {
     const byYear = sortCars(catalog.cars, 'year:-1');
     const bySpeed = sortCars(catalog.cars, 'speed:-1');
     const newCars = byCost
-      .filter((c) => isRecentlyNewCar(c.added, c.passes))
-      .sort(
-        (a, b) =>
-          Number(isNewCar(b.added)) - Number(isNewCar(a.added)) ||
-          b.added - a.added ||
-          (b.cost ?? 0) - (a.cost ?? 0),
-      );
+      .filter((c) => isNewCar(c.added))
+      .sort((a, b) => b.added - a.added || (b.cost ?? 0) - (a.cost ?? 0));
     const updatedCars = byCost
       .filter((c) => isUpdatedCar(c.updated))
       .sort((a, b) => b.updated - a.updated || (b.cost ?? 0) - (a.cost ?? 0));
@@ -495,7 +488,7 @@ export function HomePage() {
     if (newCars.length > 0) {
       sections.push({
         id: 'baru',
-        title: 'Baru Masuk',
+        title: 'Baru Masuk Web',
         total: newCars.length,
         items: newCars.slice(0, RAIL_LIMIT),
         onSeeAll: () => openPreset({ status: '2', sort: 'added:-1' }),
@@ -626,7 +619,7 @@ export function HomePage() {
       });
     }
     if (filters.status) {
-      const label = filters.status === '2' ? 'Baru masuk' : 'Baru diperbarui';
+      const label = filters.status === '2' ? 'Baru masuk web' : 'Baru diperbarui';
       chips.push({
         key: 'status',
         label,
@@ -768,7 +761,7 @@ export function HomePage() {
           <option value="cost:1">Harga terendah</option>
           <option value="year:-1">Tahun terbaru</option>
           <option value="year:1">Tahun terlama</option>
-          <option value="added:-1">Baru masuk</option>
+          <option value="added:-1">Baru masuk web</option>
           <option value="updated:-1">Baru diperbarui</option>
           <option value="hp:-1">HP tertinggi</option>
           <option value="hp:1">HP terendah</option>

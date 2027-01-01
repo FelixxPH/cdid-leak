@@ -190,6 +190,9 @@ end
 local function ekstrak_game_data()
     local shared = ReplicatedStorage:FindFirstChild("Shared")
     local game_data = {
+        placeId = game.PlaceId,
+        gameId = game.GameId,
+        placeVersion = game.PlaceVersion,
         dumpedAt = os.time(),
     }
 
@@ -289,11 +292,143 @@ local function ekstrak_game_data()
             local prod_data = safe_require(prod_mod:FindFirstChild("Data"))
             if type(prod_data) == "table" then
                 game_data.products = {
+                    gamepass = sanitasi_nilai(prod_data.Gamepass),
+                    currency = sanitasi_nilai(prod_data.Currency),
                     box = sanitasi_nilai(prod_data.Box),
                 }
             end
         end
+
+        local job_raw = safe_require(shared:FindFirstChild("Job"))
+        if type(job_raw) == "table" then
+            game_data.jobs = {
+                multiplier = sanitasi_nilai(job_raw.Multiplier),
+                gamepassBonus = sanitasi_nilai(job_raw.Gamepass1),
+                list = sanitasi_nilai(job_raw.UIListTemplate),
+            }
+        end
+
+        game_data.minigame = req_child("MinigameConfig")
+
+        local data_folder = shared:FindFirstChild("Data")
+        if data_folder then
+            local ll = safe_require(data_folder:FindFirstChild("LimitedList"))
+            if type(ll) == "table" then
+                game_data.limitedList = sanitasi_nilai(ll)
+            end
+        end
+
+        local rv = shared:FindFirstChild("RefactoredVehicle")
+        if rv then
+            local function req_rv(name)
+                local v = safe_require(rv:FindFirstChild(name))
+                return type(v) == "table" and sanitasi_nilai(v) or nil
+            end
+            game_data.refactoredVehicle = {
+                bodykits = {
+                    frontBumper = req_rv("FrontBumper"),
+                    rearBumper = req_rv("RearBumper"),
+                    roof = req_rv("Roof"),
+                    sideSkirt = req_rv("SideSkirt"),
+                    additional = req_rv("Additional1"),
+                },
+                plates = {
+                    red = req_rv("Red"),
+                    dinas = req_rv("Dinas"),
+                    yellow = req_rv("Yellow"),
+                },
+                classes = {
+                    bus = req_rv("BusList"),
+                    bigVehicle = req_rv("BigVehicleList"),
+                },
+                horns = {
+                    hornPack = req_rv("HornPackList"),
+                    busHorn = req_rv("BusHorn"),
+                },
+            }
+        end
     end
+
+    local car_pack_inst = ReplicatedStorage:FindFirstChild("CarPack")
+    if car_pack_inst then
+        local attrs = car_pack_inst:GetAttributes()
+        if type(attrs) == "table" and next(attrs) ~= nil then
+            game_data.carPack = sanitasi_nilai(attrs)
+        end
+    end
+
+    local rims_folder = ReplicatedStorage:FindFirstChild("RimsData")
+    if rims_folder then
+        local rims_list = {}
+        for _, child in ipairs(rims_folder:GetChildren()) do
+            local tex = nil
+            if child:IsA("Decal") or child:IsA("Texture") then
+                tex = child.Texture
+            end
+            table.insert(rims_list, {
+                name = child.Name,
+                texture = tex,
+            })
+        end
+        game_data.rims = rims_list
+    end
+
+    local function sorted_child_names(parent)
+        local names = {}
+        if parent then
+            for _, child in ipairs(parent:GetChildren()) do
+                table.insert(names, child.Name)
+            end
+            table.sort(names)
+        end
+        return names
+    end
+
+    local event_patterns = {
+        "event", "newyear", "christmas", "ramadhan", "halloween",
+        "show", "billboard", "holiday", "festival",
+    }
+    local events_map = {}
+    for _, child in ipairs(ReplicatedStorage:GetChildren()) do
+        local lname = child.Name:lower()
+        local matched = (child.Name == "MinigameMap")
+        if not matched then
+            for _, pat in ipairs(event_patterns) do
+                if lname:find(pat, 1, true) then
+                    matched = true
+                    break
+                end
+            end
+        end
+        if matched and #child:GetChildren() > 0 then
+            events_map[child.Name] = sorted_child_names(child)
+        end
+    end
+
+    local rp_tools_folder = ReplicatedStorage:FindFirstChild("RPTools")
+    local rp_tools_sub = rp_tools_folder and rp_tools_folder:FindFirstChild("Tools") or nil
+    local asset_folder = ReplicatedStorage:FindFirstChild("Asset")
+    local sound_folder = ReplicatedStorage:FindFirstChild("Sound")
+    local sounds_map = {}
+    if sound_folder then
+        for _, child in ipairs(sound_folder:GetChildren()) do
+            if child:IsA("Sound") then
+                sounds_map[child.Name] = child.SoundId
+            end
+        end
+    end
+
+    game_data.eventAssets = {
+        events = events_map,
+        rpTools = sorted_child_names(rp_tools_sub),
+        emotes = shared and (function()
+            local v = safe_require(shared:FindFirstChild("EmoteList"))
+            return type(v) == "table" and sanitasi_nilai(v) or nil
+        end)() or nil,
+        npcVehicles = sorted_child_names(asset_folder and asset_folder:FindFirstChild("NPCVehicle") or nil),
+        planes = sorted_child_names(asset_folder and asset_folder:FindFirstChild("Plane") or nil),
+        sounds = sounds_map,
+    }
 
     local function dump_stock(folder_name)
         local folder = ReplicatedStorage:FindFirstChild(folder_name)

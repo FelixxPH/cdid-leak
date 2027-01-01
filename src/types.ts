@@ -113,6 +113,8 @@ export interface GachaItem {
   imgId: string | null;
   chance: number;
   slug?: string;
+  added?: number;
+  updated?: number;
 }
 
 export interface GachaTier {
@@ -126,6 +128,8 @@ export interface GachaTier {
 export interface GachaBox {
   id: string;
   totalItems: number;
+  added?: number;
+  updated?: number;
   tiers: GachaTier[];
 }
 
@@ -202,6 +206,8 @@ export interface GameData {
   meta: {
     updatedMs: number;
     dumpedAt: number;
+    newBoxCount?: number;
+    updatedBoxCount?: number;
   };
   gacha: {
     meta: Record<string, number | string>;

@@ -329,7 +329,7 @@ export function FilterSheet({
           onChange={(e) => onChange({ status: e.target.value as FilterState['status'] })}
         >
           <option value="">Semua status</option>
-          <option value="2">Baru masuk</option>
+          <option value="2">Baru masuk web</option>
           <option value="3">Baru diperbarui</option>
         </select>
       </label>

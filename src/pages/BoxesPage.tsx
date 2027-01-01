@@ -2,7 +2,7 @@ import { Gift, RotateCcw, Search, Shuffle } from 'lucide-react';
 import { type CSSProperties, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { getCachedGameData, loadGameData } from '../lib/catalog';
-import { formatNumber, formatRupiah } from '../lib/format';
+import { formatNumber, formatRupiah, isNewBox, isUpdatedBox } from '../lib/format';
 import type { GachaBox, GachaItem, GachaTier, GameData } from '../types';
 
 const BOX_LABELS: Record<string, string> = {
@@ -241,16 +241,31 @@ export function BoxesPage() {
     }));
   })();
 
+  const activeBoxIsNew = isNewBox(activeBox.added);
+  const activeBoxIsUpdated = isUpdatedBox(activeBox.updated);
+
   return (
     <main id="main" className="wrap compact-main page-enter">
       <div className="compact-bar">
         <div className="compact-bar-title">
           <h1 className="compact-h1">Box &amp; Gacha</h1>
+          {activeBoxIsNew && (
+            <span className="badge-new badge-inline" title="Box baru masuk web">
+              NEW
+            </span>
+          )}
+          {activeBoxIsUpdated && (
+            <span className="badge-updated badge-inline" title="Box baru diperbarui di web">
+              UPDATED
+            </span>
+          )}
           <span className="muted-sm">{priceInfo?.label}</span>
         </div>
         <div className="pill-tabs" role="tablist" aria-label="Pilih Box">
           {boxes.map((box) => {
             const isActive = box.id === activeBox.id;
+            const boxNew = isNewBox(box.added);
+            const boxUpdated = isUpdatedBox(box.updated);
             return (
               <button
                 key={box.id}
@@ -261,6 +276,16 @@ export function BoxesPage() {
                 onClick={() => selectBox(box.id)}
               >
                 <span>{BOX_LABELS[box.id] ?? box.id}</span>
+                {boxNew && (
+                  <span className="badge-new badge-inline badge-xs" title="Box baru masuk web">
+                    NEW
+                  </span>
+                )}
+                {boxUpdated && (
+                  <span className="badge-updated badge-inline badge-xs" title="Box baru diperbarui di web">
+                    UPDATED
+                  </span>
+                )}
                 <span className="pill-count">{box.totalItems}</span>
               </button>
             );
@@ -414,6 +439,8 @@ export function BoxesPage() {
             <div className="tier-grid panel-enter" key={`${activeBox.id}-${qNorm ? 'q' : safeTierIdx}`}>
               {displayedItems.map(({ item, tierName, tierColor }, idx) => {
                 const tierStyle = { '--tier-color': tierColor } as CSSProperties;
+                const itemNew = isNewBox(item.added);
+                const itemUpdated = isUpdatedBox(item.updated);
                 const content = (
                   <>
                     {item.imgId ? (
@@ -429,7 +456,19 @@ export function BoxesPage() {
                       </div>
                     )}
                     <div className="box-item-meta">
-                      <span className="box-item-name">{item.displayName}</span>
+                      <div className="box-item-head">
+                        <span className="box-item-name">{item.displayName}</span>
+                        {itemNew && (
+                          <span className="badge-new badge-inline badge-xs" title="Item baru di box">
+                            NEW
+                          </span>
+                        )}
+                        {itemUpdated && (
+                          <span className="badge-updated badge-inline badge-xs" title="Item diperbarui di box">
+                            UPDATED
+                          </span>
+                        )}
+                      </div>
                       <span className="box-item-sub">
                         <span className="tier-label-accent" style={tierStyle}>{tierName}</span> · {formatPct(item.chance)}
                       </span>

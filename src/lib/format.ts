@@ -13,7 +13,7 @@ export const PASS_LABELS: Record<string, string> = {
   RareImportCar: 'Rare Imports',
   RetroCar: 'Retro Pass',
   EmergencyCar: 'Emergency',
-  NewCar: 'New',
+  NewCar: 'New (CDID)',
 };
 
 export const PASS_ORDER = [
@@ -55,12 +55,12 @@ export function isNewAccessCar(passes: string[]): boolean {
   return passes.includes('NewCar');
 }
 
-export function isRecentlyNewCar(addedUnixSec: number, passes: string[]): boolean {
-  return isNewCar(addedUnixSec) || isNewAccessCar(passes);
+export function isNewBox(addedUnixSec?: number): boolean {
+  return typeof addedUnixSec === 'number' && addedUnixSec > 0 && Date.now() - addedUnixSec * 1000 < NEW_TTL_MS;
 }
 
-export function isRecentlyUpdatedCar(updatedUnixSec: number, _passes?: string[]): boolean {
-  return isUpdatedCar(updatedUnixSec);
+export function isUpdatedBox(updatedUnixSec?: number): boolean {
+  return typeof updatedUnixSec === 'number' && updatedUnixSec > 0 && Date.now() - updatedUnixSec * 1000 < UPDATED_TTL_MS;
 }
 
 export const LABELS: Record<string, string> = {

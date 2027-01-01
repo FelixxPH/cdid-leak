@@ -9,7 +9,7 @@ import {
   loadCatalog,
   loadGameData,
 } from '../lib/catalog';
-import { formatNumber, formatRupiah } from '../lib/format';
+import { PASS_LABELS, formatNumber, formatRupiah } from '../lib/format';
 import type { CarDetail, CarSummary, CatalogData, GameData } from '../types';
 
 const TUNING_LABELS: Record<string, string> = {
@@ -18,16 +18,6 @@ const TUNING_LABELS: Record<string, string> = {
   turbo: 'Turbo',
   supercharger: 'Supercharger',
   twincharger: 'TwinCharger',
-};
-
-const PASS_LABELS: Record<string, string> = {
-  LimitedCar: 'Limited',
-  ExclusiveCar: 'Exclusive',
-  LuxuryCar: 'Luxury Pass',
-  RareImportCar: 'Rare Imports',
-  RetroCar: 'Retro Pass',
-  EmergencyCar: 'Emergency',
-  NewCar: 'New',
 };
 
 export function ComparePage() {
