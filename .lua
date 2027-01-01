@@ -410,10 +410,42 @@ local function ekstrak_game_data()
     local asset_folder = ReplicatedStorage:FindFirstChild("Asset")
     local sound_folder = ReplicatedStorage:FindFirstChild("Sound")
     local sounds_map = {}
+    local function add_sound_entry(label, raw_id)
+        if type(raw_id) == "string" and raw_id ~= "" then
+            sounds_map[label] = raw_id
+        end
+    end
     if sound_folder then
         for _, child in ipairs(sound_folder:GetChildren()) do
             if child:IsA("Sound") then
                 sounds_map[child.Name] = child.SoundId
+            end
+        end
+        for _, desc in ipairs(sound_folder:GetDescendants()) do
+            if desc:IsA("Sound") and desc.SoundId ~= "" then
+                add_sound_entry(desc.Name, desc.SoundId)
+            end
+        end
+    end
+    for _, svc in ipairs({ game:GetService("SoundService"), ReplicatedStorage }) do
+        for _, desc in ipairs(svc:GetDescendants()) do
+            if desc:IsA("Sound") and type(desc.SoundId) == "string" and desc.SoundId:match("%d%d%d%d%d") then
+                local label = desc.Name
+                if sounds_map[label] ~= nil and sounds_map[label] ~= "" and sounds_map[label] ~= desc.SoundId then
+                    label = desc:GetFullName()
+                end
+                add_sound_entry(label, desc.SoundId)
+            end
+        end
+    end
+    local xmas = ReplicatedStorage:FindFirstChild("CDID_ChristmasEvent")
+    if xmas then
+        local sfx_mod = safe_require(xmas:FindFirstChild("Sfx"))
+        if type(sfx_mod) == "table" then
+            for k, v in pairs(sfx_mod) do
+                if type(v) == "string" and v:match("%d%d%d%d%d") then
+                    add_sound_entry("Xmas_" .. tostring(k), v)
+                end
             end
         end
     end

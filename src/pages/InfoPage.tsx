@@ -3,6 +3,8 @@ import {
   Car,
   Check,
   Clock,
+  Download,
+  ExternalLink,
   Fuel,
   Gauge,
   Info,
@@ -24,6 +26,7 @@ import {
 import {
   LABELS,
   copyText,
+  extractAssetId,
   formatCost,
   formatCountdown,
   formatNumber,
@@ -103,6 +106,18 @@ const EXT_MOD_KEYS: [string, string][] = [
   ['PlateMonthPrice', 'Bulan Plat'],
   ['PlateYearPrice', 'Tahun Plat'],
 ];
+
+function downloadTextFile(filename: string, content: string, mime = 'text/plain;charset=utf-8') {
+  const blob = new Blob([content], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
 
 function StatusBadges({ added, updated }: { added?: number; updated?: number }) {
   const isNew = isNewItem(added);
@@ -244,6 +259,71 @@ export function InfoPage() {
     if (!ok) return;
     setCopiedId(text);
     window.setTimeout(() => setCopiedId((cur) => (cur === text ? null : cur)), 1300);
+  };
+
+  const buildSoundPayload = () => {
+    const sounds = (gameData?.eventAssets ?? [])
+      .filter((it) => it.category === 'sound')
+      .map((it) => {
+        const aid = it.assetId ?? extractAssetId(it.detail);
+        return {
+          name: it.name,
+          id: aid ?? null,
+          rbxassetid: aid ? `rbxassetid://${aid}` : null,
+          url: aid ? `https://create.roblox.com/store/asset/${aid}` : null,
+        };
+      });
+    const hornPack = (gameData?.horns?.hornPack ?? []).map((id) => ({
+      name: `HornPack_${id}`,
+      id: String(id),
+      rbxassetid: `rbxassetid://${id}`,
+      url: `https://create.roblox.com/store/asset/${id}`,
+    }));
+    const busHorn = (gameData?.horns?.busHorn ?? []).map((id) => ({
+      name: `BusHorn_${id}`,
+      id: String(id),
+      rbxassetid: `rbxassetid://${id}`,
+      url: `https://create.roblox.com/store/asset/${id}`,
+    }));
+    return { sounds, hornPack, busHorn };
+  };
+
+  const handleDownloadSoundTxt = () => {
+    const { sounds, hornPack, busHorn } = buildSoundPayload();
+    const lines: string[] = [
+      '# CDID Sound & Horn IDs',
+      '',
+      '## Horn Pack',
+      ...hornPack.map((h) => `${h.name} | ${h.id} | ${h.rbxassetid} | ${h.url}`),
+      '',
+      '## Bus Horn',
+      ...busHorn.map((h) => `${h.name} | ${h.id} | ${h.rbxassetid} | ${h.url}`),
+      '',
+      '## Sounds',
+      ...sounds.map((s) =>
+        s.id ? `${s.name} | ${s.id} | ${s.rbxassetid} | ${s.url}` : `${s.name} | (kosong)`,
+      ),
+    ];
+    downloadTextFile('cdid-sound-ids.txt', `${lines.join('\n')}\n`);
+  };
+
+  const handleDownloadSoundJson = () => {
+    downloadTextFile(
+      'cdid-sound-ids.json',
+      JSON.stringify(buildSoundPayload(), null, 2),
+      'application/json;charset=utf-8',
+    );
+  };
+
+  const handleDownloadSingleId = (name: string, id: string) => {
+    const safeName = name.toLowerCase().replace(/[^a-z0-9_-]+/g, '-') || 'sound';
+    const content = [
+      `Name: ${name}`,
+      `AssetId: ${id}`,
+      `RobloxId: rbxassetid://${id}`,
+      `URL: https://create.roblox.com/store/asset/${id}`,
+    ].join('\n');
+    downloadTextFile(`${safeName}-${id}.txt`, `${content}\n`);
   };
 
   const fuelEntries = useMemo(() => {
@@ -930,6 +1010,22 @@ export function InfoPage() {
                 />
                 <span>Baru/Diubah</span>
               </label>
+              <button
+                type="button"
+                className="btn btn-quiet btn-sm"
+                onClick={handleDownloadSoundTxt}
+              >
+                <Download size={13} aria-hidden="true" />
+                <span>Unduh ID (.txt)</span>
+              </button>
+              <button
+                type="button"
+                className="btn btn-quiet btn-sm"
+                onClick={handleDownloadSoundJson}
+              >
+                <Download size={13} aria-hidden="true" />
+                <span>Unduh JSON</span>
+              </button>
             </div>
           </div>
 
@@ -938,39 +1034,113 @@ export function InfoPage() {
               <p className="muted-sm pad-sm">Tidak ada aset yang cocok.</p>
             ) : (
               <div className="leak-asset-grid">
-                {filteredAssets.map((it) => (
-                  <div key={`${it.category}:${it.key}`} className="leak-asset-item">
-                    <div className="leak-asset-title">
-                      <strong>{it.name}</strong>
-                      <StatusBadges added={it.added} updated={it.updated} />
+                {filteredAssets.map((it) => {
+                  const aid =
+                    it.assetId ??
+                    (it.category === 'sound' || it.category === 'emote'
+                      ? extractAssetId(it.detail)
+                      : null);
+                  const rbxId = aid ? `rbxassetid://${aid}` : null;
+                  const subText =
+                    it.category === 'sound' && !aid
+                      ? `${CATEGORY_LABELS[it.category]} · ID kosong di RS/Sound`
+                      : `${CATEGORY_LABELS[it.category]} · ${it.detail}`;
+                  return (
+                    <div key={`${it.category}:${it.key}`} className="leak-asset-item">
+                      <div className="leak-asset-title">
+                        <strong>{it.name}</strong>
+                        <StatusBadges added={it.added} updated={it.updated} />
+                      </div>
+                      <span className="leak-row-sub">{subText}</span>
+                      {aid && rbxId && (
+                        <div className="asset-actions">
+                          <button
+                            type="button"
+                            className="asset-action-btn media-id"
+                            onClick={() => handleCopy(aid)}
+                            title="Salin Asset ID"
+                          >
+                            {copiedId === aid ? <Check size={11} aria-hidden="true" /> : null}
+                            <span>{copiedId === aid ? 'Tersalin' : `#${aid}`}</span>
+                          </button>
+                          <button
+                            type="button"
+                            className="asset-action-btn"
+                            onClick={() => handleCopy(rbxId)}
+                            title="Salin rbxassetid://"
+                          >
+                            <span>{copiedId === rbxId ? 'Tersalin' : 'rbx://'}</span>
+                          </button>
+                          <a
+                            className="asset-action-btn"
+                            href={`https://create.roblox.com/store/asset/${aid}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            title="Buka di Roblox"
+                          >
+                            <ExternalLink size={11} aria-hidden="true" />
+                          </a>
+                          <button
+                            type="button"
+                            className="asset-action-btn"
+                            onClick={() => handleDownloadSingleId(it.name, aid)}
+                            title="Unduh file ID (.txt)"
+                          >
+                            <Download size={11} aria-hidden="true" />
+                          </button>
+                        </div>
+                      )}
+                      <InlineChanges changes={it.changes} />
                     </div>
-                    <span className="leak-row-sub">
-                      {CATEGORY_LABELS[it.category]} · {it.detail}
-                    </span>
-                    <InlineChanges changes={it.changes} />
-                  </div>
-                ))}
-                {filteredHorns.map((h) => (
-                  <div key={`${h.group}:${h.id}`} className="leak-asset-item">
-                    <div className="leak-asset-title">
-                      <strong>{h.group}</strong>
-                      <button
-                        type="button"
-                        className="media-id-btn media-id"
-                        onClick={() => handleCopy(h.id)}
-                      >
-                        {copiedId === h.id ? (
-                          <>
-                            <Check size={11} aria-hidden="true" /> Tersalin
-                          </>
-                        ) : (
-                          `#${h.id}`
-                        )}
-                      </button>
+                  );
+                })}
+                {filteredHorns.map((h) => {
+                  const rbxId = `rbxassetid://${h.id}`;
+                  return (
+                    <div key={`${h.group}:${h.id}`} className="leak-asset-item">
+                      <div className="leak-asset-title">
+                        <strong>{h.group}</strong>
+                      </div>
+                      <span className="leak-row-sub">Audio ID klakson</span>
+                      <div className="asset-actions">
+                        <button
+                          type="button"
+                          className="asset-action-btn media-id"
+                          onClick={() => handleCopy(h.id)}
+                          title="Salin Asset ID"
+                        >
+                          {copiedId === h.id ? <Check size={11} aria-hidden="true" /> : null}
+                          <span>{copiedId === h.id ? 'Tersalin' : `#${h.id}`}</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="asset-action-btn"
+                          onClick={() => handleCopy(rbxId)}
+                          title="Salin rbxassetid://"
+                        >
+                          <span>{copiedId === rbxId ? 'Tersalin' : 'rbx://'}</span>
+                        </button>
+                        <a
+                          className="asset-action-btn"
+                          href={`https://create.roblox.com/store/asset/${h.id}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          title="Buka di Roblox"
+                        >
+                          <ExternalLink size={11} aria-hidden="true" />
+                        </a>
+                        <button
+                          type="button"
+                          className="asset-action-btn"
+                          onClick={() => handleDownloadSingleId(h.group, h.id)}
+                          title="Unduh file ID (.txt)"
+                        >
+                          <Download size={11} aria-hidden="true" />
+                        </button>
+                      </div>
                     </div>
-                    <span className="leak-row-sub">Audio ID klakson</span>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>

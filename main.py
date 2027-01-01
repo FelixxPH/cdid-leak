@@ -646,7 +646,14 @@ def kumpulkan_event_asset_items(game_data: dict | None) -> list[dict]:
     if isinstance(sounds_map, dict):
         for sname in sorted(sounds_map.keys()):
             sid = str(sounds_map.get(sname) or "").strip()
-            items.append({"category": "sound", "key": sname, "name": sname, "detail": sid})
+            aid = ekstrak_asset_id(sid)
+            items.append({
+                "category": "sound",
+                "key": sname,
+                "name": sname,
+                "detail": f"rbxassetid://{aid}" if aid else "Belum ada SoundId",
+                "assetId": aid,
+            })
 
     return items
 
@@ -1496,12 +1503,18 @@ def tulis_game_data(
     ea_state = g_sections.get("eventAssets") or {}
     ea_out: list[dict] = []
     for it in kumpulkan_event_asset_items(game_data):
-        ea_out.append(_attach_markers({
+        aid = it.get("assetId") or (
+            ekstrak_asset_id(it.get("detail")) if it["category"] in ("sound", "emote") else None
+        )
+        obj = {
             "category": it["category"],
             "key": it["key"],
             "name": it["name"],
             "detail": it["detail"],
-        }, ea_state.get(f"{it['category']}:{it['key']}")))
+        }
+        if aid:
+            obj["assetId"] = aid
+        ea_out.append(_attach_markers(obj, ea_state.get(f"{it['category']}:{it['key']}")))
 
     # Odometer per dealership
     odo_out: list[dict] = []

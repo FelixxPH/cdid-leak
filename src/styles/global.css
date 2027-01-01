@@ -3973,9 +3973,55 @@ time,
   gap: 12px;
 }
 
+.info-col > * {
+  flex: 0 0 auto;
+  min-height: auto;
+}
+
 .info-scroll {
-  max-height: calc(100dvh - 190px);
+  max-height: calc(100dvh - 185px);
   padding-right: 4px;
+}
+
+.leak-pane .info-scroll {
+  max-height: calc(100dvh - 255px);
+}
+
+.leak-table-wrap {
+  flex: 0 0 auto;
+  overflow-y: visible;
+}
+
+.leak-pack-card .leak-car-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.asset-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.asset-action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border-radius: 3px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--sub);
+  font-size: 11px;
+  cursor: pointer;
+  text-decoration: none;
+  transition: border-color 140ms var(--ease), color 140ms var(--ease);
+}
+
+.asset-action-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
 }
 
 .info-kv-grid {
@@ -3989,7 +4035,14 @@ time,
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .info-scroll {
+  .info-scroll,
+  .leak-pane .info-scroll {
     max-height: none;
+  }
+}
+
+@media (max-width: 599px) {
+  .leak-pack-card .leak-car-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }

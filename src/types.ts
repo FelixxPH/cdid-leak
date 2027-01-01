@@ -258,6 +258,7 @@ export interface EventAssetEntry {
   key: string;
   name: string;
   detail: string;
+  assetId?: string | null;
   added?: number;
   updated?: number;
   changes?: CarChange[];
